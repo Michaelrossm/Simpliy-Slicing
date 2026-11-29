@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {planNativeZones,applyNativeZones,canUseLegacyZoneFallback} from '../frontend/native-zone-plan.js';
+import {planNativeZones,applyNativeZones,canUseLegacyZoneFallback} from '../frontend/core/native-zone-plan.js';
 
 const spec=(key,type,perVolume=true,box='print',extra={})=>({key,type,box,perVolume,...extra});
 const specs=[spec('layer_height','Float'),spec('first_layer_height','FloatOrPercentage',false),spec('perimeters','Int'),spec('fill_density','Percentage'),spec('infill_speed','Float'),spec('perimeter_speed','Float'),spec('fill_pattern','Enum',true,'print',{options:[{value:'gyroid'},{value:'rectilinear'}]}),spec('perimeter_extruder','Int'),spec('infill_extruder','Int'),spec('solid_infill_extruder','Int'),spec('support_material','Enum',false,'print',{options:[{value:'none'},{value:'everywhere'},{value:'enforcers_only'}]}),spec('temperature','Int',false,'filament'),spec('gcode_flavor','Enum',false,'printer',{options:[{value:'marlin2'},{value:'klipper'}]})];
@@ -55,7 +55,7 @@ test('different model global base is not confused with per-process differences',
  const p=plan({models:[model('a')],layers:[main({perimeters:5,fill_density:50})],zones:[zone('fine',5,10,{perimeters:2,fill_density:15})]});assert.deepEqual(p.ranges.get('a')[0].settings,{perimeters:2,fill_density:{value:15,is_percent:true}});
 });
 
-import {POST_KEYS, zonePostFor} from '../frontend/native-zone-plan.js';
+import {POST_KEYS, zonePostFor} from '../frontend/core/native-zone-plan.js';
 
 test('Zonenwerte für die Nachbearbeitung: Objektnummer aus der Auftragsreihenfolge, Hauptprozesse müssen gleich sein', () => {
   const job = {models: [{id: 'a', name: 'A'}, {id: 'b', name: 'B'}]};
@@ -70,7 +70,7 @@ test('Zonenwerte für die Nachbearbeitung: Objektnummer aus der Auftragsreihenfo
   assert.equal(POST_KEYS.bed_temperature, 'bedTemperature');
 });
 
-import {postLimits} from '../frontend/native-zone-plan.js';
+import {postLimits} from '../frontend/core/native-zone-plan.js';
 
 test('Grenzen der Engine für die Nachbearbeitung: Maschinenlimits, kleinster Volumenstrom, Kühlzeit nur mit Kühlung', () => {
   const config = {configuration: {printer_settings: {machine_max_feedrate_x: [200, 100], machine_max_feedrate_y: [150, 100], machine_max_feedrate_e: [60, 60]},

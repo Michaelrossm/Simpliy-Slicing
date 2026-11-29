@@ -384,29 +384,57 @@ fn separated(boxes: Vec<Pillar>) -> Vec<Vec<Pillar>> {
     groups
 }
 
-/// Project protected support footprints upward: native automatic contacts must stay away
-/// from our separate bodies. A G-code collision/floating check still decides acceptance.
-fn automatic_blockers(item: &Item, plan: &ModelPlan) -> Option<Vec<project::Volume>> {
+/// So viele Schutzkörper sind höchstens erlaubt (jeder wird für die Engine ein Volumenkörper).
+const MAX_BLOCKERS: usize = 2000;
+/// Schutzbereiche reichen nur bis knapp über die eigene Stützoberkante (Kontaktlage und Abstand der nativen Stützen).
+/// Darüber liegende Überhänge müssen weiter nativ gestützt werden können.
+const BLOCKER_ABOVE: f64 = 2.0;
+/// Seitlicher Sicherheitsabstand eines Schutzkörpers um einen Ast.
+const BLOCKER_SIDE: f64 = 3.0;
+
+/// Schutzkörper für Äste (Punkte x, y, z, Radius) und Kontaktflächen (x, y, Breite, Oberkante). `None`: zu viele, es wird
+/// dann ohne Schutzbereiche gearbeitet und das Ergebnis nach dem Slicen geprüft.
+fn blocker_boxes(branches: &[Vec<[f64; 4]>], pads: &[(f64, f64, f64, f64)]) -> Option<Vec<Pillar>> {
+    let widest = |a: [f64; 4], b: [f64; 4]| 2.0 * (a[3].max(b[3]) + BLOCKER_SIDE);
+    // Stückelung: 2 mm. Reicht das Limit nicht, werden die Stücke länger (höchstens 3/4 der Breite, damit keine Lücken entstehen).
+    let narrowest = branches.iter().flat_map(|branch| branch.windows(2)).map(|pair| widest(pair[0], pair[1])).fold(f64::INFINITY, f64::min);
+    let room = MAX_BLOCKERS.saturating_sub(pads.len());
+    let count = |piece: f64| -> usize {
+        branches.iter().flat_map(|branch| branch.windows(2)).map(|pair| ((pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]) / piece).ceil().max(1.0) as usize).sum()
+    };
+    let mut piece = 2.0f64;
+    while count(piece) > room {
+        piece *= 1.25;
+        if piece > 0.75 * narrowest { return None; }
+    }
     let mut boxes = Vec::new();
-    for branch in &plan.branches {
+    for branch in branches {
         for pair in branch.windows(2) {
-            let (a,b)=(pair[0],pair[1]);
-            let pieces=((b[0]-a[0]).hypot(b[1]-a[1])/2.0).ceil().max(1.0) as usize;
-            if pieces>500 || boxes.len()+pieces>500 { return None; }
+            let (a, b) = (pair[0], pair[1]);
+            let pieces = ((b[0] - a[0]).hypot(b[1] - a[1]) / piece).ceil().max(1.0) as usize;
+            if boxes.len() + pieces + pads.len() > MAX_BLOCKERS { return None; }
+            let high = a[2].max(b[2]) + BLOCKER_ABOVE;
             for i in 0..pieces {
-                let t=(i as f64+0.5)/pieces as f64;
-                boxes.push(Pillar {x:a[0]+(b[0]-a[0])*t,y:a[1]+(b[1]-a[1])*t,
-                    width:2.0*(a[3].max(b[3])+3.0),low:0.0,high:1000.0});
+                let t = (i as f64 + 0.5) / pieces as f64;
+                boxes.push(Pillar { x: a[0] + (b[0] - a[0]) * t, y: a[1] + (b[1] - a[1]) * t, width: widest(a, b), low: 0.0, high });
             }
         }
     }
     // Contact pads can extend beyond the thin branch itself.
-    for route in &plan.routes {
-        if boxes.len()>=500 { return None; }
-        let width=route.support.width(item.data.settings.spacing).max(2.0)+6.0;
-        boxes.push(Pillar{x:route.support.x,y:route.support.y,width,low:0.0,high:1000.0});
+    for &(x, y, width, top) in pads {
+        if boxes.len() >= MAX_BLOCKERS { return None; }
+        boxes.push(Pillar { x, y, width, low: 0.0, high: top + BLOCKER_ABOVE });
     }
-    if boxes.is_empty() { return None; }
+    (!boxes.is_empty()).then_some(boxes)
+}
+
+/// Project protected support footprints upward: native automatic contacts must stay away
+/// from our separate bodies. A G-code collision/floating check still decides acceptance.
+fn automatic_blockers(item: &Item, plan: &ModelPlan) -> Option<Vec<project::Volume>> {
+    let pads: Vec<(f64, f64, f64, f64)> = plan.routes.iter()
+        .map(|route| (route.support.x, route.support.y, route.support.width(item.data.settings.spacing).max(2.0) + 6.0, route.support.surface_z))
+        .collect();
+    let boxes = blocker_boxes(&plan.branches, &pads)?;
     let affine=item.input.placed();let back=affine.inverse()?;let mirrored=affine.determinant()<0.0;
     Some(separated(boxes).iter().map(|group| {
         let (world,mut triangles)=listed(&pillar_mesh(group));
@@ -597,4 +625,38 @@ fn body_checks(plan: &ModelPlan, undersides: Vec<Vec<[f64; 3]>>) -> Vec<Check> {
         }
     }
     checks
+}
+
+#[cfg(test)]
+mod blocker_tests {
+    use super::*;
+
+    fn line(length: f64, z: f64) -> Vec<[f64; 4]> {
+        (0..=(length as usize / 10)).map(|i| [i as f64 * 10.0, 0.0, z, 1.0]).collect()
+    }
+
+    #[test]
+    fn blockers_stop_just_above_the_support_instead_of_one_kilometre() {
+        let boxes = blocker_boxes(&[line(40.0, 12.0)], &[(0.0, 0.0, 8.0, 15.0)]).unwrap();
+        assert!(boxes.iter().all(|b| b.low == 0.0 && b.high <= 15.0 + BLOCKER_ABOVE + 1e-9), "{:?}", boxes.iter().map(|b| b.high).fold(0.0, f64::max));
+        assert!(boxes.iter().any(|b| (b.high - (12.0 + BLOCKER_ABOVE)).abs() < 1e-9), "Ast bestimmt seine eigene Höhe");
+    }
+
+    #[test]
+    fn long_branches_get_longer_pieces_instead_of_giving_up() {
+        // 3000 mm Ast: bei 2 mm Stücken wären es 1500 Stücke; mit 600 mm Ast und vielen Kontaktflächen reicht das Limit nicht mehr bei 2 mm.
+        let pads: Vec<(f64, f64, f64, f64)> = (0..1000).map(|i| (i as f64 * 7.0, 50.0, 8.0, 10.0)).collect();
+        let boxes = blocker_boxes(&[line(3000.0, 5.0)], &pads).expect("früher: bei mehr als 500 Körpern aufgegeben");
+        assert!(boxes.len() <= MAX_BLOCKERS);
+        // Keine Lücke: Abstand benachbarter Stücke bleibt kleiner als die Breite.
+        let mut xs: Vec<f64> = boxes.iter().filter(|b| b.low == 0.0 && (b.y - 0.0).abs() < 1e-9).map(|b| b.x).collect();
+        xs.sort_by(f64::total_cmp);
+        assert!(xs.windows(2).all(|w| w[1] - w[0] <= 8.0 + 1e-9), "Lücke im Schutzbereich");
+    }
+
+    #[test]
+    fn far_too_many_still_gives_up_so_the_gcode_check_decides() {
+        let pads: Vec<(f64, f64, f64, f64)> = (0..3000).map(|i| (i as f64, 0.0, 8.0, 10.0)).collect();
+        assert!(blocker_boxes(&[], &pads).is_none());
+    }
 }

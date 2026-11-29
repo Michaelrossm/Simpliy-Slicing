@@ -157,7 +157,12 @@ pub fn connect(port: String, baud: u32) -> Result<SerialSnapshot, String> {
     if state.session.is_some() { return Err("Es ist bereits eine USB-Verbindung vorhanden. Erst trennen.".into()); }
     // Opening a serial port may reset some controller boards by toggling DTR.
     let device = serialport::new(port.as_str(), baud).timeout(Duration::from_millis(READ_TIMEOUT))
-        .open().map_err(|e| format!("USB/COM-Verbindung fehlgeschlagen: {e}"))?;
+        .open().map_err(|e| {
+            let hint = if cfg!(unix) && matches!(e.kind, serialport::ErrorKind::Io(std::io::ErrorKind::PermissionDenied)) {
+                " Unter Linux muss der Benutzer in der Gruppe „dialout“ (Arch: „uucp“) sein: sudo usermod -aG dialout $USER, danach neu anmelden."
+            } else { "" };
+            format!("USB/COM-Verbindung fehlgeschlagen: {e}.{hint}")
+        })?;
     let status = Arc::new(Mutex::new(SerialSnapshot::new(port, baud)));
     let (sender, receiver) = mpsc::channel();
     let output = Arc::clone(&status);

@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import {
   pick, makePrinter, makeMaterial, applyMaterial, applyQuality, applyPreset, setValue, effective,
   saveToLibrary, loadFromLibrary, unsaved, translateImport, migrate, materialFromProcess, materialsFor, SCHEMA,
-} from '../frontend/profiles.js';
-import * as P from '../frontend/profiles.js';
+} from '../frontend/core/profiles.js';
+import * as P from '../frontend/core/profiles.js';
 
 const catalog = JSON.parse(fs.readFileSync(new URL('../frontend/engine-catalog.json', import.meta.url), 'utf8'));
 const byKey = new Map(catalog.map(s => [s.key, s]));
@@ -161,7 +161,7 @@ test('Migration: dasselbe Profil zweimal (Entwurf und Kopie) ergibt keine doppel
 });
 
 test('Zuweisung wie S3D: Auswählen und Speichern wirken nur auf zugewiesene Einstellungen', async () => {
-  const {categoryOf, controlled, applyControlled, valuesFrom, defaultCategory} = await import('../frontend/profiles.js');
+  const {categoryOf, controlled, applyControlled, valuesFrom, defaultCategory} = await import('../frontend/core/profiles.js');
   const state = {presets: [{id: 'b', kind: 'extras', name: 'Brim', values: {brim_width: 5}}], filaments: [],
     printers: [{qualities: [{id: 'f', name: 'Fine', values: {temperature: 215, layer_height: 0.1}}]}]};
   assert.equal(defaultCategory('temperature', byKey, state), 'material');
@@ -183,7 +183,7 @@ test('Zuweisung wie S3D: Auswählen und Speichern wirken nur auf zugewiesene Ein
 });
 
 test('Schichthöhe: eigene Standardwerte, Volumenfluss begrenzt', async () => {
-  const {layerHeightValues} = await import('../frontend/profiles.js');
+  const {layerHeightValues} = await import('../frontend/core/profiles.js');
   const fine = layerHeightValues(0.1, 0.4), coarse = layerHeightValues(0.3, 0.5);
   assert.equal(fine.top_solid_layers, 8);
   assert.equal(fine.bottom_solid_layers, 6);
@@ -194,7 +194,7 @@ test('Schichthöhe: eigene Standardwerte, Volumenfluss begrenzt', async () => {
 });
 
 test('Auto-Konfig-Offset: nur bei aktiver Option, auch je Werkzeug und Prozentwerte', async () => {
-  const {withOffsets} = await import('../frontend/profiles.js');
+  const {withOffsets} = await import('../frontend/core/profiles.js');
   const proc = {quality_id: 'layer-10', material_id: 'abs'};
   const offsets = [{cat: 'quality', option: 'layer-10', key: 'temperature', delta: 5},
     {cat: 'quality', option: 'layer-30', key: 'temperature', delta: -5},
@@ -207,7 +207,7 @@ test('Auto-Konfig-Offset: nur bei aktiver Option, auch je Werkzeug und Prozentwe
 });
 
 test('gespeicherten Prozess gleichen Namens nur nach Bestätigung überschreiben', async () => {
-  const {saveToLibrary} = await import('../frontend/profiles.js');
+  const {saveToLibrary} = await import('../frontend/core/profiles.js');
   const library = [{id: 'saved-1', name: 'PETG', data: {values: {temperature: 240}}}];
   const proc = {name: 'Neu', values: {temperature: 250}, origins: {}};
   assert.throws(() => saveToLibrary(library, proc, {asNew: true, name: 'PETG'}), e => e.existing === 'saved-1');
@@ -263,7 +263,7 @@ test('Auto-Konfiguration uebernehmen: Vorhandenes bleibt unveraendert', () => {
 });
 
 // ---- Auto-Konfig Farbe -----------------------------------------------------------------------------------------------
-import {offsetNote} from '../frontend/process-dialog.js';
+import {offsetNote} from '../frontend/ui/process-dialog.js';
 const redMaterial = () => {
   const m = makeMaterial({name: 'PLA', values: {...base, temperature: 253}, byKey});
   m.colors = [{id: 'rot', name: 'Rot', colour: '#e53935', offsets: {temperature: -5}}];

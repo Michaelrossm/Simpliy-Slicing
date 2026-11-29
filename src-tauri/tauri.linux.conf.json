@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": ["deb", "appimage"],
+    "icon": ["icons/icon.png"],
+    "category": "Graphics and Design",
+    "shortDescription": "3D-Druck-Slicer-Oberfläche (nutzt die unveränderte PrusaSlicer-3.0-Engine)",
+    "linux": {
+      "deb": {
+        "recommends": ["flatpak"]
+      }
+    }
+  }
+}

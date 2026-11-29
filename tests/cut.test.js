@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createModelActions} from '../frontend/model-actions.js';
-import {volumeMesh} from '../frontend/geometry.js';
+import {createModelActions} from '../frontend/core/model-actions.js';
+import {volumeMesh} from '../frontend/core/geometry.js';
 
 const mesh = {vertices: new Float32Array([0, 0, 0, 40, 0, 0, 40, 20, 0, 0, 20, 0, 0, 0, 30, 40, 0, 30, 40, 20, 30, 0, 20, 30]), indices: new Uint32Array([0, 1, 2])};
 
@@ -36,7 +36,7 @@ test('Geneigter Schnitt: Ebene dreht um den eingestellten Winkel', () => {
   assert.ok(Math.min(...distances.map(Math.abs)) < 1e-6);
 });
 
-import {placement, keptPlanes} from '../frontend/geometry.js';
+import {placement, keptPlanes} from '../frontend/core/geometry.js';
 
 test('Lage nach einem X-Schnitt: nur der behaltene Teil zählt', () => {
   const state = {models: [{id: 'a', name: 'Teil', path: 'p', plate: 'p1'}], plates: [], ui: {active_plate: 'p1', selected_model_id: 'a'}};

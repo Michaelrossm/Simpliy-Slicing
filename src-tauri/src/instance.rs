@@ -1,5 +1,5 @@
 //! Nur ein Simpliy je Arbeitsbereich.
-//! 1. Sperrdatei, solange das Programm laeuft. Windows gibt sie auch nach einem Absturz frei.
+//! 1. Sperrdatei, solange das Programm laeuft. Das System gibt sie auch nach einem Absturz frei.
 //! 2. Aeltere Programmstaende kennen die Sperre nicht: Darum wird nie ueber fremde Aenderungen gespeichert.
 use std::{
     fs,
@@ -44,7 +44,7 @@ impl InstanceLock {
                 use std::os::windows::fs::OpenOptionsExt;
                 options.share_mode(0);
             }
-            match options.open(&path) {
+            match options.open(&path).and_then(|file| lock_exclusive(&file).map(|()| file)) {
                 Ok(file) => return Ok(InstanceLock { _file: file }),
                 // 32 = wird von einem anderen Prozess benutzt, 33 = gesperrt
                 Err(e) if matches!(e.raw_os_error(), Some(32 | 33)) || e.kind() == ErrorKind::WouldBlock => {
@@ -57,6 +57,19 @@ impl InstanceLock {
             }
         }
     }
+}
+
+/// Windows sperrt ueber den Freigabemodus beim Oeffnen; Linux/macOS ueber eine Dateisperre, die beim Beenden oder Absturz entfaellt.
+#[cfg(windows)]
+fn lock_exclusive(_file: &fs::File) -> std::io::Result<()> {
+    Ok(())
+}
+#[cfg(not(windows))]
+fn lock_exclusive(file: &fs::File) -> std::io::Result<()> {
+    file.try_lock().map_err(|e| match e {
+        fs::TryLockError::WouldBlock => std::io::Error::from(ErrorKind::WouldBlock),
+        fs::TryLockError::Error(error) => error,
+    })
 }
 
 /// Merkt sich, was dieses Programm zuletzt gelesen oder geschrieben hat.
@@ -105,7 +118,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(windows)]
     fn a_second_program_is_refused_until_the_first_ends() {
         let folder = folder("simpliy-lock");
         let first = InstanceLock::acquire(&folder, Duration::ZERO).unwrap();

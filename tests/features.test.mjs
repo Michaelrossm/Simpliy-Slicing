@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 const load = name => import(new URL(`../frontend/${name}`, import.meta.url).href);
-const {ensurePlates, plateModels, plateProcesses, planPlate} = await load('plate-plan.js');
-const {freePlateName, setPlateName} = await load('plate-plan.js');
-const {textVolume} = await load('text-mesh.js');
-const {measure} = await load('measure.js');
-const {volumeMesh} = await load('geometry.js');
+const {ensurePlates, plateModels, plateProcesses, planPlate} = await load('core/plate-plan.js');
+const {freePlateName, setPlateName} = await load('core/plate-plan.js');
+const {textVolume} = await load('core/text-mesh.js');
+const {measure} = await load('core/measure.js');
+const {volumeMesh} = await load('core/geometry.js');
 const opentype = await load('vendor/opentype/opentype.module.js');
 const catalog = JSON.parse(fs.readFileSync(new URL('../frontend/engine-catalog.json', import.meta.url), 'utf8'));
 const byKey = new Map(catalog.map(c => [c.key, c]));

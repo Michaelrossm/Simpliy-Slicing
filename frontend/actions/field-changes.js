@@ -1,6 +1,7 @@
 // Feldaenderungen im Prozess- und Bibliotheksfenster (frueherer zweiter Schalter).
 // Erzeugt aus dem frueheren Aktions-Schalter von app.js; Abhaengigkeiten kommen ausdruecklich ueber `env`.
-import * as P from '../profiles.js';
+import * as P from '../core/profiles.js';
+import {printerConflicts, modelProcessIds} from '../core/process-printer-rule.js';
 
 /** env: siehe actionEnv in app.js. */
 export function createFieldChangeActions(env) {
@@ -63,12 +64,22 @@ export function createFieldChangeActions(env) {
   }
 
   async function procPrinterAction({el, proc, bundle}) {
+    const before = proc.printer_id;
     proc.printer_id = el.value;
+    // Ein Bauteil wird auf einem Drucker gedruckt: Prozesse desselben Bauteils müssen denselben Drucker haben.
+    const conflict = printerConflicts(env.state.models.filter(m => modelProcessIds(m).includes(proc.id)), env.state.processes, env.printerOf, env.activeProcess?.().id)[0];
+    if (conflict) {
+      proc.printer_id = before;
+      env.notify(conflict, true);
+      env.render();
+      return;
+    }
     const pr = env.printerOf(proc);
     const allowed = P.materialsFor(pr, env.state.filaments);
     if (proc.material_id && !allowed.some((m) => m.id === proc.material_id)) {
-      const m = env.state.filaments.find((x) => x.id === pr?.default_material) || allowed[0];
+      const m = allowed.find((x) => x.id === pr?.default_material) || allowed[0];
       if (m) P.applyMaterial(proc, m, env.catalogByKey);
+      else delete proc.material_id; // Drucker ohne Materialien: nichts vom vorigen Drucker behalten
     }
     env.notify(`Drucker „${pr?.name}“ gewählt. Prozesswerte bleiben, Druckerwerte kommen vom neuen Drucker.`);
   }

@@ -1,6 +1,6 @@
 // Druckerverwaltung und Materialbibliothek.
 // Erzeugt aus dem frueheren Aktions-Schalter von app.js; Abhaengigkeiten kommen ausdruecklich ueber `env`.
-import * as P from '../profiles.js';
+import * as P from '../core/profiles.js';
 
 /** env: siehe actionEnv in app.js. */
 export function createLibraryActions(env) {
@@ -186,7 +186,7 @@ export function createLibraryActions(env) {
         proc.printer_id = printerEdit;
         const allowed = P.materialsFor(chosen, env.state.filaments);
         if (proc.material_id && !allowed.some((m) => m.id === proc.material_id)) {
-          const m = env.state.filaments.find((x) => x.id === chosen.default_material) || allowed[0];
+          const m = allowed.find((x) => x.id === chosen.default_material) || allowed[0];
           if (m) P.applyMaterial(proc, m, env.catalogByKey);
         }
         env.baseKey = '';
@@ -246,7 +246,37 @@ export function createLibraryActions(env) {
   }
 
   /** Aktionsname -> Funktion. */
+  /** Materialien, die zur Suche passen (Name, Art, Hersteller). */
+  const matching = q => [...env.state.filaments, ...(env.state.printers.find(x => x.id === printerEdit)?.material_profiles || [])].filter(m => !q || `${m.name} ${m.type || ''} ${m.manufacturer || ''}`.toLowerCase().includes(String(q).toLowerCase()));
+  function printerMaterials(mode, query) {
+    const pr = env.state.printers.find(x => x.id === printerEdit);
+    if (!pr) return;
+    const assigned = !pr.materials_explicit && !(pr.materials || []).length ? env.state.filaments.map(m => m.id) : (pr.materials || []);
+    const ids = matching(query).filter(m => assigned.includes(m.id)).map(m => m.id);
+    const disabled = new Set(pr.disabled_materials || []);
+    for (const id of ids) mode === 'all' ? disabled.delete(id) : disabled.add(id);
+    pr.disabled_materials = [...disabled];
+    if (pr.default_material && disabled.has(pr.default_material)) pr.default_material = '';
+    env.update();
+  }
+
   const actions = {
+    'printer-material-remove': async ({el}) => {
+      const pr = env.state.printers.find(x => x.id === printerEdit);
+      if (!pr) return;
+      const material = (pr.material_profiles || []).find(m => m.id === el.dataset.id) || env.state.filaments.find(m => m.id === el.dataset.id);
+      if (!material || !(await env.confirmRemove(`„${material.name}“ von „${pr.name}“ entfernen? Druckerspezifische Materialwerte werden gelöscht. Das Material in der Bibliothek und andere Drucker bleiben erhalten.`, {title: 'Material vom Drucker entfernen', ok: 'Entfernen'}))) return;
+      const allowed = !pr.materials_explicit && !(pr.materials || []).length ? env.state.filaments.map(m => m.id) : (pr.materials || []);
+      pr.materials = allowed.filter(id => id !== el.dataset.id);
+      pr.materials_explicit = true;
+      pr.disabled_materials = (pr.disabled_materials || []).filter(id => id !== el.dataset.id);
+      pr.material_profiles = (pr.material_profiles || []).filter(m => m.id !== el.dataset.id);
+      if (pr.material_values) delete pr.material_values[el.dataset.id];
+      if (pr.default_material === el.dataset.id) pr.default_material = '';
+      env.update();
+    },
+    'printer-materials-all': ({el}) => printerMaterials('all', el.dataset.query),
+    'printer-materials-none': ({el}) => printerMaterials('none', el.dataset.query),
     'printer-net-test': printerNetTestAction,
     'quality-add': qualityAddAction,
     'quality-default': qualityDefaultAction,
@@ -258,7 +288,7 @@ export function createLibraryActions(env) {
     'set-default-filament': setDefaultFilamentAction,
     'choose-printer': choosePrinterAction,
     'open-printer-web': openPrinterWebAction,
-    'new-printer': newPrinterAction,
+    'new-printer-empty': newPrinterAction,
     'clone-printer': clonePrinterAction,
     'remove-printer': removePrinterAction,
     'set-default-printer': setDefaultPrinterAction,

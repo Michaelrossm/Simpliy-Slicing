@@ -1,29 +1,30 @@
-import {sectionRange, clampSectionPosition} from './section.js';
-import {visibleProcesses} from './process-utils.js';
-import {Viewport} from './viewport.js';
-import {readPacket, readMesh} from './native.js';
-import {readPreview} from './preview-data.js';
-import {PLACE} from './settings-layout.js';
-import {applyEngineTexts} from './option-labels.js';
-import {getLanguagePreference, getLanguage, setLanguagePreference, translateDOM, watchTranslations} from './i18n.js';
-import {createSerialPanel} from './serial-panel.js'; // --simpliy-usb-monitor-alpha2
-import {getThemePreference,setThemePreference,applyTheme,watchSystemTheme} from './themes.js';
-import {baseValues, compileConfig, display, convert} from './engine-config.js';
-import {renderColorDialog} from './color-dialog.js';
-import {esc, renderProcessDialog, renderSearchResults} from './process-dialog.js';
-import {renderDock, renderRail, renderQuickbar, renderSidebar, renderPreviewControls, paintStates, PREVIEW_METRICS} from './workbench.js';
-import {createModelActions} from './model-actions.js';
-import {libraryValues, effectiveBed, buildJob} from './print-job.js';
-import {placement} from './geometry.js';
-import {SUPPORT_MODES} from './support-panel.js';
-import {supportCount, quickSupports} from './support-plate.js';
+import {sectionRange, clampSectionPosition} from './core/section.js';
+import {visibleProcesses} from './core/process-utils.js';
+import {Viewport} from './ui/viewport.js';
+import {readPacket, readMesh} from './core/native.js';
+import {readPreview} from './core/preview-data.js';
+import {PLACE} from './core/settings-layout.js';
+import {applyEngineTexts} from './core/option-labels.js';
+import {getLanguagePreference, getLanguage, setLanguagePreference, translateDOM, watchTranslations} from './ui/i18n.js';
+import {createSerialPanel} from './ui/serial-panel.js'; // --simpliy-usb-monitor-alpha2
+import {getThemePreference,setThemePreference,applyTheme,watchSystemTheme} from './ui/themes.js';
+import {baseValues, compileConfig, display, convert} from './core/engine-config.js';
+import {renderColorDialog} from './ui/color-dialog.js';
+import {setAppearance} from './core/filament-appearance.js';
+import {esc, renderProcessDialog, renderSearchResults} from './ui/process-dialog.js';
+import {renderDock, renderRail, renderQuickbar, renderSidebar, renderPreviewControls, paintStates, PREVIEW_METRICS} from './ui/workbench.js';
+import {createModelActions} from './core/model-actions.js';
+import {libraryValues, effectiveBed, buildJob, fansAndTemps} from './core/print-job.js';
+import {placement} from './core/geometry.js';
+import {SUPPORT_MODES} from './ui/support-panel.js';
+import {supportCount, quickSupports} from './core/support-plate.js';
 let quickCache=null;
-import {createSupportClient} from './support-client.js';
-import {PaintMesh} from './paint-core.js';
-import {ensurePlates,plateModels,plateProcesses,planPlate} from './plate-plan.js';
-import {createFeatures} from './features.js';
-import {renderPlateBar,renderAssignment,renderMaterials} from './feature-panels.js';
-import * as P from './profiles.js';
+import {createSupportClient} from './core/support-client.js';
+import {PaintMesh} from './core/paint-core.js';
+import {ensurePlates,plateModels,plateProcesses,planPlate} from './core/plate-plan.js';
+import {createFeatures} from './ui/features.js';
+import {renderPlateBar,renderAssignment,renderMaterials} from './ui/feature-panels.js';
+import * as P from './core/profiles.js';
 import {createColorActions} from './actions/colors.js';
 import {createOffsetActions} from './actions/offsets.js';
 import {createZoneActions} from './actions/zones.js';
@@ -38,12 +39,19 @@ import {createConfigFilesActions} from './actions/config-files.js';
 import {createAutoConfigActions} from './actions/auto-config.js';
 import {createProfileEditorActions} from './actions/profile-editor.js';
 import {createLibraryActions} from './actions/library.js';
+import {createWizardActions,needsFirstRun} from './actions/wizard.js';
+import {createCr3dActions} from './actions/cr3d.js';
+import * as ML from './core/material-list.js';
+import {shell} from './ui/dialog-shell.js';
+import {renderHelp, renderEngine, fmtMB} from './ui/help-dialog.js';
+import {renderPrusaPresetsDialog} from './ui/prusa-presets-dialog.js';
+import {printerConflicts} from './core/process-printer-rule.js';
 import {createFieldChangeActions} from './actions/field-changes.js';
 import {createEngineUpdateActions} from './actions/engine-update.js';
-import * as Z from './zone-plan.js';
-import {planNativeZones, applyNativeZones, canUseLegacyZoneFallback, zonePostFor} from './native-zone-plan.js';
+import * as Z from './core/zone-plan.js';
+import {planNativeZones, installNativeZones, canUseLegacyZoneFallback} from './core/native-zone-plan.js';
 const {zoneOf,zoneActive}=Z;
-import {renderPrinterManager,renderMaterialLibrary,renderAssign} from './profile-ui.js';
+import {renderPrinterManager,renderMaterialLibrary,renderAssign} from './ui/profile-ui.js';
 
 const $=(s,root=document)=>root.querySelector(s);
 const id=(p='id')=>`${p}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(10)),x=>x.toString(16).padStart(2,'0')).join('')}`;
@@ -58,7 +66,7 @@ let saveTimer=null,lastSynced='',saveChain=Promise.resolve(),toastTimer=null;
 // Dialoge
 let modal='',modalReturn='',dialogSnapshot=null;
 let settingEditTarget='smart',activeSettingTab='Extruder',settingsPage={},settingSearch='',highlightKey='';
-let netMessage=null,printerFilter='',materialFilter='';
+let netMessage=null,printerFilter='',materialFilter='',printerMaterialFilter='',printerMaterialSort='type',materialMaker='';
 
 // Auto-Konfigurationen: Liste der Optionen je Kategorie und die zugewiesenen Einstellungen.
 const autoKeys=()=>[...PLACE.keys()];
@@ -74,6 +82,31 @@ const actionEnv={
   notify:(...a)=>notify(...a),confirmRemove:(...a)=>confirmRemove(...a),
   render:()=>render(),update:()=>update(),
   openModal:name=>openModal(name),closeModal:()=>closeModal(),getModal:()=>modal,
+  applyProcessDefaults:(values,label)=>{const proc=activeProcess();if(!proc?.values)return;Object.assign(proc.values,values);proc.origins??={};for(const key of Object.keys(values))proc.origins[key]=`Hersteller: ${label}`;baseKey='';update()},
+  engineView:()=>({state,engineList,busy}),
+  storeActiveAutos:(...a)=>storeActiveAutos(...a),
+  materialDatabase:()=>cr3d.database(),
+  loadDatabaseMaterials:(ids,printerIds)=>cr3d.loadIds(ids,printerIds,printerIds),
+  // Materialdatenbank: Filamentprofile der Prusa-Engine (alle Druckprofile eines Prusa-Druckers, je Name einmal)
+  prusaMaterials:async()=>{
+    await loadEnginePrinters();
+    // Älteste Druckerreihe zuerst: dort heißen die Profile schlicht „Prusament PLA“; neuere Profile tragen den Druckerzusatz („@MK4 0.4“),
+    // der entfällt. Je Name erscheint ein Material.
+    const order=[/MK3S/i,/MK3/i,/MK4/i];
+    const printers=order.map(re=>prusaPrinters.find(p=>re.test(p.name))).filter((p,i,a)=>p&&a.indexOf(p)===i);
+    if(!printers.length&&prusaPrinters[0])printers.push(prusaPrinters[0]);
+    const found=new Map();
+    for(const printer of printers){
+      const answer=await invoke('query_prusa_profiles',{enginePath:state.engine_path,printer:printer.name});
+      for(const print of answer.print_profiles||[])for(const f of print.filament_profiles||[]){const name=ML.cleanProfileName(f);if(name&&!found.has(name.toLowerCase()))found.set(name.toLowerCase(),{name,preset:{printer:printer.name,print:print.name,tool:print.tool_print_profiles?.[0]||'',filament:f}})}
+    }
+    return [...found.values()].sort((a,b)=>a.name.localeCompare(b.name));
+  },
+  prusaMaterialValues:async preset=>P.pick(baseValues(await invoke('engine_base_config',{enginePath:state.engine_path,preset})),catalogByKey,['filament']),
+
+  fetchJson:url=>fetch(url).then(r=>{if(!r.ok)throw Error(url);return r.json()}),
+  activatePrinter:async printerId=>{libraryActions.view.printerEdit=printerId;await libraryActions.actions['set-default-printer']()},
+  selectedLibraryPrinter:()=>libraryActions.view.printerEdit||state.active_printer_id,
   shell:(...a)=>shell(...a),activeProcess:()=>activeProcess(),visibleProcesses:list=>visibleProcesses(list),
   invalidateBase:()=>{baseKey=''},byId:id=>document.getElementById(id),
   setJobStatus:v=>setJobStatus(v),resetEngine:()=>{baseKey='';prusaPrinters=[];prusaProfiles=[]},resetUpdateInfo:()=>{updateInfo=null},
@@ -179,17 +212,19 @@ const configFilesActions=createConfigFilesActions(actionEnv);
 const autoConfigActions=createAutoConfigActions(actionEnv);
 const profileEditorActions=createProfileEditorActions(actionEnv);
 const libraryActions=createLibraryActions(actionEnv);
+const wizard=createWizardActions(actionEnv);
+const cr3d=createCr3dActions(actionEnv);
 const fieldChanges=createFieldChangeActions(actionEnv);
 const engineUpdate=createEngineUpdateActions(actionEnv);
 /** Aktionsname -> Funktion({proc, el}). Was hier steht, steht nicht mehr im grossen Schalter von handleAction. */
-const actionTable={...offsets.actions,...colors.actions,...zones.actions,...assignment.actions,...favorites.actions,...processReset.actions,...engineUpdate.actions,...navigationActions.actions,...jobActions.actions,...toolListsActions.actions,...processOpsActions.actions,...configFilesActions.actions,...autoConfigActions.actions,...profileEditorActions.actions,...libraryActions.actions};
+const actionTable={...offsets.actions,...colors.actions,...zones.actions,...assignment.actions,...favorites.actions,...processReset.actions,...engineUpdate.actions,...navigationActions.actions,...jobActions.actions,...toolListsActions.actions,...processOpsActions.actions,...configFilesActions.actions,...autoConfigActions.actions,...profileEditorActions.actions,...libraryActions.actions,...wizard.actions,...cr3d.actions};
 /** Feldname (data-field) -> Funktion({el, proc, bundle}); true = Ereignis erledigt, sonst folgt update(). */
 const fieldTable={...fieldChanges.actions,...engineUpdate.fields};
 /** Aenderungs-Ereignisse der Module (liefern true, wenn sie das Ereignis behandelt haben). */
 const earlyChange=[assignment.change];
 const lateChange=[colors.change,zones.change,offsets.change];
 function autoList(cat,proc){
-  if(cat==='material')return [...state.filaments,...pendingOf(proc,'material')];
+  if(cat==='material')return [...(printerOf(proc)?.material_profiles||[]),...state.filaments,...pendingOf(proc,'material')].filter((m,i,a)=>a.findIndex(x=>x.id===m.id)===i);
   if(cat==='quality')return [...(printerOf(proc)?.qualities||[]),...pendingOf(proc,'quality')];
   return [...(state.presets??=[]).filter(p=>p.kind===cat),...pendingOf(proc,cat)];
 }
@@ -201,12 +236,12 @@ function commitPending(proc){
     if(cat==='colors')continue;
     if(cat==='offsetRules')continue;
     if(cat==='offsets'){state.auto_offsets=[...(state.auto_offsets||[]),...list];made.push(`${list.length} Offset(s)`);continue}
-    const target=cat==='material'?state.filaments:cat==='quality'?(printer.qualities??=[]):(state.presets??=[]);
-    for(const o of list){if(!target.some(x=>x.id===o.id)){target.push(o);made.push(`${catName(cat)} „${o.name}“`)}}
-    if(cat==='material'&&printer.materials?.length)for(const o of list)if(!printer.materials.includes(o.id))printer.materials.push(o.id);
+    const target=cat==='material'?(printer.material_profiles??=[]):cat==='quality'?(printer.qualities??=[]):(state.presets??=[]);
+    for(const o of list){if(!target.some(x=>x.id===o.id)){target.push(cat==='material'?{...o,source_kind:'printer'}:o);made.push(`${catName(cat)} „${o.name}“`)}}
+    if(cat==='material'&&printer){printer.materials_explicit=true;printer.materials??=[];for(const o of list)if(!printer.materials.includes(o.id))printer.materials.push(o.id)}
   }
   if(pend.offsetRules){state.auto_offsets=pend.offsetRules;made.push('Auto-Konfig-Offsets')}
-  for(const [id,list] of Object.entries(pend.colors||{})){const m=state.filaments.find(x=>x.id===id);if(m){m.colors=list;made.push(`Farben von „${m.name}“`)}}
+  for(const [id,list] of Object.entries(pend.colors||{})){const m=(printer?.material_profiles||[]).find(x=>x.id===id)||state.filaments.find(x=>x.id===id);if(m){m.colors=list;made.push(`Farben von „${m.name}“`)}}
   delete proc.pending;
   return made;
 }
@@ -214,19 +249,34 @@ const autoField=new Proxy({},{get:(_,cat)=>`${String(cat)}_id`});
 const catName=cat=>P.autoCategories(state).find(c=>c.id===cat)?.name||P.AUTO[cat]||cat;
 const autoValues=(cat,option)=>cat==='material'?(option.settings??={}):(option.values??={});
 function applyAuto(proc,cat,option){
-  const keys=P.applyControlled(proc,autoValues(cat,option),controls(cat),`${catName(cat)}: ${option.name}`);
+  // Material: die Werte des Materials, darüber die Werte, die der Drucker dafür abweichend gespeichert hat
+  const values=cat==='material'?{...autoValues(cat,option),...P.printerMaterialValues(printerOf(proc),option.id)}:autoValues(cat,option);
+  const keys=P.applyControlled(proc,values,controls(cat),`${catName(cat)}: ${option.name}`);
   proc[autoField[cat]]=option.id;
   if(cat==='material'&&proc.color_id&&!(option.colors||[]).some(x=>x.id===proc.color_id))proc.color_id='';
   return keys;
 }
 function storeAuto(proc,cat,option){
+  const printer=printerOf(proc);
+  // Material: Änderungen gehören nur diesem Drucker (eigene Fassung); der Katalogeintrag bleibt unverändert, bis man ihn bewusst überschreibt
+  if(cat==='material'&&printer){(printer.material_values??={})[option.id]=P.valuesFrom(proc,controls(cat));return controls(cat).size}
   Object.assign(autoValues(cat,option),P.valuesFrom(proc,controls(cat)));
+  if(cat==='material'){const meta=ML.materialExtra(proc.values);for(const k of Object.keys(meta))if(meta[k])option[k]=meta[k]}
   return controls(cat).size;
+}
+/** Beim Speichern des Prozesses: jede aktive Auto-Konfiguration (Material, Schichthöhe, Ergänzungen …) bekommt die zugewiesenen Werte des Prozesses. */
+function storeActiveAutos(proc){
+  const done=[];
+  for(const {id} of P.autoCategories(state)){
+    const option=autoList(id,proc).find(x=>x.id===proc[autoField[id]]);
+    if(option){storeAuto(proc,id,option);done.push(`${catName(id)} „${option.name}“`)}
+  }
+  return done;
 }
 function newAutoOption(proc,cat,name){
   const own=P.valuesFrom(proc,controls(cat));
   let option;
-  if(cat==='material'){option=P.makeMaterial({name,values:proc.values,byKey:catalogByKey,taken:state.filaments.map(x=>x.id)});Object.assign(option.settings,own);state.filaments.push(option)}
+  if(cat==='material'){const pr=printerOf(proc);if(!pr)throw Error('Bitte zuerst einen Drucker auswählen.');option=P.makeMaterial({name,values:proc.values,byKey:catalogByKey,taken:[...state.filaments,...(pr.material_profiles||[])].map(x=>x.id),extra:ML.materialExtra(proc.values)});Object.assign(option.settings,own);option.source_kind='printer';(pr.material_profiles??=[]).push(option);pr.materials_explicit=true;(pr.materials??=[]).push(option.id)}
   else if(cat==='quality'){const pr=printerOf(proc);option={id:`quality-${Date.now().toString(36)}`,name,values:own};pr.qualities.push(option)}
   else{option={id:`preset-${Date.now().toString(36)}`,kind:cat,name,values:own};state.presets.push(option)}
   proc[autoField[cat]]=option.id;
@@ -647,6 +697,9 @@ const toolCount=()=>baseFlat?.temperature?.length||1;
 const features=createFeatures({
   state:()=>state,
   processValues:()=>plateValues(),
+  // Kalibrierung: Drucker zur Auswahl und seine Werte (Prozess, dann Material des Druckers, zuletzt die Druckerwerte)
+  printers:()=>state.printers.map(p=>({id:p.id,name:p.name})),
+  printerValues:id=>{const pr=state.printers.find(p=>p.id===id);if(!pr)return {};const mat=P.materialsFor(pr,state.filaments).find(m=>m.id===pr.default_material)||P.materialsFor(pr,state.filaments)[0];return {...plateValues(),...(mat?.settings||{}),...(pr.settings||{})}},
   invoke,id,notify,
   confirm:(message,opts)=>confirmRemove(message,opts),
   update:()=>update(),
@@ -904,7 +957,6 @@ function render(){
       <button data-action="export-project">3MF speichern</button>
       <button data-action="export-gcode" ${features.outputs.has(state.ui.active_plate)?'':'disabled'}>G-Code speichern</button><button data-action="open-upload">Zum Drucker senden</button><button data-action="open-calibration" title="Flow-Test drucken und auswerten">Kalibrierung</button>
       <span class="grow"></span>
-      <button data-action="open-engine">Prusa-Pfad</button>
       <button data-action="backup-workspace">Arbeitsbereich sichern</button>
       <label class="simpliy-theme-picker" title="Design">
   🎨 <select id="simpliy-theme" aria-label="Design" title="Design">
@@ -923,6 +975,7 @@ function render(){
     <option value="en" ${getLanguagePreference()==='en'?'selected':''}>English</option>
   </select>
 </label>
+<button data-action="wizard-start" title="Geführte Einrichtung: Drucker in wenigen Schritten anlegen">Einrichtung</button>
 <button data-action="help">Hilfe</button>
     </header>
     <div class="workspace">
@@ -1141,7 +1194,7 @@ function processContext(){
     dirty:!!proc.values&&P.unsaved(proc,library),
     resettable:proc.values?new Set(Object.keys(proc.values).filter(k=>Object.hasOwn(printer?.settings||{},k))):null,
     network:{printer,secret:features.printerSecret(printer?.id),message:netMessage},
-    slots:proc.values?renderMaterials({tools:toolCount(),preset:enginePreset()||{},filaments:prusaProfiles.find(x=>x.name===enginePreset()?.print)?.filament_profiles||[],bundle,assigned:state.tool_materials,library:state.filaments}):'',
+    slots:proc.values?renderMaterials({tools:toolCount(),preset:enginePreset()||{},filaments:prusaProfiles.find(x=>x.name===enginePreset()?.print)?.filament_profiles||[],bundle,assigned:state.tool_materials,library:autoList('material',proc)}):'',
   };
 }
 
@@ -1198,6 +1251,8 @@ function renderModal(){
     case'process-models':return assignment.renderDialog();
     case'prusa-presets':return renderPrusaPresets();
     case'profile':return renderProfileDialog();
+    case'wizard':return wizard.render();
+    case'cr3d-materials':return cr3d.render();
     case'printers':return renderPrinterDialog();
     case'filaments':return renderFilamentDialog();
     case'engine':return renderEngineDialog();
@@ -1246,17 +1301,7 @@ async function closeProcess(keep){
   update();
 }
 
-function shell(title,subtitle,body,foot='',close=true){
-  return `<div class="overlay" data-action="click-backdrop"><section class="dialog" role="dialog" aria-modal="true" aria-label="${esc(title)}">
-    <div class="dialog-head"><div><h2>${title}</h2><div class="subtitle">${subtitle}</div></div><button class="x" data-action="close-modal" title="Schließen">×</button></div>
-    <div class="dialog-body" data-keep-scroll="dialog:${esc(title)}">${body}</div>
-    <div class="dialog-foot"><span class="grow"></span>${foot}${close?'<button class="primary" data-action="close-modal">Schließen</button>':''}</div>
-  </section></div>`;
-}
-function renderPrusaPresets(){
- const sel=state.ui.prusa_preset||{};const print=prusaProfiles.find(p=>p.name===sel.print);const options=(items,val)=>[...new Set(items)].map(x=>`<option value="${esc(x)}" ${x===val?'selected':''}>${esc(x)}</option>`).join('');
- return shell('Prusa Standardprofile','Kompatible Profile direkt aus der Prusa-Engine',`<div class="hint">Wähle Drucker, Druckprofil, Werkzeugprofil und Filament. Die Liste zeigt alle von der installierten Engine gelieferten Drucker. Diese Auswahl ist die Grundlage; deine Profil- und Prozesswerte werden darüber gelegt.</div><div class="form-grid" style="margin-top:16px"><div class="form-field"><label>Drucker suchen</label><input type="search" data-filter-select="prusa-printer" placeholder="Hersteller oder Modell eingeben"><select data-field="prusa-printer"><option value="">Drucker auswählen</option>${prusaPrinters.map(p=>`<option value="${esc(p.name)}" ${p.name===sel.printer?'selected':''}>${esc(p.name)} (${esc(p.extruders_cnt||1)} Tool)</option>`).join('')}</select></div><div class="form-field"><label>Druckprofil</label><select data-field="prusa-print"><option value="">Druckprofil auswählen</option>${options(prusaProfiles.map(p=>p.name),sel.print)}</select></div><div class="form-field"><label>Werkzeugprofil</label><select data-field="prusa-tool"><option value="">Auswählen</option>${options(print?.tool_print_profiles||[],sel.tool)}</select></div><div class="form-field"><label>Filament suchen</label><input type="search" data-filter-select="prusa-filament" placeholder="Material, Hersteller oder Name"><select data-field="prusa-filament"><option value="">Auswählen</option>${options(print?.filament_profiles||[],sel.filament)}</select></div></div><div class="row wrap"><button data-action="prusa-save-printer">Drucker zu meinen Druckern hinzufügen</button><button data-action="prusa-save-filament">Filament zu meiner Bibliothek hinzufügen</button></div>${renderMaterials({tools:toolCount(),preset:sel,filaments:print?.filament_profiles||[],bundle:layersOf(state.ui.active_plate)[0].bundle,assigned:state.tool_materials,library:state.filaments})}<p>Die Auswahl wird beim Slicing verwendet, sobald alle vier Profile ausgewählt sind. Es werden nur installierte und mit dem Drucker kompatible Prusa-Profile angezeigt.</p>`);
-}
+function renderPrusaPresets(){return renderPrusaPresetsDialog({state,prusaPrinters,prusaProfiles,materialsHtml:(sel,print)=>renderMaterials({tools:toolCount(),preset:sel,filaments:print?.filament_profiles||[],bundle:layersOf(state.ui.active_plate)[0].bundle,assigned:state.tool_materials,library:state.filaments})})}
 function renderProfileDialog(){const bundle=currentProfile(),p=bundle.profile,cats=orderedCats(bundle),cat=cats.find(c=>c.id===profileEditorActions.view.editCat)||cats[0];profileEditorActions.view.editCat=cat?.id||'';const opt=cat?.options.find(o=>o.id===profileEditorActions.view.editOpt)||cat?.options[0];profileEditorActions.view.editOpt=opt?.id||'';
  const header=`<div class="row wrap"><div class="grow" style="min-width:250px"><label>Aktives Simpliy-Profil</label><select data-field="active-profile">${state.profiles.map(p=>`<option value="${esc(p.manifest.profile_id)}" ${p.manifest.profile_id===bundle.manifest.profile_id?'selected':''}>${esc(p.profile.name)}</option>`).join('')}</select></div><button data-action="open-prusa-presets">Prusa Standardprofile</button><button data-action="select-mk3s-builtin">MK3S-Teilprofil</button><button data-action="new-profile">+ Neues Profil</button><button data-action="clone-profile">Duplizieren</button><button data-action="remove-profile" class="danger">Löschen</button><button data-action="import-profile">Prusa-/Simpliy-Profil importieren</button><button class="primary" data-action="export-profile">.simpliyprofile speichern</button></div><div class="row" style="margin:10px 0 14px"><div class="grow"><label>Profilname</label><input data-field="profile-name" value="${esc(p.name)}"></div><span class="pill">Engine-Ziel: ${esc(bundle.manifest.engine_target||'3.0.x')}</span></div>
  <div class="tab-row">${[['auto','Auto-Configure'],['basis','Basisparameter'],['effektiv','Effektive Werte'],['vergleich','Profilvergleich']].map(([id,label])=>`<button class="${profileEditorActions.view.profilePanel===id?'active':''}" data-action="profile-panel" data-panel="${id}">${label}</button>`).join('')}</div>`;
@@ -1277,73 +1322,20 @@ function renderPrinterDialog(){
  if(p&&!p.settings)return shell('Drucker verwalten','Wird vorbereitet','<p>Die Druckerwerte werden angelegt, sobald die Engine bereit ist.</p>');
  const e=p?.engine||{};
  return shell('Drucker verwalten','Eigene Drucker mit allen Druckereinstellungen, Qualitäten und Materialfreigaben',
-  renderPrinterManager({printers:state.printers,printer:p,materials:state.filaments,byKey:catalogByKey,filter:printerFilter,tools:P.toolsOf(e)}),
+  renderPrinterManager({printers:state.printers,printer:p,materials:[...state.filaments.filter(m=>!(p?.material_profiles||[]).some(x=>x.id===m.id)),...(p?.material_profiles||[])],byKey:catalogByKey,filter:printerFilter,matFilter:printerMaterialFilter,matSort:printerMaterialSort,tools:P.toolsOf(e)}),
   `<button data-action="set-default-printer">Als aktiven Drucker verwenden</button><button data-action="save-printers">Speichern</button>`);
 }
 function renderFilamentDialog(){
- const f=state.filaments.find(x=>x.id===(libraryActions.view.filamentEdit||state.active_filament_id))||state.filaments[0];libraryActions.view.filamentEdit=f?.id||'';
+ const db=[...cr3d.model.materials,...cr3d.model.prusa].map(m=>({...m,manufacturer:m.manufacturer||ML.manufacturerFromName(m.name)}));
+ const own=state.filaments.filter(m=>m.source_kind!=='manufacturer'&&!(!m.source_kind&&/^(cr3d-|prusa-)/.test(m.id)&&db.some(d=>d.name.toLowerCase()===m.name.toLowerCase())));
+ const f=own.find(x=>x.id===(libraryActions.view.filamentEdit||state.active_filament_id))||own[0];libraryActions.view.filamentEdit=f?.id||'';
  return shell('Materialbibliothek','Zentrale Materialien mit allen Filamentparametern, für jeden Drucker und Prozess',
-  renderMaterialLibrary({materials:state.filaments,material:f?.settings?f:null,byKey:catalogByKey,filter:materialFilter}));
+  renderMaterialLibrary({materials:own,database:db,material:f?.settings?f:null,byKey:catalogByKey,filter:materialFilter,maker:materialMaker}));
 }
-function renderEngineDialog(){return shell('PrusaSlicer 3.0 – Engine-Konfiguration','Prusa-Engine im Hintergrund',`<div class="form-field"><label>Pfad zur installierten PrusaSlicer-3.0-Anwendung</label><div class="row"><input data-field="engine-path" placeholder="z. B. C:\\Program Files\\Prusa3D\\...\\prusa-slicer-console.exe" value="${esc(state.engine_path||'')}"><button data-action="detect-engine">Automatisch suchen</button></div></div><div class="hint">PrusaSlicer berechnet den G-Code im Hintergrund ohne eigenes Fenster. Geprueft ist Version 3.0.0-alpha14. Deine Prusa-Profile werden nicht veraendert.</div><div id="engine-results" class="muted small-text" style="margin-top:15px"></div>`)}
+function renderEngineDialog(){return renderEngine({state})}
 // ---- Hilfe: Ueber Simpliy, Lizenzen, Aktualisierungen, Slicing-Engine, Programmsymbol ----
 let legal=null,updateInfo=null,engineList=null,helpTab='about',busy='';
-const fmtMB=b=>`${(Number(b||0)/1048576).toFixed(0)} MB`;
-function renderHelpDialog(){
-  const tabs=[['about','Über'],['updates','Updates'],['engine','Slicing-Engine'],['licenses','Lizenzen']]
-    .map(([id,l])=>`<button class="${helpTab===id?'active':''}" data-action="help-tab" data-tab="${id}">${l}</button>`).join('');
-  let body='';
-  if(helpTab==='about'){
-    body=`<div class="about"><img class="about-logo" src="${esc(state.ui.app_logo||'assets/logo.png')}" alt="Logo">
-      <div><h3>Simpliy Slicing</h3><p>Version ${esc(legal?.version||'')}</p><p>© 2026 Michael Roßmann</p>
-      <p class="meta">Simpliy ist ein eigenständiges Programm und kein Fork von PrusaSlicer. Als externer Slicing-Kern startet es das unveränderte, separat installierte PrusaSlicer (AGPLv3, Prusa Research und Mitwirkende). Simpliy ist kein offizielles Prusa-Produkt.</p>
-      <div class="row wrap"><button data-action="choose-app-icon">Programmsymbol ändern…</button><button data-action="choose-app-logo">Logo ändern…</button><button data-action="reset-branding">Standard wiederherstellen</button></div>
-      <p class="meta">Eigenes Symbol: PNG oder ICO (quadratisch, bis 1 MB). Eigenes Logo: PNG/JPG/WebP bis 2 MB.</p></div></div>
-      <div class="help-text">
-      <h3>Ablauf</h3><p>Modell importieren, im Prozess Drucker, Material und Schichthöhe wählen, „Jetzt slicen“.</p>
-      <h3>Ansicht</h3><p>Linke Taste dreht, rechte verschiebt, Mausrad zoomt.</p>
-      <h3>Vorrang der Werte</h3><p>Drucker, Auto-Konfigurationen, manuelle Änderung im Prozess; Auto-Konfig-Offsets beim Slicen.</p>
-      <h3>Upload</h3><p>Sendet nur die Datei. Der Druck wird immer am Drucker gestartet.</p></div>`;
-  }else if(helpTab==='updates'){
-    const u=updateInfo;
-    const channel=state.ui.update_channel||'alpha';
-    const channelSelect=`<div class="form-field"><label>Update-Kanal (gilt für Simpliy und die Prusa-Engine)</label>
-      <select data-field="update-channel"><option value="alpha" ${channel==='alpha'?'selected':''}>Alpha – alle Versionen, auch Vorabtests</option><option value="beta" ${channel==='beta'?'selected':''}>Beta – Beta, Release-Kandidaten und Releases</option><option value="release" ${channel==='release'?'selected':''}>Release – nur stabile Versionen</option></select></div>`;
-    body=`${channelSelect}<div class="form-field"><label>GitHub-Repository für Simpliy-Updates (besitzer/name)</label>
-      <input data-field="update-repo" value="${esc(state.ui.update_repo||'')}" placeholder="noch nicht eingerichtet"></div>
-      <div class="row"><button data-action="check-update" ${busy?'disabled':''}>Nach Updates suchen</button></div>
-      ${u?.error?`<p class="bad">${esc(u.error)}</p>`:''}
-      ${u&&!u.error&&u.available?`<p class="meta">Angeboten: Alpha <b>${esc(u.available.alpha||'–')}</b> · Beta <b>${esc(u.available.beta||'–')}</b> · Release <b>${esc(u.available.release||'–')}</b></p>`:''}
-      ${u&&!u.error?(!u.configured?`<p>${esc(u.message)}</p>`:u.latest?`<p>Installiert: <b>${esc(u.current)}</b> · Neueste im Kanal „${esc(u.channel)}“: <b>${esc(u.latest)}</b> ${u.newer?'– <b>neue Version verfügbar</b>':'– aktuell'}</p>
-        ${u.newer&&u.asset?`<div class="row"><button class="primary" data-action="download-update" ${busy?'disabled':''}>${esc(u.asset.name)} herunterladen (${fmtMB(u.asset.size)})</button></div>`:''}
-        ${u.notes?`<pre class="notes">${esc(u.notes)}</pre>`:''}`:`<p>${esc(u.message||'')}</p>`):''}
-      ${busy==='app'?`<p id="download-state">Download läuft…</p>`:''}
-      <p class="meta">Das Update wird in den Download-Ordner geladen und nicht automatisch ausgeführt.</p>`;
-  }else if(helpTab==='engine'){
-    const l=engineList;
-    const rows=(l?.releases||[]).map(r=>{
-      const active=state.engine_path&&r.path&&state.engine_path.toLowerCase()===r.path.toLowerCase();
-      return `<tr class="${r.tested?'tested':''}"><td><b>${esc(r.version)}</b>${r.tested?' <span class="tag ok">geprüft</span>':' <span class="tag warn">nicht geprüft</span>'}</td>
-        <td>${esc(String(r.published||'').slice(0,10))}</td><td>${fmtMB(r.size)}</td>
-        <td>${active?'<b>aktiv</b>':r.installed?`<button data-action="use-engine" data-path="${esc(r.path)}">Verwenden</button>`:''}</td>
-        <td><button data-action="install-engine" data-version="${esc(r.version)}" data-url="${esc(r.url)}" data-tested="${r.tested?1:0}" ${busy?'disabled':''}>${r.installed?'Neu installieren':'Installieren'}</button></td></tr>`}).join('');
-    body=`<p>Aktive Engine: <code>${esc(state.engine_path||'keine')}</code></p>
-      <p>Zuletzt geprüft: <b>PrusaSlicer ${esc(l?.tested||'3.0.0-alpha15')}</b>. Neuere 3.x-Versionen holt Simpliy automatisch und übernimmt sie nur, wenn sie die benötigten Funktionen haben; die bisherige Version bleibt installiert.</p>
-      <div class="row"><label class="check"><input type="checkbox" data-field="engine-auto-update" ${state.ui.engine_auto_update===false?'':'checked'}> Prusa-Engine automatisch aktuell halten</label><button data-action="engine-check-now" ${busy?'disabled':''}>Jetzt nach neuer Version suchen</button></div>
-      <div class="row"><button data-action="list-engines" ${busy?'disabled':''}>Versionen von GitHub laden</button></div>
-      ${l?.error?`<p class="bad">${esc(l.error)}</p>`:''}
-      ${rows?`<table class="engines"><thead><tr><th>Version</th><th>Veröffentlicht</th><th>Größe</th><th></th><th></th></tr></thead><tbody>${rows}</tbody></table>`:''}
-      ${busy==='engine'?`<p id="download-state">Download läuft…</p>`:''}
-      <p class="meta">Installiert wird nur in Simpliys eigenen Ordner (%LOCALAPPDATA%\\SimpliySlicing\\engines). Bestehende PrusaSlicer-Installationen und Prusa-Einstellungen bleiben unberührt. Quelle: github.com/prusa3d/PrusaSlicer (AGPLv3).</p>`;
-  }else{
-    const which=state.ui.legal_tab||'license';
-    body=`<div class="row"><button class="${which==='license'?'active':''}" data-action="legal-tab" data-tab="license">Lizenz</button>
-      <button class="${which==='notices'?'active':''}" data-action="legal-tab" data-tab="notices">Drittanbieter</button>
-      <button class="${which==='inventory'?'active':''}" data-action="legal-tab" data-tab="inventory">Komponenten</button></div>
-      <pre class="legal">${esc(legal?.[which]||'Wird geladen…')}</pre>`;
-  }
-  return shell('Hilfe','Simpliy Slicing',`<nav class="pd-subtabs help-tabs">${tabs}</nav>${body}`);
-}
+function renderHelpDialog(){return renderHelp({state,legal,updateInfo,engineList,helpTab,busy})}
 function applyBranding(){
   document.documentElement.style.setProperty('--brand-icon',`url("${state.ui.app_icon?`data:image/png;base64,${state.ui.app_icon}`:'assets/icon-64.png'}")`);
   if(window.__TAURI__&&state.ui.app_icon)invoke('set_app_icon',{pngBase64:state.ui.app_icon}).catch(e=>notify(String(e),true));
@@ -1425,6 +1417,7 @@ async function addImportedPrinter(src){
 }
 function addImportedMaterial(src){
   const m=P.makeMaterial({name:src.name,values:{...baseFlat,...src.values},byKey:catalogByKey,taken:state.filaments.map(x=>x.id)});
+  if(Array.isArray(src.colors))m.colors=clone(src.colors);
   if(state.filaments.some(x=>x.name===m.name))m.name=`${m.name} (Import)`;
   state.filaments.push(m);return m;
 }
@@ -1510,7 +1503,7 @@ function adoptAuto(entry,proc,report){
 /** Farbe samt Farb-Offsets aus der Datei: gleiche vorhandene Farbe waehlen, sonst im Entwurf anlegen (Vorhandenes bleibt unveraendert). */
 function adoptColor(src,proc,report){
   if(!materialOf(proc)){report.push(`Farbe „${src.name}“: kein Material gewählt (Farb-Offsets nicht übernommen)`);return}
-  const strip=({name,colour,offsets})=>({name,colour,offsets:offsets||{}});
+  const strip=({name,colour,colour2,transparent,rainbow,offsets})=>({name,colour,colour2:colour2||'',transparent:!!transparent,rainbow:!!rainbow,offsets:offsets||{}});
   const list=colorsOf(proc);
   const same=list.find(x=>P.sameValues(strip(x),strip(src)));
   if(same){proc.color_id=same.id;report.push(`Farbe: ${same.name} – vorhandene Farbe gewählt`);return}
@@ -1746,7 +1739,7 @@ function layersOf(plate){
 }
 function plateValues(plate=state.ui.active_plate){return layersOf(plate)[0].values}
 
-function materialValues(bundle){
+function materialValues(bundle, process=activeProcess()){
   const materials={},problems=[];
   if(toolCount()<2)return {materials,problems};
   // Ein fuer T1, T2, ... gewaehltes Prusa-Material gilt dort auch gegen das Material des Prozesses.
@@ -1764,7 +1757,7 @@ function materialValues(bundle){
   for(const [tool,chosen] of Object.entries(state.tool_materials||{})){
     if(!chosen||Number(tool)>toolCount())continue;
     if(chosen.startsWith('lib:')){
-      const m=state.filaments.find(x=>x.id===chosen.slice(4));
+      const m=autoList('material',process).find(x=>x.id===chosen.slice(4));
       if(m?.settings)materials[tool]={...materials[tool],...P.pick(m.settings,catalogByKey,['filament'])};
       else problems.push(`T${tool-1}: Das gewählte Material gibt es in der Bibliothek nicht mehr.`);
       continue;
@@ -1846,9 +1839,11 @@ async function prepareJob(plate=state.ui.active_plate,opts={}){
   const plateprinters=new Set(layers.filter(l=>l.process.values).map(l=>printerOf(l.process)?.id));
   if(plateprinters.size>1){notify('Die Prozesse dieser Platte verwenden verschiedene Drucker. Bitte einen Drucker für alle wählen.',true);return null}
   const list=plateModels(state,plate);
+  const clash=printerConflicts(list.filter(m=>m.enabled!==false),visibleProcesses(state.processes),printerOf,activeProcess().id)[0];
+  if(clash){notify(clash,true);return null}
   for(const model of list)if(model.enabled!==false)await loadMesh(model.path);
 
-  const {materials,problems}=materialValues(layers[0].bundle);
+  const {materials,problems}=materialValues(layers[0].bundle,layers[0].process);
   const plan=planPlate({base:baseFlat,layers,byKey:catalogByKey,materials});
   problems.push(...plan.errors);
   await supports.settled();
@@ -1862,12 +1857,14 @@ async function prepareJob(plate=state.ui.active_plate,opts={}){
     }
     return {...model,settings};
   });
-  const built=buildJob({base:baseConfig,values:plan.values,byKey:catalogByKey,models:prepared,meshes,supportKeys:supports.schema().keys});
+  // Material je Werkzeug für Orca-Skriptvariablen (Verglasungstemperatur, Zusatzlüfter): Werkzeug 1 = Material des Prozesses, weitere nach Zuordnung
+  const mainMaterial=autoList('material',layers[0].process).find(f=>f.id===layers[0].process.material_id);
+  const orcaMaterials=Array.from({length:toolCount()},(_,i)=>{const chosen=state.tool_materials?.[i+1];return (chosen?.startsWith('lib:')&&autoList('material',layers[0].process).find(f=>f.id===chosen.slice(4)))||mainMaterial||{}});
+  const built=buildJob({base:baseConfig,values:plan.values,byKey:catalogByKey,models:prepared,meshes,supportKeys:supports.schema().keys,orca:{materials:orcaMaterials}});
   problems.push(...built.problems);
   if(built.job){built.job.summary=settingsSummary(layers,list,plan.values);
    {const main=layers[0].process;built.job.restore=P.gcodeConfigLines(processBundle(main,false))}
-built.job.fans=(Array.isArray(plan.values['simpliy.fans'])?plan.values['simpliy.fans']:[]).map(f=>({index:f.index,name:f.name||'',setpoints:f.setpoints}));
-   const tp=plan.values['simpliy.temps']||{};built.job.temps={tools:Array.from({length:toolCount()},(_,i)=>tp[`t${i}`]||[]),bed:tp.bed||[],chamber:tp.chamber||[]}}
+Object.assign(built.job,fansAndTemps(plan.values,toolCount()))}
   // Native Prozesszonen werden vor dem Stützen-Preflight in den temporären Auftrag geschrieben.
   // Das bisherige Verfahren bleibt als ausdrücklich gewählte, eingeschränkte Sonderlösung.
   const zoneLayers=opts.quiet?[]:zoneLayersOf(plate);
@@ -1881,25 +1878,8 @@ built.job.fans=(Array.isArray(plan.values['simpliy.fans'])?plan.values['simpliy.
       printerOf:p=>printerOf(p)?.id,
       heightOf:m=>placement(m,meshes.get(m.path),jobBed).max[2]});
     problems.push(...nativeZones.problems);
-    if(!nativeZones.problems.length&&!nativeZones.unsupported.length){
-      applyNativeZones(built.job,nativeZones);
-      notes.push(...nativeZones.notes);
-      try{
-        const post=zonePostFor(built.job,nativeZones);
-        if(post){
-          // Objektmarken im G-Code: Rust ordnet die Zonenwerte damit Bauteil und Schicht zu.
-          built.job.zonePost=post;
-          built.job.config.configuration.print_settings.gcode_label_objects='octoprint';
-          const fields=[...new Set(post.objects.flatMap(o=>o.zones.flatMap(z=>Object.keys(z.values))))];
-          notes.push(`Zonenwerte per G-Code-Nachbearbeitung gesetzt: ${fields.join(', ')}. Bitte die Vorschau kontrollieren.`);
-        }
-      }catch(error){problems.push(String(error.message||error))}
-      if(nativeZones.count){
-        built.job.parts=[];
-        built.job.summary.push(['Prozesszonen',`${nativeZones.count} native Höhenbereiche; gemeinsames Slicing`]);
-        notes.push(`${nativeZones.count} Prozesszone(n) nativ im gemeinsamen Slicing. Bitte die Schichtvorschau kontrollieren.`);
-      }
-    }
+    const installed=installNativeZones(built.job,nativeZones);
+    notes.push(...installed.notes);problems.push(...installed.problems);
   }
   if(!problems.length&&built.job?.supportPlate){
     try{
@@ -2328,8 +2308,8 @@ app.addEventListener('contextmenu',e=>{
 });
 app.addEventListener('input',e=>{
   const live=e.target.dataset.live;
-  if(live==='printer-filter'||live==='material-filter'||live==='assign-filter'){
-    if(live==='printer-filter')printerFilter=e.target.value;else if(live==='material-filter')materialFilter=e.target.value;else autoConfigActions.view.assignFilter=e.target.value;
+  if(live==='printer-filter'||live==='material-filter'||live==='assign-filter'||live==='wizard-filter'||live==='cr3d-filter'||live==='printer-material-filter'||live==='wizard-mat-filter'){
+    if(live==='wizard-mat-filter')wizard.model.matQuery=e.target.value;else if(live==='printer-material-filter')printerMaterialFilter=e.target.value;else if(live==='wizard-filter')wizard.model.query=e.target.value;else if(live==='cr3d-filter')cr3d.model.query=e.target.value;else if(live==='printer-filter')printerFilter=e.target.value;else if(live==='material-filter')materialFilter=e.target.value;else autoConfigActions.view.assignFilter=e.target.value;
     clearTimeout(searchTimer);searchTimer=setTimeout(()=>{render();const box=document.querySelector(`[data-live="${live}"]`);if(box){box.focus();box.setSelectionRange(box.value.length,box.value.length)}},250);
     return;
   }
@@ -2370,7 +2350,7 @@ app.addEventListener('change',async e=>{const el=e.target,field=el.dataset.field
   return;
  }
  if(el.dataset.preview){const key=el.dataset.preview;previewView[key]=['layer','minLayer'].includes(key)?Number(el.value):el.type==='checkbox'?el.checked:el.value;if(key==='layer')previewView.minLayer=Math.min(previewView.minLayer||0,previewView.layer);if(key==='minLayer')previewView.minLayer=Math.min(previewView.minLayer,previewView.layer);scheduleRender();return}
- if(workbenchChange(el)||features.change(el))return;
+ if(workbenchChange(el)||features.change(el)||wizard.change(el)||cr3d.change(el))return;
  const bundle=currentProfile(),proc=activeProcess();
  if(el.dataset.field==='update-repo'){state.ui.update_repo=el.value.trim();update();return}
  for(const handle of lateChange)if(handle(el,proc))return;
@@ -2403,8 +2383,11 @@ app.addEventListener('change',async e=>{const el=e.target,field=el.dataset.field
   if(owner?.settings)owner.settings[key]=el.dataset.type==='bool'?el.checked:parseValue(el.value,el.tagName==='TEXTAREA'?'script':'');
   update();return}
  if(el.dataset.qualityName){const q=state.printers.find(x=>x.id===libraryActions.view.printerEdit)?.qualities?.find(x=>x.id===el.dataset.qualityName);if(q)q.name=el.value.trim()||q.name;update();return}
- if(el.dataset.printerMaterial){const pr=state.printers.find(x=>x.id===libraryActions.view.printerEdit);if(!pr)return;const m=el.dataset.printerMaterial;pr.materials=el.checked?[...new Set([...(pr.materials||[]),m])]:(pr.materials||[]).filter(x=>x!==m);update();return}
- if(el.dataset.filamentField){const f=state.filaments.find(p=>p.id===libraryActions.view.filamentEdit);if(f)f[el.dataset.filamentField]=el.type==='checkbox'?el.checked:el.type==='number'?Number(el.value):el.value;update();return}
+ if(el.hasAttribute('data-material-maker')){materialMaker=el.value;render();return}
+ if(el.hasAttribute('data-printer-material-sort')){printerMaterialSort=el.value==='manufacturer'?'manufacturer':'type';render();return}
+ if(el.dataset.printerMaterial){const pr=state.printers.find(x=>x.id===libraryActions.view.printerEdit);if(!pr)return;const m=el.dataset.printerMaterial;const disabled=new Set(pr.disabled_materials||[]);el.checked?disabled.delete(m):disabled.add(m);pr.disabled_materials=[...disabled];if(!el.checked&&pr.default_material===m)pr.default_material='';update();return}
+ if(el.dataset.materialAppearance){const f=state.filaments.find(p=>p.id===libraryActions.view.filamentEdit);if(f)setAppearance(f,el.dataset.materialAppearance,el.type==='checkbox'?el.checked:el.value);update();return}
+ if(el.dataset.filamentField){const f=state.filaments.find(p=>p.id===libraryActions.view.filamentEdit);if(f)f[el.dataset.filamentField]=el.type==='checkbox'?el.checked:el.type==='number'?(el.value===''?'':Number(el.value)):el.value;update();return}
  if(el.dataset.printerField){const p=state.printers.find(p=>p.id===libraryActions.view.printerEdit);if(p)p[el.dataset.printerField]=el.type==='checkbox'?el.checked:el.type==='number'?Number(el.value):el.value;update();return}
  if(!field)return;
  const handleField=fieldTable[field];
@@ -2464,11 +2447,18 @@ async function boot(){
     if(!rs.ok)throw Error((await rs.json()).error||'Arbeitsbereich nicht lesbar.');
     if(!rc.ok)throw Error('Mitgelieferte Programmdaten fehlen.');
     state=await rs.json();
+    let movedManufacturerMaterials = 0;
+    if ((state.filaments || []).some(m => m.source_kind === 'manufacturer')) {
+      let backedUp = !window.__TAURI__;
+      if (window.__TAURI__) { try { await invoke('backup_workspace'); backedUp = true; } catch (error) { console.error('Materialsicherung fehlgeschlagen:', error); } }
+      if (backedUp) movedManufacturerMaterials = P.migrateManufacturerMaterials(state);
+    }
     // Unveraenderte Vorlage halten, damit Sprachwechsel keine Uebersetzungen mischen.
     rawLanguageCatalog=await rc.json();
     await refreshLanguageCatalog();
     if(window.__TAURI__)await supports.load();
     lastSynced=JSON.stringify(state);
+    if (movedManufacturerMaterials) { update(); notify(`${movedManufacturerMaterials} Herstellerprofile wurden nach Sicherung den Druckern zugeordnet.`); }
     if(!activeProcess())state.processes.push({id:id('proc'),name:'Modell',role:'model',profile_id:state.active_profile_id,selections:{},overrides:{},enabled:true});
     state.active_process_id=activeProcess().id;
     state.ui??={};
@@ -2486,6 +2476,21 @@ async function boot(){
     if(window.__TAURI__&&!legal)invoke('legal_texts').then(x=>{legal=x}).catch(()=>{});
     watchTranslations(app);
     render();
+    // Alte Datenbankimporte ohne Herkunft nur bei übereinstimmender ID und Namen übernehmen.
+    // Vor jeder Änderung wird der persistierte Arbeitsbereich separat gesichert.
+    if ((state.filaments || []).some(m => !m.source_kind && /^(cr3d-|prusa-)/.test(m.id))) {
+      const originalState = state;
+      cr3d.database().then(async database => {
+        if (state !== originalState || !database.length) return;
+        const probe = structuredClone(state);
+        if (!P.migrateManufacturerMaterials(probe, database)) return;
+        if (window.__TAURI__) { await sync(); await invoke('backup_workspace'); }
+        if (state !== originalState) return;
+        const count = P.migrateManufacturerMaterials(state, database);
+        if (count) { update(); notify(`${count} erkannte Herstellerprofile wurden nach Sicherung den Druckern zugeordnet.`); }
+      }).catch(error => console.error('Herstellerprofile konnten nicht übernommen werden:', error));
+    }
+    if(needsFirstRun(state))wizard.start({first:true,view:'hub'});
     window.__TAURI__?.event?.listen('simpliy-close-requested',()=>closeRequested());
     reportUnsaved();
     // Neueste Prusa-Engine holen (im Hintergrund, nicht beim Start blockierend).

@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
-const source = fs.readFileSync(new URL('../frontend/paint-core.js', import.meta.url));
+const source = fs.readFileSync(new URL('../frontend/core/paint-core.js', import.meta.url));
 const {encode, decode, PaintMesh, paintedTriangles} = await import('data:text/javascript;base64,' + source.toString('base64'));
 
 const cube = () => new PaintMesh(

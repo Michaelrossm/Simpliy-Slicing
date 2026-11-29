@@ -1,5 +1,5 @@
 //! Aktualisierungen ueber GitHub: Simpliy selbst (Quelle noch einzurichten) und die Slicing-Engine PrusaSlicer.
-//! Die Engine wird nur in Simpliys eigenen Ordner installiert (%LOCALAPPDATA%\SimpliySlicing\engines\<Version>).
+//! Die Engine wird nur in Simpliys eigenen Ordner installiert (Windows: %LOCALAPPDATA%\SimpliySlicing\engines\<Version>, Linux: ~/.local/share/SimpliySlicing/engines/<Version>).
 //! `engine::VERSION` ist die zuletzt geprueft Version; neuere 3.x-Versionen werden bei Bedarf automatisch installiert
 //! und vor der Benutzung auf die benoetigten Funktionen geprueft (`engine::probe`).
 use serde_json::{json, Value};
@@ -114,7 +114,7 @@ pub fn check_app(repo: &str, channel: Channel) -> Result<Value, String> {
     let mine = semver::Version::parse(current).map_err(|e| e.to_string())?;
     let asset = release["assets"].as_array().into_iter().flatten().find(|a| {
         let name = a["name"].as_str().unwrap_or("").to_ascii_lowercase();
-        name.ends_with(".zip") || name.ends_with(".exe") || name.ends_with(".msi")
+        name.ends_with(".zip") || name.ends_with(".exe") || name.ends_with(".msi") || name.ends_with(".appimage") || name.ends_with(".deb")
     });
     Ok(json!({
         "configured": true, "current": current, "latest": version.to_string(), "newer": version > mine,
@@ -164,7 +164,7 @@ pub fn download_app(url: &str, name: &str, progress: &dyn Fn(u64, u64)) -> Resul
     if safe.is_empty() {
         return Err("Dateiname ungültig.".into());
     }
-    let folder = std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Downloads")).ok_or("Download-Ordner nicht gefunden")?;
+    let folder = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(|p| PathBuf::from(p).join("Downloads")).ok_or("Download-Ordner nicht gefunden")?;
     let mut target = folder.join(&safe);
     let mut n = 1;
     while target.exists() {
@@ -177,11 +177,11 @@ pub fn download_app(url: &str, name: &str, progress: &dyn Fn(u64, u64)) -> Resul
 
 /// Ordner der von Simpliy installierten Engines.
 pub fn engines_dir() -> Result<PathBuf, String> {
-    let base = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA fehlt")?;
-    Ok(PathBuf::from(base).join("SimpliySlicing").join("engines"))
+    let base = crate::platform::local_root().ok_or("Kein Benutzerdatenverzeichnis gefunden")?;
+    Ok(base.join("SimpliySlicing").join("engines"))
 }
 
-/// PrusaSlicer-3.x-Versionen auf GitHub mit Windows-Paket, neueste zuerst; markiert die gepruefte und installierte.
+/// PrusaSlicer-3.x-Versionen auf GitHub mit Paket für dieses System, neueste zuerst; markiert die gepruefte und installierte.
 pub fn engine_releases() -> Result<Value, String> {
     engine_releases_in(Channel::Alpha)
 }
@@ -202,18 +202,54 @@ pub fn engine_releases_in(channel: Channel) -> Result<Value, String> {
                 return None; // 2.x kennt das 3.0-Auftragsformat nicht
             }
             let plain = tag.trim_start_matches("version_");
-            let asset = r["assets"].as_array()?.iter().find(|a| a["name"].as_str() == Some(&format!("PrusaSlicer-{plain}.zip")))?;
-            let exe = installed.as_ref().map(|d| d.join(plain).join("PrusaSlicer.exe"));
+            let asset = crate::platform::pick_engine_asset(r["assets"].as_array()?, plain)?;
+            let exe = installed.as_ref().and_then(|d| crate::platform::find_engine_exe(&d.join(plain)));
             let stable = stability(&version).name();
             Some((version, json!({
                 "version": plain, "tested": plain == crate::engine::VERSION, "prerelease": r["prerelease"], "channel": stable,
                 "published": r["published_at"], "url": asset["browser_download_url"], "size": asset["size"], "page": r["html_url"],
-                "installed": exe.as_ref().is_some_and(|p| p.is_file()), "path": exe.map(|p| p.to_string_lossy().into_owned()),
+                "installed": exe.is_some(), "path": exe.map(|p| p.to_string_lossy().into_owned()),
             })))
         })
         .collect();
     out.sort_by(|a, b| b.0.cmp(&a.0));
-    Ok(json!({"tested": crate::engine::VERSION, "releases": out.into_iter().map(|(_, v)| v).collect::<Vec<_>>()}))
+    let mut releases: Vec<Value> = out.into_iter().map(|(_, v)| v).collect();
+    let mut note = None;
+    if cfg!(target_os = "linux") {
+        // Offizielle Flatpak-Version (Flathub-Beta) als zusätzliche Quelle
+        if crate::flatpak::available() {
+            releases.insert(0, flatpak_release(installed.as_deref()));
+        } else {
+            note = Some("Für Linux gibt es PrusaSlicer 3.0 als Flatpak (Flathub-Beta). Flatpak ist nicht installiert: Debian/Ubuntu: sudo apt install flatpak, dann neu anmelden.");
+        }
+    } else if releases.is_empty() {
+        note = Some(crate::platform::no_package_note());
+    }
+    Ok(json!({"tested": crate::engine::VERSION, "note": note, "releases": releases}))
+}
+
+/// Zeile der Versionsliste für die Flatpak-Version. Der Flathub-Beta-Zweig liefert die zuletzt geprüfte Engine-Version.
+fn flatpak_release(engines: Option<&std::path::Path>) -> Value {
+    let have = crate::flatpak::is_installed();
+    let launcher = engines.and_then(crate::flatpak::existing_launcher).filter(|_| have);
+    let version = launcher.as_ref().map(|(v, _)| v.clone()).unwrap_or_else(|| crate::engine::VERSION.to_owned());
+    json!({
+        "version": version, "tested": version == crate::engine::VERSION, "prerelease": true, "channel": "alpha",
+        "published": null, "url": crate::flatpak::URL, "size": 0, "page": "https://flathub.org/apps/com.prusa3d.PrusaSlicer",
+        "installed": launcher.is_some(), "path": launcher.map(|(_, p)| p.to_string_lossy().into_owned()), "flatpak": true,
+    })
+}
+
+/// Ist die Flatpak-Version installiert, aber noch nicht als Engine angelegt: Startskript erzeugen und dessen Pfad liefern.
+pub fn adopt_flatpak_engine() -> Option<PathBuf> {
+    if !crate::flatpak::is_installed() {
+        return None;
+    }
+    let engines = engines_dir().ok()?;
+    if let Some((_, exe)) = crate::flatpak::existing_launcher(&engines) {
+        return Some(exe);
+    }
+    crate::flatpak::provision(&engines).ok().map(|(_, exe)| exe)
 }
 
 /// Neueste 3.x-Engine ermitteln und bei Bedarf installieren. `None`, wenn nichts Neueres existiert.
@@ -245,15 +281,15 @@ pub fn newest_installed_engine() -> Option<PathBuf> {
         .ok()?
         .filter_map(|e| e.ok())
         .filter_map(|e| {
-            let exe = e.path().join("PrusaSlicer.exe");
-            exe.is_file().then(|| version_of(&e.file_name().to_string_lossy()).map(|v| (v, exe))).flatten()
+            let exe = crate::platform::find_engine_exe(&e.path())?;
+            version_of(&e.file_name().to_string_lossy()).map(|v| (v, exe))
         })
         .collect();
     found.sort_by(|a, b| b.0.cmp(&a.0));
     found.into_iter().next().map(|(_, p)| p)
 }
 
-/// Engine herunterladen und nach engines\<Version> entpacken. Nicht gepruefte Versionen nur mit `confirmed`.
+/// Engine herunterladen und nach engines/<Version> entpacken (Windows: ZIP; Linux: ZIP oder AppImage). Nicht gepruefte Versionen nur mit `confirmed`.
 pub fn install_engine(version: &str, url: &str, confirmed: bool, progress: &dyn Fn(u64, u64)) -> Result<String, String> {
     if !version.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c)) || version.is_empty() {
         return Err("Version ungültig.".into());
@@ -263,11 +299,29 @@ pub fn install_engine(version: &str, url: &str, confirmed: bool, progress: &dyn 
     }
     let root = engines_dir()?;
     fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-    let archive = root.join(format!("PrusaSlicer-{version}.zip"));
+    if url == crate::flatpak::URL {
+        // Offizielle Flatpak-Version: Flatpak lädt und prüft selbst; Simpliy legt nur das Startskript an.
+        progress(0, 0);
+        crate::flatpak::install()?;
+        let (real, exe) = crate::flatpak::provision(&root)?;
+        if real != crate::engine::VERSION {
+            allow_engine(&real)?;
+        }
+        return Ok(exe.to_string_lossy().into_owned());
+    }
+    let image = url.to_ascii_lowercase().ends_with(".appimage");
+    let archive = root.join(if image { format!("PrusaSlicer-{version}.AppImage.download") } else { format!("PrusaSlicer-{version}.zip") });
     download(url, &archive, progress)?;
     let target = root.join(version);
     let staging = root.join(format!("{version}.neu"));
     let _ = fs::remove_dir_all(&staging);
+    if image {
+        // AppImage: eine einzelne ausfuehrbare Datei
+        fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
+        let out = staging.join(format!("PrusaSlicer-{version}.AppImage"));
+        fs::copy(&archive, &out).map_err(|e| e.to_string())?;
+        make_executable(&out)?;
+    } else {
     let file = fs::File::open(&archive).map_err(|e| e.to_string())?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("Archiv ungültig: {e}"))?;
     for i in 0..zip.len() {
@@ -285,12 +339,18 @@ pub fn install_engine(version: &str, url: &str, confirmed: bool, progress: &dyn 
             fs::create_dir_all(out.parent().ok_or("Pfad")?).map_err(|e| e.to_string())?;
             let mut file = fs::File::create(&out).map_err(|e| e.to_string())?;
             std::io::copy(&mut entry, &mut file).map_err(|e| e.to_string())?;
+            drop(file);
+            #[cfg(unix)]
+            if let Some(mode) = entry.unix_mode() {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&out, fs::Permissions::from_mode(mode));
+            }
         }
     }
-    let exe = staging.join("PrusaSlicer.exe");
-    if !exe.is_file() {
+    }
+    if crate::platform::find_engine_exe(&staging).is_none() {
         let _ = fs::remove_dir_all(&staging);
-        return Err("Im Archiv fehlt PrusaSlicer.exe.".into());
+        return Err(if cfg!(windows) { "Im Archiv fehlt PrusaSlicer.exe." } else { "Im Paket fehlt die Programmdatei (prusa-slicer oder .AppImage)." }.into());
     }
     // Alte Installation erst beiseite legen und bei einem Fehler zurueckholen, nie vorher loeschen.
     let old = root.join(format!("{version}.alt"));
@@ -311,7 +371,19 @@ pub fn install_engine(version: &str, url: &str, confirmed: bool, progress: &dyn 
     if version != crate::engine::VERSION {
         allow_engine(version)?;
     }
-    Ok(target.join("PrusaSlicer.exe").to_string_lossy().into_owned())
+    let exe = crate::platform::find_engine_exe(&target).ok_or("Programmdatei der Engine nicht gefunden.")?;
+    Ok(exe.to_string_lossy().into_owned())
+}
+
+/// Unter Linux/macOS muss die Programmdatei ausfuehrbar sein; unter Windows entfaellt das.
+fn make_executable(path: &std::path::Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    }
+    let _ = path;
+    Ok(())
 }
 
 fn allowed_file() -> Result<PathBuf, String> {

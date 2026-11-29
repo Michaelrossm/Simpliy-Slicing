@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
-const source = fs.readFileSync(new URL('../frontend/geometry.js', import.meta.url));
+const source = fs.readFileSync(new URL('../frontend/core/geometry.js', import.meta.url));
 const {placement, volumeMesh, bedFrom} = await import('data:text/javascript;base64,' + source.toString('base64'));
 const cube = volumeMesh({shape: 'box', position: [0, 0, 10], size: [20, 20, 20]});
 const mesh = {vertices: cube.vertices.flat(), indices: cube.triangles.flat()};

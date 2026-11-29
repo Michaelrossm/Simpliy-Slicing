@@ -74,6 +74,12 @@ pub struct Report {
     pub plain: usize,
     /// Stuetzbahnen ohne Material darunter.
     pub floating: Vec<[f64; 3]>,
+    /// Eigene Stützbahnen, die mit einer Modellbahn derselben Schicht verschmelzen (Überlappung, nicht nur Berührung).
+    pub fused: Vec<[f64; 3]>,
+    /// Eigene Stützbahnen, über denen die nächste Modellbahn näher liegt als der eingestellte Kontaktabstand.
+    pub too_close: Vec<[f64; 3]>,
+    /// Stützen ohne Unterseitenpunkte: Die Kontaktabdeckung konnte nicht geprüft werden (zählt nicht als erfüllt).
+    pub unverified: usize,
 }
 
 struct Bead {
@@ -207,10 +213,11 @@ fn beads_of(preview: &Preview) -> (Beads, f64) {
     (beads, base)
 }
 
-/// Anteil der Unterseite mit einer Bahn direkt darunter.
-fn contact_share(beads: &Beads, underside: &[[f64; 3]], gap: f64, layer: f64, lift: f64) -> f64 {
+/// Anteil der Unterseite mit einer Bahn direkt darunter. `None`: Es gab keine Prüfpunkte, die Abdeckung ist unbekannt
+/// (und gilt nicht als erfüllt).
+fn contact_share(beads: &Beads, underside: &[[f64; 3]], gap: f64, layer: f64, lift: f64) -> Option<f64> {
     if underside.is_empty() {
-        return 1.0;
+        return None;
     }
     // Gedruckt wird nur auf Schichtgrenzen, der Abstand rundet sich darauf auf.
     let gap = gap.max((gap / layer - 1e-6).ceil() * layer);
@@ -226,11 +233,58 @@ fn contact_share(beads: &Beads, underside: &[[f64; 3]], gap: f64, layer: f64, li
             found
         })
         .count();
-    touched as f64 / underside.len() as f64
+    Some(touched as f64 / underside.len() as f64)
+}
+
+/// Kontaktabstand je Ort. Mit Prozesszonen und verschiedenen Stützen gelten verschiedene Abstände; ein einziger Höchstwert
+/// für alles würde Bereiche mit kleinem Abstand zu großzügig bewerten und echte schwebende Bahnen übersehen.
+pub(super) struct GapField {
+    points: FastMap<(i32, i32), Vec<([f64; 2], f64, f64)>>,
+    fallback: (f64, f64),
+}
+
+const GAP_CELL: f64 = 5.0;
+
+impl GapField {
+    fn new(checks: &[Check]) -> Option<Self> {
+        let mut points: FastMap<(i32, i32), Vec<([f64; 2], f64, f64)>> = FastMap::default();
+        let mut widest: Option<(f64, f64)> = None;
+        for check in checks {
+            let (x, y, gap, layer) = match check {
+                Check::Pillar { x, y, gap, bottom_gap, layer, .. } | Check::Tip { x, y, gap, bottom_gap, layer, .. } => (*x, *y, gap.max(*bottom_gap), *layer),
+                Check::Branch { .. } => continue,
+            };
+            let gap = gap.max((gap / layer - 1e-6).ceil() * layer);
+            widest = Some(widest.map_or((gap, layer), |most: (f64, f64)| if gap > most.0 { (gap, layer) } else { most }));
+            points.entry(((x / GAP_CELL).floor() as i32, (y / GAP_CELL).floor() as i32)).or_default().push(([x, y], gap, layer));
+        }
+        widest.map(|fallback| GapField { points, fallback })
+    }
+
+    /// Abstand und Schichthöhe der nächsten eigenen Stütze (bis ca. 10 mm); sonst die des größten Abstands.
+    fn at_with_layer(&self, x: f64, y: f64) -> (f64, f64) {
+        let (cx, cy) = ((x / GAP_CELL).floor() as i32, (y / GAP_CELL).floor() as i32);
+        let mut best: Option<(f64, (f64, f64))> = None;
+        for dx in -2..=2 {
+            for dy in -2..=2 {
+                for &([px, py], gap, layer) in self.points.get(&(cx + dx, cy + dy)).map_or(&[][..], Vec::as_slice) {
+                    let d = (px - x).hypot(py - y);
+                    if d <= 2.0 * GAP_CELL && best.map_or(true, |(nearest, _)| d < nearest) {
+                        best = Some((d, (gap, layer)));
+                    }
+                }
+            }
+        }
+        best.map_or(self.fallback, |(_, found)| found)
+    }
+
+    fn at(&self, x: f64, y: f64) -> f64 {
+        self.at_with_layer(x, y).0
+    }
 }
 
 /// Zusammenhaengende Stuetzinseln einer Schicht, die fast nirgends aufliegen.
-fn floating(preview: &Preview, gap: f64) -> Vec<[f64; 3]> {
+fn floating(preview: &Preview, gaps: &GapField) -> Vec<[f64; 3]> {
     let counts: Vec<bool> = preview.roles.iter().map(|role| is_support(role) || is_model(role)).collect();
     let supports: Vec<bool> = preview.roles.iter().map(|role| is_support(role)).collect();
     let end = |list: &[f32], i: usize| [0, 1, 2].map(|a| f64::from(list[i * 3 + a]));
@@ -266,6 +320,7 @@ fn floating(preview: &Preview, gap: f64) -> Vec<[f64; 3]> {
             return true;
         }
         let reach = f64::from(preview.width[own as usize]) * 0.9;
+        let gap = gaps.at(x, y);
         let (low, high) = (bottom - gap - 0.14, bottom + 0.06);
         for iz in level(low)..=level(high) {
             for ix in coarse(x - reach)..=coarse(x + reach) {
@@ -336,6 +391,7 @@ fn floating(preview: &Preview, gap: f64) -> Vec<[f64; 3]> {
                 #[cfg(test)]
                 if std::env::var_os("SIMPLIY_DEBUG_FLOATING").is_some() {
                     let first = points[island[0]];
+                    let gap = gaps.at(first.0[0], first.0[1]);
                     let z = first.0[2];
                     let bottom = z - f64::from(preview.height[first.1 as usize]);
                     let mut nearest = (f64::INFINITY, String::new(), 0.0f64, 0u8);
@@ -355,6 +411,82 @@ fn floating(preview: &Preview, gap: f64) -> Vec<[f64; 3]> {
         }
     }
     found
+}
+
+const MODEL_CONTACT_LIMIT: usize = 50;
+
+/// Eigene Stützbahnen gegen Modellbahnen: Verschmelzen in derselben Schicht und zu kleiner Abstand nach oben.
+/// Berührung am Rand (XY-Abstand 0) ist erlaubt, gemeldet wird erst echte Überlappung.
+fn model_contact(preview: &Preview, gaps: Option<&GapField>) -> (Vec<[f64; 3]>, Vec<[f64; 3]>) {
+    let (mut fused, mut too_close) = (Vec::new(), Vec::new());
+    let Some(gaps) = gaps else { return (fused, too_close) };
+    if preview.support_origin.len() != preview.count() || !preview.support_origin.contains(&1) {
+        return (fused, too_close);
+    }
+    let kinds: Vec<(bool, bool)> = preview.roles.iter().map(|role| (is_support(role), is_model(role))).collect();
+    let point = |v: &[f32], i: usize| [f64::from(v[3 * i]), f64::from(v[3 * i + 1]), f64::from(v[3 * i + 2])];
+    let grid = |v: f64| (v / 2.0).floor() as i32;
+    // Nur der Bereich um die eigenen Stützen interessiert.
+    let (mut min, mut max) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for i in 0..preview.count() {
+        if preview.support_origin[i] == 1 && kinds[preview.role[i] as usize].0 {
+            let (a, b) = (point(&preview.from, i), point(&preview.to, i));
+            for k in 0..2 { min[k] = min[k].min(a[k].min(b[k])); max[k] = max[k].max(a[k].max(b[k])); }
+        }
+    }
+    if min[0] > max[0] { return (fused, too_close); }
+    let near = |a: [f64; 3], b: [f64; 3]| a[0].max(b[0]) >= min[0] - 3.0 && a[0].min(b[0]) <= max[0] + 3.0 && a[1].max(b[1]) >= min[1] - 3.0 && a[1].min(b[1]) <= max[1] + 3.0;
+    let mut cells: FastMap<(i32, i32), Vec<usize>> = FastMap::default();
+    for i in 0..preview.count() {
+        let (_, model) = kinds[preview.role[i] as usize];
+        if !model || preview.support_origin[i] == 1 { continue; }
+        let (a, b) = (point(&preview.from, i), point(&preview.to, i));
+        if !near(a, b) { continue; }
+        let radius = f64::from(preview.width[i]).max(0.0) / 2.0;
+        for ix in grid(a[0].min(b[0]) - radius)..=grid(a[0].max(b[0]) + radius) {
+            for iy in grid(a[1].min(b[1]) - radius)..=grid(a[1].max(b[1]) + radius) { cells.entry((ix, iy)).or_default().push(i); }
+        }
+    }
+    let mut seen = vec![0u32; preview.count()];
+    let mut stamp = 0u32;
+    for i in 0..preview.count() {
+        if preview.support_origin[i] != 1 || !kinds[preview.role[i] as usize].0 { continue; }
+        if fused.len() >= MODEL_CONTACT_LIMIT && too_close.len() >= MODEL_CONTACT_LIMIT { break; }
+        stamp = stamp.wrapping_add(1);
+        if stamp == 0 { seen.fill(0); stamp = 1; }
+        let (a, b) = (point(&preview.from, i), point(&preview.to, i));
+        let width = f64::from(preview.width[i]).max(0.0);
+        let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        // Gemessen wird an der Schichtgrenze: Brückenbahnen melden 0,4 mm Höhe, liegen aber in einer normalen Schicht.
+        let (gap, layer) = gaps.at_with_layer(middle[0], middle[1]);
+        let (top, low) = (b[2], b[2] - layer);
+        let mut done = (false, false);
+        for ix in grid(a[0].min(b[0]) - width / 2.0)..=grid(a[0].max(b[0]) + width / 2.0) {
+            for iy in grid(a[1].min(b[1]) - width / 2.0)..=grid(a[1].max(b[1]) + width / 2.0) {
+                for &j in cells.get(&(ix, iy)).map_or(&[][..], Vec::as_slice) {
+                    if seen[j] == stamp { continue; }
+                    seen[j] = stamp;
+                    let (c, d) = (point(&preview.from, j), point(&preview.to, j));
+                    let other_width = f64::from(preview.width[j]).max(0.0);
+                    let (other_top, other_low) = (d[2], d[2] - layer);
+                    let reach = (width + other_width) / 2.0 - 0.1;
+                    if reach <= 0.0 || segment_gap([a[0], a[1]], [b[0], b[1]], [c[0], c[1]], [d[0], d[1]]) >= reach { continue; }
+                    if !done.0 && top.min(other_top) - low.max(other_low) > 0.02 {
+                        fused.push([middle[0], middle[1], top]);
+                        done.0 = true;
+                    } else if !done.1 && other_low >= top - 0.02 {
+                        // Gemeldet wird, wenn weniger als die Hälfte des Abstands bleibt (also fast aufliegend). Prusa schneidet auf
+                        // Schichtmitte, daher kann der Abstand um bis zu eine halbe Schicht von der Einstellung abweichen.
+                        if other_low - top < 0.5 * gap - 0.02 {
+                            too_close.push([middle[0], middle[1], top]);
+                            done.1 = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (fused, too_close)
 }
 
 /// Return the first geometric overlap of native and Simpliy support extrusion paths.
@@ -422,19 +554,11 @@ pub fn inspect(preview: &Preview, checks: &[Check]) -> Report {
     let (beads, model_base) = beads_of(preview);
     let mut report = Report { total: checks.iter().filter(|c| !matches!(c, Check::Branch { .. })).count(), ..Report::default() };
     let mut model_probes: Vec<([f64; 3], f64, f64, f64, f64)> = Vec::new();
-    let widest_gap = checks
-        .iter()
-        .filter_map(|check| match check {
-            Check::Pillar { gap, bottom_gap, layer, .. } | Check::Tip { gap, bottom_gap, layer, .. } => {
-                let gap = gap.max(*bottom_gap);
-                Some(gap.max((gap / layer - 1e-6).ceil() * layer))
-            }
-            Check::Branch { .. } => None,
-        })
-        .fold(None, |most: Option<f64>, gap| Some(most.map_or(gap, |most| most.max(gap))));
-    if let Some(gap) = widest_gap {
-        report.floating = floating(preview, gap);
+    let gaps = GapField::new(checks);
+    if let Some(gaps) = &gaps {
+        report.floating = floating(preview, gaps);
     }
+    (report.fused, report.too_close) = model_contact(preview, gaps.as_ref());
     for check in checks {
         match check {
             Check::Branch { x, y, z, r, layer } => {
@@ -470,10 +594,12 @@ pub fn inspect(preview: &Preview, checks: &[Check]) -> Report {
                 }
                 if !any {
                     report.missing.push(check.place());
-                } else if (!samples.is_empty() && (covered as f64) < samples.len() as f64 * 0.5)
-                    || contact_share(&beads, underside, *gap, *layer, 0.0) < LEAST_CONTACT
-                {
-                    report.weak.push(check.place());
+                } else {
+                    let share = contact_share(&beads, underside, *gap, *layer, 0.0);
+                    if (!samples.is_empty() && (covered as f64) < samples.len() as f64 * 0.5) || share.is_some_and(|s| s < LEAST_CONTACT) {
+                        report.weak.push(check.place());
+                    }
+                    report.unverified += usize::from(share.is_none());
                 }
             }
             Check::Pillar { x, y, spacing, low, high, bottom, gap, bottom_gap, layer, raft, branched, underside, .. } => {
@@ -496,8 +622,10 @@ pub fn inspect(preview: &Preview, checks: &[Check]) -> Report {
                 if !top.any(|bead| bead.face) {
                     report.plain += 1;
                 }
-                if contact_share(&beads, underside, *gap, *layer, lift) < LEAST_CONTACT {
-                    report.weak.push(check.place());
+                match contact_share(&beads, underside, *gap, *layer, lift) {
+                    Some(share) if share < LEAST_CONTACT => report.weak.push(check.place()),
+                    None => report.unverified += 1,
+                    _ => {}
                 }
                 if *branched {
                     continue;
@@ -598,6 +726,15 @@ impl Report {
         if !self.floating.is_empty() {
             lines.push(format!("{} Stützbahnen hängen in der Luft: {}", self.floating.len(), places(&self.floating)));
         }
+        if !self.fused.is_empty() {
+            lines.push(format!("{} eigene Stützbahnen verschmelzen mit dem Bauteil (Überlappung in derselben Schicht): {}", self.fused.len(), places(&self.fused)));
+        }
+        if !self.too_close.is_empty() {
+            lines.push(format!("{} eigene Stützbahnen liegen fast auf dem Bauteil (weniger als der halbe eingestellte Kontaktabstand): {}", self.too_close.len(), places(&self.too_close)));
+        }
+        if self.unverified > 0 {
+            lines.push(format!("Bei {} von {} Stützen konnte die Kontaktfläche nicht geprüft werden (keine Unterseitenpunkte).", self.unverified, self.total));
+        }
         lines.join("\n")
     }
 }
@@ -621,8 +758,76 @@ mod tests {
     fn pillar() -> Check {
         Check::Pillar {
             x: 5.0, y: 5.0, surface: 10.0, spacing: 4.0, low: 10.0, high: 10.0, bottom: 0.0,
-            gap: 0.2, bottom_gap: 0.2, layer: 0.2, raft: false, branched: false, underside: Vec::new(),
+            gap: 0.2, bottom_gap: 0.2, layer: 0.2, raft: false, branched: false, underside: vec![[5.0, 5.0, 10.0]],
         }
+    }
+
+    fn pillar_at(x: f64, gap: f64) -> Check {
+        Check::Pillar {
+            x, y: 5.0, surface: 10.0, spacing: 4.0, low: 10.0, high: 10.0, bottom: 0.0,
+            gap, bottom_gap: gap, layer: 0.2, raft: false, branched: false, underside: vec![[x, 5.0, 10.0]],
+        }
+    }
+
+    #[test]
+    fn floating_uses_the_contact_gap_of_the_nearest_support_not_the_widest() {
+        // Obere Bahn (Z 1,2) liegt nur auf der Bettbahn 1,0 mm tiefer: mit 1,0 mm Abstand getragen, mit 0,2 mm schwebend.
+        let mut p = Preview { roles: vec!["Support material".into()], ..Preview::default() };
+        for z in [0.2f32, 1.2] {
+            p.from.extend([0.0, 5.0, z]);
+            p.to.extend([10.0, 5.0, z]);
+            p.height.push(0.2);
+            p.width.push(0.45);
+            p.role.push(0);
+        }
+        let only_wide = inspect(&p, &[pillar_at(5.0, 1.0)]);
+        assert!(only_wide.floating.is_empty(), "mit 1,0 mm Abstand ist die obere Bahn getragen");
+        let mixed = inspect(&p, &[pillar_at(5.0, 0.2), pillar_at(200.0, 1.0)]);
+        assert_eq!(mixed.floating.len(), 1, "der kleine Abstand an dieser Stelle darf nicht vom großen woanders überdeckt werden");
+    }
+
+    /// Eigene Stützbahn (Herkunft 1) bei y = 5 und eine Modellbahn bei (y, z).
+    fn own_and_model(model_y: f32, model_z: f32) -> Preview {
+        let mut p = Preview { roles: vec!["Support material".into(), "External perimeter".into()], ..Preview::default() };
+        for (y, z, role, origin) in [(5.0f32, 5.0f32, 0u32, 1u8), (model_y, model_z, 1, 0)] {
+            p.from.extend([0.0, y, z]);
+            p.to.extend([10.0, y, z]);
+            p.height.push(0.2);
+            p.width.push(0.45);
+            p.role.push(role);
+            p.support_origin.push(origin);
+        }
+        p
+    }
+
+    #[test]
+    fn own_support_fused_with_the_part_is_reported_but_edge_contact_is_not() {
+        assert_eq!(inspect(&own_and_model(5.1, 5.0), &[pillar_at(5.0, 0.2)]).fused.len(), 1, "Überlappung in derselben Schicht");
+        assert!(inspect(&own_and_model(5.45, 5.0), &[pillar_at(5.0, 0.2)]).fused.is_empty(), "Berührung am Rand (XY-Abstand 0) ist erlaubt");
+        assert!(inspect(&own_and_model(5.1, 4.0), &[pillar_at(5.0, 0.2)]).fused.is_empty(), "andere Schicht");
+    }
+
+    #[test]
+    fn own_support_too_close_below_the_part_is_reported() {
+        let report = inspect(&own_and_model(5.0, 5.2), &[pillar_at(5.0, 0.4)]);
+        assert_eq!(report.too_close.len(), 1, "Modellbahn liegt direkt über der Stütze, verlangt sind 0,4 mm");
+        assert!(report.warning().contains("Kontaktabstand"), "{}", report.warning());
+        assert!(inspect(&own_and_model(5.0, 5.8), &[pillar_at(5.0, 0.4)]).too_close.is_empty(), "0,6 mm Luft genügen");
+        assert!(inspect(&own_and_model(5.0, 5.6), &[pillar_at(5.0, 0.4)]).too_close.is_empty(), "genau der Abstand genügt");
+        assert_eq!(inspect(&own_and_model(5.0, 5.3), &[pillar_at(5.0, 0.4)]).too_close.len(), 1, "0,1 mm Luft sind weniger als der halbe Abstand");
+        assert!(inspect(&own_and_model(5.0, 5.4), &[pillar_at(5.0, 0.4)]).too_close.is_empty(), "0,2 mm = halber Abstand genügt noch");
+    }
+
+    #[test]
+    fn missing_contact_points_are_unverified_not_full_contact() {
+        let mut check = pillar();
+        if let Check::Pillar { underside, .. } = &mut check { underside.clear(); }
+        let report = inspect(&column(&[(9.8, true)]), &[check]);
+        assert_eq!(report.unverified, 1);
+        assert!(report.weak.is_empty());
+        assert!(report.warning().contains("nicht geprüft werden"), "{}", report.warning());
+        let checked = inspect(&column(&[(9.8, true)]), &[pillar()]);
+        assert_eq!(checked.unverified, 0);
     }
 
     #[test]

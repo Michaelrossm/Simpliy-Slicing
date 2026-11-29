@@ -1,4 +1,5 @@
 use super::*;
+use crate::slicing::{export_preview, slice_preview};
 #[test]
 fn export_rejects_files_outside_preview_cache() {
     let source=env::temp_dir().join(format!("{}.gcode",uid("simpliy-other-test")));

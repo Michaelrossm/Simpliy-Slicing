@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {getLanguage,getLanguagePreference,setLanguagePreference,translate} from '../frontend/i18n.js';
+import {getLanguage,getLanguagePreference,setLanguagePreference,translate} from '../frontend/ui/i18n.js';
 
 test('manual German and English preferences', () => {
   setLanguagePreference('de');

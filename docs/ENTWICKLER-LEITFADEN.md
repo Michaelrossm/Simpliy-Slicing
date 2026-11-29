@@ -6,24 +6,31 @@ Kurzüberblick für Entwickler. Stand: 0.0.1-alpha.1. Ergänzt `ARCHITEKTUR.md` 
 
 | Schicht | Ort | Aufgabe |
 |---|---|---|
-| Oberfläche | `frontend/*.js`, `styles.css` | ES-Module ohne Build-Schritt. Die Slicing-Pipeline liegt in Rust, JS ist Oberfläche und Datenmodell. |
+| Oberfläche | `frontend/` (`core/`, `ui/`, `actions/`, `app.js`), `styles.css` | ES-Module ohne Build-Schritt. Die Slicing-Pipeline liegt in Rust, JS ist Oberfläche und Datenmodell. |
 | Kern | `src-tauri/src/*.rs` | Tauri-Befehle (`lib.rs`), Engine-Aufruf (`engine.rs`), G-Code (`gcode.rs`, `fans.rs`, `temps.rs`, `zones/`), Stützen (`supports/`), Netzwerk, Seriell. |
 | Engine | PrusaSlicer 3.0 alpha14 (extern) | Nur per CLI, nie verändert. Immer mit `--datadir`. |
 
-## Frontend-Module
+## Frontend-Schichten (nach dem Vorbild von PrusaSlicer: `libslic3r` ohne Oberfläche, `slic3r/GUI` mit Oberfläche)
 
-| Datei | Inhalt | Zustand? |
-|---|---|---|
-| `app.js` | Hauptprogramm: Zustand (`state`), Rendern, Ereignisse, der noch nicht ausgelagerte Rest des Aktions-Schalters (`handleAction`). **Zentrale Datei – neue Logik in eigene Module legen.** | ja |
-| `actions/*.js` | Aktionen nach Themen (siehe unten): je Modul eine Fabrik `createXActions(env)` mit `actions`, `change`, ggf. `renderDialog`. | nur eigener Dialogentwurf |
-| `profiles.js` | Profil-/Prozessmodell: Material, Qualität, Auto-Konfigurationen, Offsets (`withOffsets`), Farben, Konfig-Export/-Import, G-Code-Konfigurationsblock. | nein (rein) |
-| `offset-rules.js` | Auto-Konfig-Offset-Regeln bearbeiten (Altformat, Aktivierung, Alle an/aus). | nein (rein) |
-| `zone-plan.js` | Zonen-Prozesse: Z-Bereiche, Schichthöhen-Abgleich, Sperrgründe. | nein (rein) |
-| `process-dialog.js`, `profile-ui.js`, `color-dialog.js` | HTML-Erzeugung der Dialoge (nur Zeichenketten, keine Ereignisse). | nein |
-| `settings-layout.js` | Reiter/Gruppen/Zeilen der Einstellungen; `PLACE` = Schlüssel → Ort. | nein |
-| `engine-config.js`, `print-job.js`, `plate-plan.js` | Prusa-Werte umrechnen, Slicing-Auftrag bauen, Platten-/Prozessplanung. | nein |
-| `viewport.js`, `toolpath-render.js`, `paint-core.js` | 3D-Ansicht (three.js), Werkzeugwege, Bemalen. | ja (Ansicht) |
-| `features.js`, `workbench.js`, … | Plattenleisten, Werkzeugleiste, Netzwerk/Upload usw. | teils |
+```
+frontend/
+  app.js            Wurzel der Anwendung (wie GUI_App): Zustand, Verdrahtung, Ereignisse. Keine neue Fachlogik hier.
+  core/             Reine Logik ohne DOM/three.js/`state` – testbar mit `node --test` (wie libslic3r)
+  actions/          Aktionen je Thema: createXActions(env) mit actions, change, render – Abhängigkeiten nur über `env`
+  ui/               Darstellung: HTML-Zeichenketten, Dialoge, 3D-Ansicht, Stile (wie slic3r/GUI)
+  vendor/, assets/  Fremdbibliotheken und Bilder
+  *.json            Daten (Engine-Katalog, Druckerkatalog, CR-3D-Materialien)
+```
+
+**Abhängigkeitsrichtung:** `ui/` und `actions/` dürfen `core/` verwenden, `core/` nie `ui/` oder `actions/` (wird bei Änderungen am Aufbau mit dem Import-Test geprüft). Neue Fachlogik zuerst in `core/` mit Test, dann Anbindung in `actions/`/`ui/`.
+
+| Ordner | Wichtige Dateien |
+|---|---|
+| `core/` | `profiles.js` (Profil-/Prozessmodell, Material, Qualität, Offsets, Farben, Export), `offset-rules.js`, `zone-plan.js`, `native-zone-plan.js`, `process-printer-rule.js`, `settings-layout.js` (Reiter/Gruppen, `PLACE`), `engine-config.js`, `print-job.js`, `plate-plan.js`, `paint-core.js`, `support-plate.js`, `support-client.js`, `native.js`, `geometry.js`, `section.js`, `orientation.js` |
+| `ui/` | `viewport.js` (3D, three.js), `toolpath-render.js`, `workbench.js`, `process-dialog.js`, `profile-ui.js`, `color-dialog.js`, `feature-panels.js`, `support-panel.js`, `features.js` (Platten, Upload, Text, Messen), `calibration.js`, `printer-wizard.js`, `cr3d-materials.js`, `serial-panel.js`, `themes.js`, `i18n.js` |
+| `actions/` | `auto-config`, `colors`, `cr3d`, `favorites`, `field-changes`, `job`, `library`, `model-assignment`, `navigation`, `offsets`, `process-ops`, `process-reset`, `profile-editor`, `tool-lists`, `wizard`, `zones` … |
+
+Einige Dateien in `ui/` mischen noch Logik und Darstellung (z. B. `printer-wizard.js`, `cr3d-materials.js`): Beim nächsten Anfassen die Logik nach `core/` ziehen.
 
 Regel: **Reine Logik gehört in Module ohne Zugriff auf `state`** (testbar mit `node --test`), `app.js` ruft sie nur auf.
 
@@ -143,3 +150,13 @@ Simpliy-Version: `0.0.1-alpha.1` (`Cargo.toml`, `tauri.conf.json`, `package.json
 ## Eigene Stützen nach Prusa-Werten
 
 `Settings::from_process` (`supports/types.rs`) richtet Erzeugung und Form nach den Prusa-Stützeinstellungen des Prozesses (Schalter `useProcess`, Vorgabe an): Überhangwinkel ← `support_material_threshold`, nur Druckbett ← `support_material_buildplate_only`, Kontaktabstand, Astwinkel/Spitze/Ast ← `support_tree_*`. `bodyLikePrusa` leitet Füllmuster und Dichte der Körper aus `support_material_pattern`/`-spacing` ab. Wird in `Item::new` und nach jeder Einstellungsänderung angewendet; ausgeschaltet bleiben die zuletzt übernommenen Werte als eigene stehen. Das Panel sperrt die gesteuerten Felder („aus Prozess“).
+
+## Druckerkatalog und Herstellerskripte
+
+- `tools/build-printer-catalog.mjs` erzeugt `frontend/printer-catalog.json` aus Prusa 3.0/2.9, CR-3D (Prusa-Format) und Orca-Herstellerprofilen (Quellordner `CATALOG_SOURCES`). Orca-Skripte werden in die Schreibweise der Prusa-Engine übersetzt; was von Material/Prozess abhängt, bleibt als `@orca:…@` stehen und wird in `core/orca-variables.js` beim Auftrag berechnet.
+- Nicht übersetzbare Skripte machen den Eintrag „eingeschränkt“ (`compat`), nie still leer. Neue Übersetzungsregeln immer an der echten Engine prüfen: `node tools/resolve-catalog.mjs <datei>`, dann `cargo test vendor_profiles_real_engine -- --ignored` (Ausdrücke einzeln: `engine_probe_expressions`).
+
+- Orca-Werkzeugwechselgrößen (`flush_length*`, Vorschübe, Temperaturen, Schnittrückzug, `*_after_toolchange`) stehen als Ausdrücke in `TOOLCHANGE_EXPRESSIONS` (Formeln aus Orcas `GCode.cpp`). Das Spülvolumen entspricht dem des Reinigungsturms der Engine (`multimaterial_purging × filament_purge_multiplier`), weil Prusas Spülmatrix nicht in der Auftragsdatei steht.
+- Nicht unterstützte Betriebsarten (z. B. IDEX-Dateinamenzweige) werden im Skript entfernt und als `compat.disabled` geführt, nie nur gemeldet.
+- Mehrwerkzeug-Prüfung: `cargo test vendor_multi_tool_real_engine -- --ignored --nocapture` (wie `vendor_profiles_real_engine`, Vorbereitung `node tools/resolve-catalog.mjs`). Neue Spülformeln immer mit einer eigenen Rechnung im Test gegenprüfen (`expected_change`).
+- Engine-Eigenheiten der Skriptsprache: `local x = (…)` scheitert (`0 + (…)`), `{if 1}` braucht einen Wahrheitswert, Index -1 scheitert.

@@ -1,7 +1,7 @@
 // Prozesse: anlegen, duplizieren, loeschen, speichern, Overrides.
 // Erzeugt aus dem frueheren Aktions-Schalter von app.js; Abhaengigkeiten kommen ausdruecklich ueber `env`.
-import {visibleProcesses} from '../process-utils.js';
-import * as P from '../profiles.js';
+import {visibleProcesses} from '../core/process-utils.js';
+import * as P from '../core/profiles.js';
 
 /** Eine Funktion fuer mehrere Aktionsnamen. */
 const share = (names, fn) => Object.fromEntries(names.map((n) => [n, fn]));
@@ -71,7 +71,7 @@ export function createProcessOpsActions(env) {
       const printer = env.printerOf(pr);
       const q = printer?.qualities?.find((x) => x.id === printer.default_quality);
       if (q) P.applyQuality(pr, q, env.catalogByKey);
-      const m = env.state.filaments.find((x) => x.id === printer?.default_material);
+      const m = P.materialsFor(printer, env.state.filaments).find((x) => x.id === printer?.default_material);
       if (m) P.applyMaterial(pr, m, env.catalogByKey);
     }
     env.state.processes.push(pr);
@@ -97,8 +97,9 @@ export function createProcessOpsActions(env) {
     try {
       const e = P.saveToLibrary(lib, proc, {asNew, name});
       const made = env.commitPending(proc);
+      const stored = env.storeActiveAutos(proc);
       env.update();
-      env.notify(`Prozess „${e.name}“ gespeichert.${made.length ? `\nAngelegt: ${made.join(', ')}` : ''}`);
+      env.notify(`Prozess „${e.name}“ gespeichert.${made.length ? `\nAngelegt: ${made.join(', ')}` : ''}${stored.length ? `\nAuto-Konfigurationen aktualisiert: ${stored.join(', ')}` : ''}`);
     } catch (err) {
       if (!err.existing) return env.notify(err.message, true);
       if (
@@ -109,8 +110,9 @@ Den gespeicherten Prozess mit den aktuellen Werten überschreiben?`))
         return;
       const e = P.saveToLibrary(lib, proc, {asNew, name, overwrite: true});
       const made = env.commitPending(proc);
+      const stored = env.storeActiveAutos(proc);
       env.update();
-      env.notify(`Prozess „${e.name}“ überschrieben.${made.length ? `\nAngelegt: ${made.join(', ')}` : ''}`);
+      env.notify(`Prozess „${e.name}“ überschrieben.${made.length ? `\nAngelegt: ${made.join(', ')}` : ''}${stored.length ? `\nAuto-Konfigurationen aktualisiert: ${stored.join(', ')}` : ''}`);
     }
     return;
   }
