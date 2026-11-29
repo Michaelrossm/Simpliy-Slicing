@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createModelActions} from '../frontend/model-actions.js';
+import {createModelActions} from '../frontend/core/model-actions.js';
 
 test('Rückgängig und Wiederholen, neue Änderung leert Wiederholen', () => {
   const state = {models: [{id: 'a', n: 1}], plates: [], ui: {active_plate: 'p'}};

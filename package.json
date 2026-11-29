@@ -1,7 +1,7 @@
 {
   "name": "simpliy-slicing-desktop",
   "private": true,
-  "version": "0.0.1-alpha.1",
+  "version": "0.0.1-alpha.2",
   "description": "Rust/Tauri Windows desktop shell for Simpliy Slicing (no browser window)",
   "scripts": {
     "dev": "tauri dev",

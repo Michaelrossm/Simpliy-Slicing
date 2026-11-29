@@ -1,7 +1,8 @@
 // Dialog „Modelle für Prozesse auswählen“: Hauptprozess je Modell und zusätzliche Zonen-Prozesse.
 // Das Modul besitzt die beiden Entwürfe (Hauptprozess-Wahl, Zonen-Haken); „Übernehmen“ schreibt sie in die Modelle.
-import {esc, processModelDraft, applyProcessModelDraft} from '../process-dialog.js';
-import {zoneActive} from '../zone-plan.js';
+import {esc, processModelDraft, applyProcessModelDraft} from '../ui/process-dialog.js';
+import {zoneActive} from '../core/zone-plan.js';
+import {printerConflict, printerConflicts} from '../core/process-printer-rule.js';
 
 /** env: {state (Getter), notify, render, update, openModal, closeModal, shell, activeProcess, visibleProcesses} */
 export function createAssignmentActions(env) {
@@ -36,6 +37,12 @@ export function createAssignmentActions(env) {
     'apply-process-models'() {
       const state = env.state;
       const procs = env.visibleProcesses(state.processes);
+      const drafts = state.models.map(m => ({...m, process: selection[m.id] ?? m.process, zone_processes: (zoneChoice?.[m.id] || []).filter(id => id !== selection[m.id])}));
+      const conflicts = printerConflicts(drafts, procs, env.printerOf);
+      if (conflicts.length) {
+        env.notify(conflicts[0], true);
+        return;
+      }
       try {
         applyProcessModelDraft(state.models, procs, selection);
       } catch (error) {
@@ -60,13 +67,27 @@ export function createAssignmentActions(env) {
       const [modelId, processId] = el.dataset.zoneAssign.split('|');
       const list = (zoneChoice[modelId] ??= []);
       const at = list.indexOf(processId);
-      if (el.checked && at < 0) list.push(processId);
+      if (el.checked && at < 0) {
+        const model = env.state.models.find(m => m.id === modelId);
+        const conflict = model && printerConflict(model, [selection?.[modelId] ?? model.process, ...list, processId], env.state.processes, env.printerOf);
+        if (conflict) {
+          env.notify(conflict, true);
+          env.render();
+          return true;
+        }
+        list.push(processId);
+      }
       if (!el.checked && at >= 0) list.splice(at, 1);
       return true;
     }
     if (el.dataset.processModel !== undefined) {
       if (selection && env.visibleProcesses(env.state.processes).some(p => p.id === el.value)) {
-        selection[el.dataset.processModel] = el.value;
+        const modelId = el.dataset.processModel;
+        const model = env.state.models.find(m => m.id === modelId);
+        const zones = (zoneChoice?.[modelId] || []).filter(id => id !== el.value);
+        const conflict = model && printerConflict(model, [el.value, ...zones], env.state.processes, env.printerOf);
+        if (conflict) env.notify(conflict, true);
+        else selection[modelId] = el.value;
         env.render();
       }
       return true;

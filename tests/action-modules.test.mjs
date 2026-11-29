@@ -5,7 +5,7 @@ import {createColorActions} from '../frontend/actions/colors.js';
 import {createZoneActions} from '../frontend/actions/zones.js';
 import {createFavoriteActions} from '../frontend/actions/favorites.js';
 import {createProcessResetActions} from '../frontend/actions/process-reset.js';
-import * as P from '../frontend/profiles.js';
+import * as P from '../frontend/core/profiles.js';
 
 const el = (dataset, extra = {}) => ({dataset, ...extra});
 

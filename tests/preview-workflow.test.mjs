@@ -1,7 +1,7 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
 import * as THREE from '../frontend/vendor/build/three.module.js';
-import {Viewport} from '../frontend/viewport.js';
-import {renderPreviewControls} from '../frontend/workbench.js';
+import {Viewport} from '../frontend/ui/viewport.js';
+import {renderPreviewControls} from '../frontend/ui/workbench.js';
 const preview=(...heights)=>{
   const n=heights.length,fill=v=>new Float32Array(n).fill(v);
   return {

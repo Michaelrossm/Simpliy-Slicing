@@ -133,7 +133,7 @@ fn pruned_shared_fan_real_engine() {
     target.volumes.clear();
     target.matrix = [1., 0., 0., 0., 1., 0., 0., 0., 1., 100., 100., 0.];
     job.support_plate = Some(super::Plate { bed, models: vec![input], tools: 1, marks: None });
-    let result = tauri::async_runtime::block_on(crate::slice_preview(engine, job)).unwrap();
+    let result = tauri::async_runtime::block_on(crate::slicing::slice_preview(engine, job)).unwrap();
     println!("Lokal geschnittener Fächer: {}", result["supportInfo"]);
     assert!(std::fs::read_to_string(result["output"].as_str().unwrap()).unwrap().contains(";TYPE:Support material"));
     assert_eq!(result["supportInfo"]["warning"].as_str().unwrap_or(""), "");
@@ -454,4 +454,67 @@ fn own_supports_with_zones_real_engine() {
     }
     }
     println!("EIGENE STÜTZEN (Schichten, höchste Schicht, größte Lücke):\n{}", report.join("\n"));
+}
+
+/// Misst den echten senkrechten Abstand zwischen der Oberkante eigener Stützen und der Modellunterseite im G-Code.
+/// Aufruf: SIMPLIY_TEST_ENGINE=<PrusaSlicer.exe> cargo test own_support_clearance_real_engine -- --ignored --nocapture
+#[test]
+#[ignore]
+fn own_support_clearance_real_engine() {
+    use crate::engine::{neutral_printer, Engine};
+    let engine = Engine::open(&std::env::var("SIMPLIY_TEST_ENGINE").expect("Pfad zur PrusaSlicer-3.x-EXE fehlt")).unwrap();
+    let mesh = table();
+    let inline = json!({
+        "vertices": mesh.vertices.iter().map(|v| json!([v[0], v[1], v[2]])).collect::<Vec<_>>(),
+        "triangles": mesh.triangles.iter().map(|t| json!([t[0], t[1], t[2]])).collect::<Vec<_>>(),
+    });
+    let mut lines = Vec::new();
+    for layer in [0.2f64, 0.15] {
+        for style in ["pillar", "mini", "tree"] {
+            for gap in [0.1f64, 0.2, 0.3, 0.4] {
+                let preset = json!({"printer": neutral_printer(1), "print": "Simpliy", "tool": "Simpliy", "filament": "Simpliy"});
+                let mut config = engine.base_config(&preset).unwrap();
+                config["configuration"]["printer_settings"]["binary_gcode"] = json!(false);
+                for (key, value) in [("layer_height", json!(layer)), ("support_material", json!("none"))] {
+                    config["configuration"]["print_settings"][key] = value;
+                }
+                let mut own = model("a", 100., vec![support(108., "bed", style)], json!({"contactGap": gap}));
+                own["resolved"]["layer_height"] = json!(layer);
+                own["resolved"]["support_material_contact_distance"] = json!(gap);
+                own["resolved"]["first_layer_height"] = json!(0.2); // wie in echten Aufträgen: das Raster beginnt mit der ersten Schicht
+                let mut job: project::Job = serde_json::from_value(json!({
+                    "config": config,
+                    "models": [{"id": "a", "path": "x", "inline": inline, "name": "a", "matrix": [1., 0., 0., 0., 1., 0., 0., 0., 1., 100., 100., 0.], "signature": null}],
+                    "supportPlate": {"bed": {"minX": 0., "maxX": 200., "minY": 0., "maxY": 200.}, "models": [own]},
+                }))
+                .unwrap();
+                let shared = mesh.clone();
+                let made = job::expand(&mut job, &|_: &str| Ok(shared.clone())).unwrap();
+                assert!(made.problems.is_empty(), "{:?}", made.problems);
+                made.use_safe_fallback(&mut job);
+                let dir = std::env::temp_dir().join(crate::uid("clearance-test"));
+                std::fs::create_dir_all(&dir).unwrap();
+                let output = dir.join("clearance.gcode");
+                engine.slice(&job, &output).unwrap();
+                let preview = crate::gcode::load(&output.to_string_lossy(), |_| {}).unwrap();
+                let _ = std::fs::remove_dir_all(&dir);
+                let checked = super::inspect::inspect(&preview, &made.checks);
+                lines.push(format!("  Prüfung {layer:.2} {style:6} {gap:.2}: fehlend {}, gebrochen {}, schwach {}, schwebend {}, verschmolzen {}, zu nah {}, ungeprüft {}", checked.missing.len(), checked.broken.len(), checked.weak.len(), checked.floating.len(), checked.fused.len(), checked.too_close.len(), checked.unverified));
+                let inside = |i: usize| {
+                    let (x, y) = (f64::from(preview.to[i * 3]), f64::from(preview.to[i * 3 + 1]));
+                    (105.5..110.5).contains(&x) && (97.5..102.5).contains(&y)
+                };
+                let (mut top_support, mut model_bottom) = (f64::NEG_INFINITY, f64::INFINITY);
+                for i in 0..preview.count() {
+                    if !inside(i) { continue; }
+                    let z = f64::from(preview.to[i * 3 + 2]);
+                    let role = &preview.roles[preview.role[i] as usize];
+                    if role.starts_with("Support material") && preview.support_origin[i] == 1 { if z < 10.6 { top_support = top_support.max(z); } }
+                    else if !role.starts_with("Support") && !role.contains("Skirt") { model_bottom = model_bottom.min(z - f64::from(preview.height[i])); }
+                }
+                lines.push(format!("Schicht {layer:.2} {style:6} Abstand {gap:.2}: oberste Stützbahn z {top_support:.3}, Unterkante der Modellbahnen (Bahnhöhe) {model_bottom:.3}, Luft {:.3} (Soll {gap:.2}; Brücken melden 0,4 mm Höhe, daher nur Richtwert)", model_bottom - top_support));
+            }
+        }
+    }
+    println!("{}", lines.join("\n"));
 }

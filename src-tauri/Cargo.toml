@@ -1,6 +1,6 @@
 [package]
 name = "simpliy-slicing"
-version = "0.0.1-alpha.1"
+version = "0.0.1-alpha.2"
 description = "Simpliy Slicing native desktop shell"
 authors = ["Michael Roßmann"]
 edition = "2021"
@@ -23,5 +23,10 @@ crc32fast = "1.5"
 ureq = { version = "2", features = ["json"] }
 semver = "1"
 
-rfd = "0.15"
 serialport = { version = "4.7", default-features = false } # --simpliy-usb-monitor-alpha2
+
+# Dateidialoge: Windows/macOS nativ; Linux ueber GTK3 (laeuft auf jedem Desktop, ohne xdg-desktop-portal)
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+rfd = "0.15"
+[target.'cfg(target_os = "linux")'.dependencies]
+rfd = { version = "0.15", default-features = false, features = ["gtk3"] }

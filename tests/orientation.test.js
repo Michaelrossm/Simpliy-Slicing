@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {bestOrientation} from '../frontend/orientation.js';
+import {bestOrientation} from '../frontend/core/orientation.js';
 
 // Pilz: Platte oben (z 10..12, 30 x 30), Stiel (z 0..10, 6 x 6)
 function box([x0, y0, z0], [x1, y1, z1]) {

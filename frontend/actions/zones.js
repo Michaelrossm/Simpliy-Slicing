@@ -1,6 +1,6 @@
 // Fenster „Benutzerdefinierte Zonen“ und die Umschaltung der Modelle auf einen Zonen-Prozess beim Slicen.
 // Das Modul besitzt den Fensterentwurf selbst; alles andere kommt ueber `env` (keine eigenen globalen Variablen).
-import {esc} from '../process-dialog.js';
+import {esc} from '../ui/process-dialog.js';
 
 /** env: {render, update, openModal, closeModal} */
 export function createZoneActions(env) {

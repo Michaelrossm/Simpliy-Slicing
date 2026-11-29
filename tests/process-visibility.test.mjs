@@ -1,7 +1,7 @@
 ﻿import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-const source=fs.readFileSync(new URL('../frontend/process-utils.js',import.meta.url),'utf8');
+const source=fs.readFileSync(new URL('../frontend/core/process-utils.js',import.meta.url),'utf8');
 const {visibleProcesses}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
 test('internal support processes stay stored but are hidden from the process list',()=>{
  const processes=[{id:'m',role:'model'},{id:'b',role:'support-body'},{id:'i',role:'support-interface'},{id:'p',role:'prusa-support'},{id:'legacy'}];

@@ -995,3 +995,189 @@ Die Stützpfeiler verwenden eine quadratische, gerade Rasterform ohne kegelförm
 - Skalieren wirkt entlang der Bett-/Weltachsen statt entlang lokaler, bereits gedrehter Modellachsen. Dadurch behalten die X/Y/Z-Felder nach einer Drehung ihre Bedeutung.
 - Neue JS-Pr�fung `transform Z is an absolute build-plate coordinate`; Geometrie-, Orientierungs- und Zonen-Tests bleiben gr�n.
 - Vorschau-/Zonenpfad wurde erneut gepr�ft: 147 JS-Tests und 183 Rust-Tests (davon 22 bewusst markierte Engine-/Fixture-Tests ignoriert) laufen ohne Fehler. Eine echte GUI-Viewport-Pr�fung ist in dieser Umgebung nicht m�glich.
+- Nachtrag 31: Erklärvideos: Playwright 1.65.1 + Browser + ffmpeg-static global installiert; tools/video/aufnahme.mjs (Playwright über CDP an die laufende App, Screencast -> MP4), Start-Simpliy-fuer-Video.cmd, Beispiel szenarien/ueberblick.mjs, LIESMICH.md. Getestet: 14-s-Video mit Untertitel und Zeiger erzeugt.
+
+## Nachtrag 32: Geführte Ersteinrichtung und Drucker-Assistent
+
+- Neu: `frontend/printer-wizard.js` (Daten, Prüfung, Darstellung), `frontend/actions/wizard.js` (Ablauf), `frontend/wizard.css`, Tests `tests/printer-wizard.test.mjs` (9).
+- Schritte: Drucker (Katalog Prusa MK4/MK3S+/MINI+, Ender-3 V2, SV06, Neptune 3 Pro, Voron 2.4 oder eigener, Firmware Marlin 2/Klipper/RepRapFirmware/Prusa), Bauraum, Düse/Werkzeuge, Verbindung (optional, mit Test), Zusammenfassung. Jeder Schritt prüft seine Eingaben; doppelte Namen bekommen eine Zahl.
+- Ersteinrichtung öffnet beim Start, wenn nur der Demo-Drucker existiert und `ui.setup_done` fehlt. „Später einrichten“ und Anlegen setzen `setup_done`. Schließen über das × setzt es nicht, der Assistent erscheint dann beim nächsten Start wieder.
+- „+ Drucker“ im Druckerdialog startet jetzt den Assistenten; der alte Weg heißt „Leer anlegen“ (`new-printer-empty`). Der neue Drucker wird sofort aktiv.
+- Katalogwerte (Bauräume) sind Startwerte aus dem Gedächtnis, nicht gegen Datenblätter geprüft; sie sind im Assistenten änderbar. Start-/Endcode bleiben beim Engine-Standard.
+- Geprüft: 156 JS-Tests grün; echte EXE in frischer Umgebung: Assistent erscheint, Auswahl, Prüfmeldung bei leerer Adresse, Anlegen und Aktivieren (Playwright). Verbindungstest gegen echten Drucker nicht geprüft.
+
+## Nachtrag 33: Aufgeräumt (2026-11-28)
+
+- Ins Archiv (`..\Archiv\2026-11-28-aufraeumen`): lose Testdateien im Projektstamm (gcode, stl, query-json), `test-prusa-data`, `.simpliy-patch-backups`, alle älteren `Sicherungen` (bleiben: vor-stuetzen-performance, vor-nativen-zonen, package.json.vor-playwright), `Simpliy-Slicing-Backups`, `_release-public2`.
+- Gelöscht: veraltete Build-Caches `..\target17p`, `..\target-build` (3 GB, neu erzeugbar). Behalten: `src-tauri\target` (cargo test) und `src-tauri\target-build` (Release-Build).
+- Hinweis: Die verschobenen Dateien waren in Git erfasst; `git status` zeigt sie als gelöscht, nichts committet.
+
+## Nachtrag 34: Druckerkatalog mit Suche, CR-3D-Industriedrucker und CR-3D-Materialien (2026-11-28)
+
+- Assistent: durchsuchbarer Katalog mit 41 Druckern (29 Prusa Research aus Engine 3.0 inkl. MMU3/2T/5T/INDX-Ausführungen, 12 CR-3D) mit Hersteller-Filter, Düsenauswahl, Werkzeugzahl und Bettform. Prusa 2.9.4 lieferte keine zusätzlichen Modelle (alle schon in 3.0), nur zusätzliche Düsengrößen; ältere SLA-Modelle sind ausgenommen.
+- CR-3D-Drucker (C2, C2-IDEX, C2-Xtend, FieldRACK, I444, I655, I65X je mit/ohne IDEX/Expand) aus dem offiziellen CR-3D-Profilpaket: Bauraum, Höhe, Düse 0,6 (FieldRACK 0,4), Klipper; Verbindung als Moonraker voreingestellt (das Paket nennt Repetier-Server, Simpliy bietet das nicht an; ungeprüft). Übernommen sind nur Werte (Bauraum, Düse, Firmware, Materialwerte), keine Profildateien; die Rohdateien liegen nicht im Projekt, `node tools/build-printer-catalog.mjs` mit Ordner `CATALOG_SOURCES` erzeugt die JSON-Dateien neu, ohne Ordner bleiben sie unverändert.
+- CR-3D-Materialien: 31 Profile, von Hand über Materialbibliothek > „CR-3D-Materialien laden…“. Sie werden nur bei gewählten Druckern freigegeben (Drucker ohne Freigabeliste bekommen vorher ihre bisherigen Materialien ausdrücklich eingetragen, sonst würde „keine Auswahl = alle“ sie überall zeigen).
+- Umsetzung SuperSlicer -> Simpliy: nur Felder der Simpliy-Filamentbox, Typen nach Katalog (Zahl/Schalter), „!“-Präfix entfernt, SuperSlicers Druckvorsteuerung je Düse -> `pressure_advance`/`pressure_advance_value` passend zur Düse des Zieldruckers; rund 60 SuperSlicer-eigene Felder (Wipe, Skinnydip, adaptive PA, Lüfter je Linienart u. a.) entfallen.
+- Geprüft: 168 JS-Tests grün; echte EXE: Suche, Auswahl I655-IDEX (590x490x500, 2 Werkzeuge, Klipper), Anlegen, Materialdialog mit PETG-Filter und Laden bei einem Drucker. Nicht geprüft: Slicing mit CR-3D-Drucker/-Materialien, Verbindung zu einem CR-3D-Drucker.
+
+## Nachtrag 35: Ein Bauteil, ein Drucker (2026-11-28)
+
+- Neu: `frontend/process-printer-rule.js`. Es darf mehrere Prozesse mit verschiedenen Druckern geben, aber Haupt- und Zonenprozesse EINES Bauteils müssen denselben Drucker verwenden. Bauteile mit verschiedenen Druckern bleiben erlaubt; die bestehende Prüfung „eine Platte, ein Drucker“ beim Slicen bleibt.
+- Geprüft wird an vier Stellen mit deutscher Meldung (nennt Bauteil, Prozesse und Drucker): Hauptprozess-Wahl und Zonen-Haken im Zuordnungsdialog (Änderung wird abgelehnt), „Übernehmen“, Druckerwechsel eines Prozesses im Prozessdialog (wird zurückgenommen) und beim Slicen.
+- Tests: `tests/process-printer-rule.test.mjs` (6), insgesamt 174 JS-Tests grün. Nicht geprüft: Ablauf mit echten Bauteilen in der EXE.
+
+## Nachtrag 36: Wartbarkeit, Schichtung nach PrusaSlicer-Vorbild (2026-11-28)
+
+- Sicherung vorher: `Sicherungen/vor-wartbarkeit` (frontend, tests, tools).
+- Frontend gegliedert wie `libslic3r` gegenüber `slic3r/GUI`: `frontend/core/` (25 reine Logikmodule, ohne DOM/three.js), `frontend/ui/` (17 Darstellungsmodule samt CSS), `frontend/actions/` (Aktionen), `frontend/app.js` (Wurzel). Im Stamm bleiben nur `app.js`, `tauri-bridge.js`, `index.html`, `styles.css` und Daten (JSON).
+- Alle Importe in Frontend, Tests und Werkzeugen wurden per Skript umgeschrieben. Neuer Test `tests/layers.test.mjs` erzwingt: `core/` importiert nichts aus `ui/`, `actions/`, `app.js`, nutzt weder DOM noch three.js; alle Importe zeigen auf vorhandene Dateien; im Stamm liegen nur `app.js` und `tauri-bridge.js`.
+- Docs: `docs/ARCHITEKTUR.md` (Abschnitt „Aufbau des Codes“, Gegenüberstellung mit PrusaSlicer) und `docs/ENTWICKLER-LEITFADEN.md` (Schichten, Regeln) neu.
+- Geprüft: 178 JS-Tests grün; echte EXE startet, Materialdialog und Assistent laden ihre Module.
+- Noch offen für die Wartbarkeit: `app.js` hat weiter rund 2500 Zeilen mit dichten Einzeilern (Dialog-Renderer und Slicing-Ablauf nach `ui/` bzw. `actions/` ziehen); `printer-wizard.js` und `cr3d-materials.js` mischen Logik und Darstellung; `lib.rs` (Tauri-Befehle) und `engine.rs` sind groß.
+
+## Nachtrag 37: Prüfung eines Fremd-Reviews zu den Stützen (2026-11-28)
+
+Geprüft am Quellcode und, wo möglich, gegen die echte Engine (alpha15, Test `own_support_clearance_real_engine`). Prusa selbst blieb unverändert.
+
+| Befund | Ergebnis |
+|---|---|
+| Kontaktabstand wird nicht ausreichend geprüft (+0,02) | Teilweise richtig: Die Kontaktprüfung wies nur Vorhandensein nach, ein zu kleiner Abstand wurde nirgends erkannt. Messung: Bei Schicht 0,2 hält die Engine den Abstand ein; bei Schicht 0,15 mit Abstand 0,1 liegt die erste Modellschicht direkt auf der Stütze (Abstand 0). Neu: `too_close` im Prüfbericht (Warnung, kein Rückfall). Der gemessene Abstand 0 war ein Fehler meiner Testdaten (ohne `first_layer_height` rechnete die Erzeugung mit falschem Schichtraster); mit der ersten Schicht wie in echten Aufträgen hält die Erzeugung den Abstand auf dem 0,15-Raster exakt ein und die Prüfung meldet nichts. |
+| Keine Kollisionsprüfung Stütze gegen Bauteil | Richtig: `mixed_support_overlap` prüft nur eigene gegen Prusa-Stützen. Neu: `fused` (eigene Bahn überlappt Modellbahn derselben Schicht), nur Warnung, weil XY-Abstand 0 erlaubt ist; Randberührung zählt nicht. In 24 echten Schnitten kein Fehlalarm. |
+| Fehlende Kontaktdaten zählen als 100 % | Richtig (`contact_share` lieferte 1,0). Jetzt `None` und eigener Zähler „ungeprüft“ mit Meldung. |
+| Schutzbereiche 1000 mm hoch | Richtig. Jetzt nur bis 2 mm über der Stützoberkante (`BLOCKER_ABOVE`), Äste nach ihrer eigenen Höhe. Überhänge darüber bleiben nativ stützbar. Nur durch Tests belegt, nicht mit einem großen echten Modell. |
+| Füllung als Kontaktinterface gekennzeichnet | Richtig (`Internal infill` wurde „Support material interface“). Jetzt nur „Top solid infill“ und „Solid infill“. |
+| Größter Kontaktabstand aller Stützen für alle | Richtig. Neu: `GapField` mit Abstand und Schichthöhe der nächsten eigenen Stütze. |
+| Grenze 500 Schutzkörper | Richtig. Limit 2000; längere Stücke statt Aufgeben (höchstens 3/4 der Körperbreite, damit keine Lücken). Bei noch mehr bleibt es beim Aufgeben und der G-Code-Prüfung. |
+
+Nicht geprüft: Laufzeit der neuen Prüfung bei Tausenden Stützen (nur aktiv, wenn eigene Stützbahnen im G-Code stehen), echte Druckergebnisse. Die Tests mit `SIMPLIY_TEST_SUPPORT_JOB`/`SIMPLIY_SUPPORT_GCODE_DIR` brauchen Fixtures, die hier fehlen, und liefen nicht. Der Vorschlag, Prusa nur die letzte Stützschicht erzeugen zu lassen, wurde nicht umgesetzt (nur experimentell zu prüfen).
+
+## Nachtrag 38: Weitere Zerlegung (2026-11-28)
+
+- Korrektur zu Nachtrag 37: Der gemessene Abstand 0 bei Schicht 0,15 war ein Fehler meiner Testdaten (ohne `first_layer_height` rechnete die Erzeugung mit falschem Schichtraster). Mit der ersten Schicht wie in echten Aufträgen hält die Erzeugung den Abstand auf dem 0,15-Raster exakt ein; die neue Prüfung meldet dort nichts. Am Schichtraster ist deshalb nichts zu beheben.
+- `app.js`: Dialograhmen `shell()` nach `ui/dialog-shell.js`, Hilfe- und Engine-Dialog nach `ui/help-dialog.js` (reine Darstellung, Zustand als Parameter). `app.js` 2512 -> 2452 Zeilen; Test `tests/help-dialog.test.mjs`.
+- Rust: Arbeitsbereich-Speicherung (atomar schreiben, Sicherung, Wiederherstellung, Lesen/Speichern/Sichern, Profil-Archivprüfung) aus `lib.rs` nach `src/workspace.rs` (`lib.rs` 932 -> 755 Zeilen), samt der Wiederherstellungstests. Die Tauri-Befehle werden über den Modulpfad (`workspace::get_workspace` …) registriert.
+- Geprüft: 181 JS-Tests, 168 Rust-Tests; echte EXE: Hilfe mit allen vier Reitern, Schließen, `get_workspace`/`save_workspace`.
+- Weiter offen: Slicing-Ablauf (`slice_preview` u. a.) und Updates/Engine-Befehle aus `lib.rs`, Prusa-Preset-Dialog und Slicing-Vorbereitung aus `app.js`, Logik aus `printer-wizard.js`/`cr3d-materials.js` nach `core/`.
+- Prusa unverändert (externe Engine, kein Fork).
+
+## Nachtrag 39: Weitere Modularisierung, jede Auslagerung einzeln geprüft (2026-11-28)
+
+Ohne Funktionsänderung ausgelagert (nach jedem Schritt 168 Rust- und alle JS-Tests; am Ende EXE gebaut und praktisch geprüft):
+
+| Schritt | Ergebnis |
+|---|---|
+| Rust: Slicing-Ablauf | `src/slicing.rs` (202 Zeilen): Fortschritt/Status, `slice_project`, `slice_preview` (mit Stützenprüfung), Export, Abbruch, Vorschau-Ordner. `lib.rs` 932 -> 559 Zeilen. Befehle laufen über `slicing::…`; `engine.rs` und die Tests nutzen die weiter bereitgestellten Namen bzw. `crate::slicing::…`. |
+| Prusa-Preset-Dialog | `ui/prusa-presets-dialog.js`; die Materialzuordnung je Werkzeug kommt als Funktion von außen (`materialsHtml`), damit der Dialog keine Programmzustände kennt. |
+| Slicing-Vorbereitung | Nur die tatsächlich reinen Teile wurden herausgelöst: `fansAndTemps` (core/print-job.js) und `installNativeZones` (core/native-zone-plan.js, nutzt die vorhandenen `applyNativeZones`/`zonePostFor`). `prepareJob` bleibt in `app.js`, weil es rund 40 Programmzustände und Rückfragen (Engine bereit, Basisprofil, Bestätigungen) bündelt; es künstlich in eine Hülle mit 40 Abhängigkeiten zu stecken, hätte nichts verbessert. |
+| Logik aus dem Assistenten | `core/printer-setup.js` (Firmware, Schritte, Prüfung, Suche, Druckerbau) und `core/cr3d-load.js` (Laden mit Freigabe nur für gewählte Drucker); `ui/printer-wizard.js` und `ui/cr3d-materials.js` enthalten nur noch Darstellung. |
+| Schutz | `tests/layers.test.mjs` prüft zusätzlich, dass jede in `renderModal` aufgerufene Funktion in `app.js` definiert oder importiert ist. Anlass: Mein erster Auszug des Preset-Dialogs hatte versehentlich vier benachbarte Dialogfunktionen mitgenommen; die vorhandenen Tests merkten das nicht. Rückgängig gemacht, Schutztest ergänzt und gegengeprüft (schlägt bei fehlender Funktion an). |
+
+Beim praktischen Prüfen (echte EXE, frische Umgebung, Modell laden, slicen) fiel ein bestehender Fehler auf und wurde behoben:
+- Ein Drucker mit mehreren Werkzeugen (z. B. CR-3D I655-IDEX aus dem Assistenten) ließ sich nicht slicen: „The count of extruder offsets does not match the tool count“. Ursache: Die neutrale Engine-Grundlage liefert den Versatz der Extruder nur einmal (der Engine-Test füllt ihn deshalb von Hand auf). Neu: `fitToolLists` in `buildJob` füllt ihn auf die Werkzeuganzahl auf. Gilt für alle Mehrwerkzeug-Drucker, nicht nur für den Assistenten.
+- Der Assistent benannte Prusa-Drucker „Prusa Research Prusa MK4“; jetzt „Prusa MK4“.
+
+Praktisch geprüft (echte EXE): CR-3D I655-IDEX (2 Werkzeuge) und Prusa MK4 per Assistent angelegt, Modell geladen, „Jetzt slicen“, Vorschau mit 279 Schichten. Hilfe-Dialog, Arbeitsbereich lesen/speichern (siehe Nachtrag 38).
+Real-Engine-Tests nach dem Umbau: native Zonen (Smoke, zwei Objekte), Zonen-Nachbearbeitung, eigene Stützen mit Zonen: grün.
+Nicht geprüft: Slicen mit eigenen Stützen und einem großen Modell in der EXE (nur über die Rust-Tests), Druck auf echter Hardware.
+Prusa unverändert (externer Prozess), keine GitHub-Änderungen.
+
+## Nachtrag 40: Creality, Anycubic, Elegoo und Snapmaker (inklusive U1) mit Originalwerten (2026-11-28)
+
+- Quelle: die Maschinenprofile der Hersteller im OrcaSlicer-Repository (`resources/profiles/<Hersteller>`; Snapmaker U1 ist dort enthalten). Rohdateien liegen nicht im Projekt, sondern in `..\Archiv\katalog-quellen\orca`; `node tools/build-printer-catalog.mjs` mit `CATALOG_SOURCES=<Ordner>` erzeugt `frontend/printer-catalog.json` neu (ohne Ordner bleiben die Daten unverändert).
+- Katalog jetzt 157 Drucker: Prusa Research 29, CR-3D 12, Creality 57, Anycubic 22, Elegoo 18, Snapmaker 19. Je Modell liefert das Profil mit 0,4-mm-Düse (sonst das erste) die Werte; angebotene Düsen stammen aus der Modelldatei.
+- Übernommene Originalwerte: Bauraum (Bettform samt Versatz, z. B. U1), Bauhöhe, Düse, G-Code-Dialekt, Werkzeuganzahl und Extruder-Versätze (U1: 4 Werkzeuge, Klipper), Maschinengrenzen (Beschleunigung, Geschwindigkeit, Ruck, Mindestraten; Orca `machine_max_speed_*` = Prusa `machine_max_feedrate_*`). Geschrieben werden nur Felder, die der Engine-Katalog im Druckerkasten kennt; bei geänderter Werkzeuganzahl entfällt der Versatz. Zusammenfassung im Assistenten nennt die Zahl der Herstellerwerte.
+- Bewusst nicht übernommen: Start-/Endcode, Werkzeugwechsel-Skripte und Zusatzmakros der Hersteller (nutzen Orca-Variablen wie `initial_tool`, `bed_temperature_initial_layer_single`; ungeprüft in der Prusa-Engine wären sie eine Fehlerquelle), Rückzug und Z-Sprung (liegen bei Prusa im Prozess), Filament- und Prozessprofile der Hersteller. Beim U1 fehlt dadurch das Herstellermakro `PRINT_START`; es muss bei Bedarf unter „Drucker verwalten“ eingetragen werden (Hinweis im Assistenten).
+- Annahmen: Verbindungsart nach Firmware (Klipper -> Moonraker, Marlin -> OctoPrint, Duet), nicht aus dem Hersteller-Profil; „Marlin“ (alt) wird als Marlin 2 geführt (Vermerk im Eintrag).
+- Geprüft: 193 JS-Tests (u. a. Umsetzung der Orca-Werte, Aufnahme nur von Druckerkasten-Feldern, Werkzeug-Versätze); echte EXE: Snapmaker U1 (4 Werkzeuge, Klipper, 4 Versätze, Bettversatz), Creality Ender-3 V2 und Elegoo Neptune 4 per Assistent angelegt, Modell geladen, gesliced (Vorschau 279 Schichten; Elegoo Neptune 4 mit Originalversatz -1/-2 und Klipper ebenfalls).
+- Nicht geprüft: Druck auf echter Hardware, Verbindung zu U1/Creality/Anycubic/Elegoo.
+
+## Nachtrag 41: Herstellerskripte und funktionale Gleichwertigkeit (2026-11-28)
+
+Ersetzt die Aussage in Nachtrag 40, Start-/Endcode und Skripte seien „bewusst nicht übernommen“. Maßstab war nicht „slict ohne Fehler“, sondern dass der erzeugte G-Code tut, was das Original tut.
+
+**Übernommen:** Start-, End-, Schichtwechsel-, Vor-Schicht-, Werkzeugwechsel-, Pause- und Sondercode aller 153 Profile mit Skripten (Creality, Anycubic, Elegoo, Snapmaker, Prusa, CR-3D) samt Maschinengrenzen, Extruder-Versätzen, Rückzug/Hub (als Vorgabe für den aktiven Prozess), Vorschaubildern und `printer_model`/`printer_notes`.
+- Prusa- und CR-3D-Profile (Prusa-Format) werden unverändert übernommen, nur typisiert. Orca-Profile werden übersetzt (`tools/build-printer-catalog.mjs`, `translateOrcaScript`): Namen (z. B. `nozzle_temperature_initial_layer` -> `first_layer_temperature`), Listenwerte brauchen in dieser Engine einen Index (an der Engine ausprobiert), `pressure_advance` ist bei Prusa 3.0 eine Auswahl, der Wert heißt `pressure_advance_value`.
+- **Druckvorsteuerung korrigiert:** Orca-Wert K wird `pressure_advance_value`, Orca-Schalter `enable_pressure_advance` wird aus der Auswahl `pressure_advance != "disabled"` gebildet (vorher wurde auch der Schalter fälschlich umbenannt, die Klammerform `[pressure_advance]` blieb unübersetzt).
+- **Extrusionsmodus:** Orca und Prusa schreiben `M83`/`M82` beide NACH dem Startcode (Quellcode geprüft), der Modus im Druck folgt also der Einstellung; Orca-Standard ist relativ, Prusa-Standard absolut – deshalb wird `use_relative_e_distances` explizit gesetzt. Prusa verlangt bei relativer Extrusion `G92 E0` im Schichtcode; Orca setzt zurück, ohne es zu schreiben. Fehlt das Kommando in den Herstellerskripten, wird `G92 E0` im Schichtcode ergänzt (einziger zusätzlicher Befehl, wirkungslos für die Bewegung).
+- **Heizen:** Orca heizt bei Klipper nie selbst (das Makro bekommt die Temperaturen): `autoemit_temperature_commands = false`. Sonst gilt wie bei Orca die Erkennung im Startcode. Maschinengrenzen werden nur dort in den G-Code geschrieben, wo das Herstellerprofil es tut (`emit_machine_limits_to_gcode`, nicht bei Klipper).
+- **Werkzeuge:** Düsenliste je Werkzeug (z. B. 0,4/0,6) und die echten Versätze bleiben erhalten; widersprüchliche Herstellerprofile (Sermoon D3 Pro: 2 Versätze, 1 Düse) werden auf die Werkzeuganzahl gekürzt und vermerkt, `fitToolLists` kürzt nun auch zu lange Listen (die Engine stürzte sonst ab).
+
+**Orca-Variablen aus echten Daten statt Konstanten:** Der Katalog enthält Markierungen `@orca:NAME[AUSDRUCK]@`, die `frontend/core/orca-variables.js` beim Erzeugen des Auftrags berechnet (`buildJob`, fehlende Angaben werden gemeldet, nie geraten):
+- Verglasungstemperatur und Zusatzlüfter je Werkzeug aus dem Material: eigenes Feld (neu in der Materialbibliothek), sonst Familienwert der Orca-Grundprofile (`fdm_filament_*.json`: PLA 45, PETG 70, ABS/ASA 110, PA 108, PC 120, TPU 30 …), sonst Orca-Standard (100/0). `min_vitrification_temperature` bildet das Minimum über die tatsächlich benutzten Werkzeuge (`is_extruder_used`).
+- Außenwand-Volumenstrom: Wandgeschwindigkeit × Linienquerschnitt (Prusa-Fluss), begrenzt durch das Materialmaximum, aus den Prozesswerten; Linienbreite „automatisch“ = 1,125 × Düse (Annahme nach PrusaSlicer, nicht an der Engine geprüft).
+- Adaptives Bettnetz (U1, Centauri 2): wie im Orca-Quellcode aus der ersten Schicht (`first_layer_print_min/max`), dem Netzbereich des Druckers, Rand und Messabstand des Herstellerprofils.
+- Aus Herstellerdaten, nicht aus dem Nutzerprozess: Standardplatte (`default_bed_type`), parallele Druckköpfe (`parallel_printheads_count`). Orca-Standard „Standard“ für Düsen-Durchflussart.
+
+**Nicht übertragbar, ausdrücklich gekennzeichnet (Eignung „eingeschränkt“, 7 Orca-Profile + 4 Prusa-Profile ohne Original-Skripte):** Werkzeugwechsel mit Orca-Spüllogik (Kobra X, Kobra S1 Max, SparkX i7, Centauri 2/Carbon/Carbon 2: `flush_length`, `new_filament_e_feedrate` …) – Skript bleibt NICHT stillschweigend leer als „passend“, sondern der Eintrag meldet es, das Original wird im Eintrag aufbewahrt; IDEX-Duplikat/-Spiegel/-Sicherung (Snapmaker J1: nur Druckerbefehle, keine Modellvervielfältigung); mehrere parallele Köpfe. Prusa CORE One INDX 4T/8T, MK3.9, Signature Oak: kein zugeordnetes Original-Skript gefunden. Der Assistent verlangt bei „eingeschränkt“ eine ausdrückliche Bestätigung und zeigt die Hinweise; der Drucker trägt sie als `compat` weiter.
+
+**Prüfung an der echten Engine** (`src-tauri/src/tests/vendor_profile_tests.rs`, ignorierter Test, Vorbereitung `node tools/resolve-catalog.mjs <datei>`): alle 153 Profile mit Skripten werden mit ihren Werten und Skripten gesliced; Mehrwerkzeug-Drucker bekommen echte Werkzeugwechsel (Bereich mit Wand auf Werkzeug 2). Geprüft im G-Code: ungelöste Platzhalter/Markierungen, Düsen- und Betttemperatur vor dem Druck, Extrusionsmodus beim Druckbeginn (M82/M83) und keine anwachsenden E-Werte bei relativer Extrusion, Maschinengrenzen (M201/M203 nur wenn das Profil sie schreibt, Werte gleich Hersteller), Werkzeugwechsel auf T1 (auch „T1 S1 L0 D0“) und eine feste Zeile des Herstellerwechselcodes. Ergebnis: 153 ohne Befund. Dabei gefundene und behobene Fehler: `size()` mit Index, Orca-Schreibweise `[pressure_advance]`, Listenwerte ohne Index, `printer_preset` (nicht vorhanden), `||`-Operanden, Bettnetz-Ausdrücke, zu lange Versatzliste.
+
+Praktisch (echte EXE): U1 per Assistent angelegt, Modell gesliced; im G-Code stehen `PRINT_START`, berechneter Reinigermodus (PLA: stark kühlen), `BED_MESH_CALIBRATE` mit Grenzen aus der ersten Schicht, `M83` nach dem Startcode, Schichtcode mit Gesamtschichtzahl 279; keine Markierung im ausgeführten Code (nur im Einstellungs-Kommentar).
+
+**Nicht geprüft:** Druck auf echter Hardware; Werkzeugwechsel des U1 mit echten Materialien je Werkzeug; Orca-Materialzuordnung je Werkzeug über die Oberfläche (Werkzeug 2+ nutzt das Material des Prozesses, wenn keines zugeordnet ist); automatische Linienbreite 1,125 × Düse; Prusa-Skripte über die Oberfläche (nur an der Engine); ältere Prusa-Modelle ohne Zuordnung.
+
+
+### Nachtrag 42: eingeschränkte Profile vervollständigt, Werkzeugwechsel nach Orca, Delta-Betten, Einrichtung als Zentrale
+
+**Ausgangslage:** 11 Profile waren „eingeschränkt“ (7 Orca: Kobra S1 Max, Kobra X, SparkX i7, Centauri 2, Centauri Carbon, Centauri Carbon 2, Snapmaker J1; 4 Prusa: CORE One INDX 4T/8T, MK3.9, Signature Oak). Jetzt meldet der Katalog 157 Profile, alle „voll“.
+
+**Prusa (4):** Skripte, Maschinenwerte und Rückzug stammen aus den von der Engine 3.0 mitgelieferten Druckerprofilen (`preset-printer-*.yaml`, als JSON im Quellordner `prusa3/`; Generator: `prusa3Family`, `prusa3Values`, `attachPrusa3`). Der G-Code-Dialekt des Originals (`flavor`, z. B. `prusabuddy`) wird vom Assistenten übernommen.
+
+**Orca-Werkzeugwechsel (Formeln aus `GCode.cpp` von OrcaSlicer):** `TOOLCHANGE_EXPRESSIONS` im Generator setzt sie als Ausdrücke der Prusa-Engine ein: `flush_length` (0 oder mindestens 100 mm³, geteilt durch den Querschnitt des neuen Filaments), `flush_length_1..4` (höchstens 4 Teile zu je etwa 135 mm³), `old/new_filament_e_feedrate` (`int(60 × Volumenstrom / Querschnitt)`, 0 → 100, ohne vorheriges Filament 200), `old/new_filament_temp` (erste Schicht: Starttemperatur, ohne vorheriges 210), `old_retract_length(_toolchange)` (ohne vorheriges Werkzeug 0), `toolchange_count + 1`, `x/y/z_after_toolchange` = `position` (Orca-Pfad ohne Turm), Schnittrückzug (`long_retractions_when_cut`, `retraction_distances_when_cut`) aus den Maschinenwerten des Herstellers, `nozzle_temperature_range_high` aus den Materialdaten (`orcaRangeHigh`, Werte der Orca-Grundprofile; unbekannte Materialart wird gemeldet, nie geraten).
+Engine-Eigenheiten, an der echten Engine gefunden: `local x = (…)` scheitert (deshalb `0 + (…)`), `{if 1}` braucht einen Wahrheitswert, `[ausdruck]` in eckigen Klammern gibt es nicht, `x_after_toolchange` existiert nicht, Index -1 bei `previous_extruder` scheitert (Ternary ist träge).
+
+**Wichtige Abweichung:** Orcas Spülmatrix ist bei Prusa eine Projekteinstellung, die die Auftragsdatei nicht trägt (Engine-Standard 5×5 mit 140). Das Spülvolumen je Paar ist deshalb dasselbe wie beim Reinigungsturm der Engine: `multimaterial_purging × filament_purge_multiplier[neues Werkzeug]` (Orca: Matrix × `flush_multiplier`). Skript und Turm spülen so gleich viel; eine paarweise Matrix wie in Orca lässt sich nicht abbilden.
+
+**Nicht unterstützte Betriebsarten:** Snapmaker J1: Die über den Dateinamen ausgelösten Zweige (`IDEXDupl/Copy/Mirr/Back`, `M605 S2/S3/S4`) werden aus dem Skript entfernt, damit ein Dateiname sie nicht einschalten kann. Der Eintrag trägt `compat.disabled`, der Assistent zeigt „Abgeschaltet“.
+
+**Mehrfarbsysteme mit einer Düse** (`multiSlot`, 10 Profile): Die Zahl der Materialplätze nennt das Herstellerprofil nicht. Der Assistent weist darauf hin; die Zahl der Werkzeuge entspricht den angeschlossenen Plätzen. Nichts wird geraten.
+
+**Prüfung an der echten Engine:** `vendor_profiles_real_engine` (Standardlauf, alle Profile) und neu `vendor_multi_tool_real_engine` (alle Werkzeuge, je Werkzeug anderes Material mit eigener Temperatur und eigenem Volumenstrom, Spülung zwischen allen Paaren, Spülvolumen von Werkzeug 0 bewusst unter 100 mm³, Konfiguration der Engine mit Werkzeug-, Düsen- und Versatzanzahl). Eigene Rechnung nach Orca als Gegenprobe: Centauri (`M6211 L/M/N/Q/R/S`), SparkX/… (`;flush_length_k=`), Kobra X (Durchläufe), Kobra S1 Max (Spülzeit). Ergebnis: alle 157 Profile im Standardlauf ohne Befund (~14 min) und alle 32 Mehrwerkzeug-/Mehrmaterial-Profile ohne Befund (~3,5 min); Node-Tests 208/208. Testfehler, die ich behoben habe (keine Lockerung): `M8200` galt fälschlich als `M82`; die Zuordnung der Kommentarzeilen zum Wechsel; das Anfangswerkzeug ist bei Mehrwerkzeugdruckern nicht immer T0.
+
+**Oberfläche (Wunsch des Nutzers):** Runde Betten (Delta) im Assistenten (`circleShape`, `roundBed`, Bettform und Nullpunkt). Die Einrichtung zeigt die Prusa-Engine mit Installation (`renderEngineBox`, gemeinsam mit der Hilfe) und den Zugang zur Druckerverwaltung mit der Materialfreigabe aller Materialien.
+
+**Nicht geprüft:** Druck auf echter Hardware; Orcas paarweise Spülmatrix; Prusa-Skripte der 4 neuen Profile auf echter Hardware; Materialart ohne Eintrag in `ORCA_RANGE_HIGH` (z. B. PCTG, PAHT) braucht das Feld am Material.
+
+**Version:** auf 0.0.1-alpha.2 angehoben (package.json, tauri.conf.json, Cargo.toml, Cargo.lock).
+
+**Startseite der Einrichtung:** „Einrichtung“ öffnet eine Startseite mit drei Wegen (Drucker einrichten, Drucker verwalten und Materialien zuweisen, Prusa-Engine einrichten); „+ Drucker“ geht direkt in den Assistenten.
+
+**Materialverwaltung:** Materialdatenbank (CR-3D-Paket und Filamentprofile der Prusa-Engine, Quelle wählbar) lädt in die eigene Materialverwaltung und gibt nur gewählten Druckern frei. Druckerverwaltung: Materialien nach Art gruppiert, Suche, „Alle sichtbaren freigeben/sperren“, Zähler, Zugang zur Datenbank. Die Prusa-Quelle ist nur durch Unit-Tests und Build geprüft, nicht an der laufenden Engine.
+
+**Materialliste und Farbe:** Materialdatenbank jetzt nach Hersteller gegliedert (CR-3D und Prusa-Profile in einer Liste, Herstellerfilter; Hersteller aus dem Namen: `manufacturerFromName`). Neues Modul `core/material-list.js` (`saveToList`, `materialRecord`). Material-Reiter: Knöpfe „In Materialliste speichern“ und „Als neues Material speichern…“ (alle Filamentwerte, Hersteller, Art, Farbe). Selbst angelegte Materialien (Auto-Konfiguration) fragen den Hersteller ab und speichern Hersteller, Art und Farbe mit. Farbfehler behoben: Die gewählte Farbe (Auto-Konfiguration „Farbe“) setzt jetzt auch den Prozesswert filament_colour, den der Material-Reiter zeigt (`syncColour`). Nur durch Unit-Tests und Build geprüft, nicht in der laufenden App.
+
+**Materialfreigabe:** Neuer Assistentenschritt „Material“ nach „Düse“ (alle Materialien nach Art gruppiert, Suche, Alle sichtbaren/Keine; nichts vorgewählt). Druckerverwaltung zeigt wieder die echte Auswahl (keine Auswahl = alle stehen zur Verfügung, Hinweis im Zähler); Gruppierung nach der Art in den Filamentwerten (`materialType`).
+
+**Materialdatenbank im Assistenten, Einzeldrucker, Engine-Updates:** Der Materialschritt zeigt eigene Materialien und die Datenbank (CR-3D, Prusa) nach Hersteller mit Herstellerfilter, Suche und Schnellwahl (`ui/material-picker.js`, gemeinsam mit dem Datenbank-Dialog); gewählte Datenbankmaterialien werden beim Anlegen geladen und nur diesem Drucker freigegeben (`loadMaterials(..., explicit)`). Der Datenbank-Dialog gibt immer nur einem Drucker frei (Auswahlknöpfe statt Haken). Prusa-Engine: Suche beim Start einstellbar; installiert wird nie ohne Rückfrage, bei einer Version neuer als die geprüfte mit Warnung vor Problemen (`updateWarning`); Pfadfeld in der gemeinsamen Engine-Ansicht (Hilfe und Einrichtung). Nur durch Unit-Tests und Build geprüft.
+
+**Kalibrierung aus dem Drucker (optional):** Knöpfe „Werte vom Drucker holen“ (Bett, Düse, Schichthöhe, Geschwindigkeiten, Temperaturen), „Startcode/Endcode vom Drucker übernehmen“ (`core/calibration-from-printer.js`: einfache Temperatur- und Bettplatzhalter werden umgesetzt, Nichtberechenbares gemeldet). Nichts wird automatisch übernommen, die Eingabe von Hand bleibt. Der Knopf „Prusa-Pfad“ im Hauptfenster entfällt (Pfad in Hilfe › Slicing-Engine und im Einrichten).
+
+**Korrekturen Materialdatenbank:** Prusa-Profile kommen aus der ältesten Druckerreihe (MK3S, dann MK3, MK4) und tragen keinen Druckerzusatz mehr („@MK4 0.4“ entfällt, je Name ein Material; `cleanProfileName`). Die Materialart kommt zuerst aus dem Namen (`typeFromName`), weil übernommene ältere Materialien im Artfeld die Vorgabe „PLA“ tragen; die Gruppen in der Druckerverwaltung stimmen damit. Drucker-Auswahl im Datenbank-Dialog mit Kästchen (Einzelauswahl) statt Auswahlknöpfen (Darstellung war verzogen). Demo-Drucker bietet von Anfang an nur „PLA – Demo“ an (einmalig, `fixDemoPrinter`, auch für vorhandene Zustände).
+
+**Kalibrierung:** Oben eine Druckerliste; die Wahl holt die Parameter des Druckers (Bett, Düse, Temperaturen des Standardmaterials, Geschwindigkeiten); Start-/Endcode weiter über Knöpfe. „Keiner“ lässt alles von Hand.
+
+**Hersteller und Art als Liste:** Im Reiter Material sind „Hersteller“ und „Typ“ Eingabefelder mit Vorschlagsliste (Datalist, frei eintragbar): gängige Hersteller des deutschsprachigen Handels (`core/material-lists.js`) und Materialarten. Das Materialmenü der Auto-Konfiguration ist nach Hersteller gegliedert (Gruppen).
+
+**Materialien je Drucker, Druckerwerte, Farben:** Jeder Drucker verwaltet seine Materialien selbst: die Freigabeliste gilt genau (`materials_explicit`; neue Drucker starten ohne Material, ältere Drucker ohne Liste behalten einmalig alle, `makeMaterialsExplicit`). Das Materialmenü des Prozesses zeigt beim Druckerwechsel nur dessen Materialien. Ein Material kann je Drucker abweichend gespeichert werden („Nur für diesen Drucker speichern“, `printer.material_values`, gilt beim Anwenden über dem Material; „Druckerwerte entfernen“). Farben: zweite Farbe (Dual-Farbfilament) und „Transparent“ je Farbe (Darstellung; die Engine bekommt die erste Farbe). Nur durch Unit-Tests und Build geprüft.
+
+**Prozess speichern und Auto-Konfigurationen:** „Prozess speichern“ aktualisiert jetzt auch jede aktive Auto-Konfiguration (Material, Schichthöhe, Ergänzungen …) mit den zugewiesenen Werten des Prozesses (`storeActiveAutos`); die Meldung nennt sie. „Material“ und „Schichthöhe“ sind fest (`BUILTIN_AUTO`): nicht mehr löschbar, und eine früher versehentlich ausgeblendete Kategorie kommt automatisch zurück (`autoCategories`).
+
+## Nachtrag: Material je Drucker, Katalog
+- Material-Änderungen („Prozess speichern“, 💾) gelten nur für den Drucker (printer.material_values); Katalog bleibt unverändert. Toolbar: „Zum Materialkatalog hinzufügen“ und „Mit Katalogeinstellungen überschreiben“, beide mit Bestätigung. Kategorien Material/Schichthöhe: Löschen ausgegraut. Druckerwechsel ohne passende Materialien leert das Material.
+
+## Nachtrag: Erklärvideo-System (tools/video)
+- erstellen.mjs (zentraler Befehl, alle/einzeln), aufnahme.mjs (Screencast -> ffmpeg-Pipe), grundfunktionen.mjs, optionen.mjs; Full HD, 10 FPS (15/20/30 optional), H.264 CRF 23, ohne OBS. App startet je Video mit Temp-APPDATA/WebView2-Ordner. Getestet: Szenario ueberblick (10 und 15 FPS), 4 Unit-Tests. Produktivcode unverändert.
+
+- Szenarien ersteinrichtung (frisch, Engine-Download, Drucker), import-und-prozess, stuetzen; alle vier mit `node tools/video/erstellen.mjs alle` erstellt (10 FPS). Hinweis: Auf diesem Rechner findet die App beim Start die portable Engine unter T:\Simply slicer\PrusaSlicer-3.0.0-alpha15; das Video zeigt trotzdem das Angebot der neuesten Engine und die Installation im leeren Engine-Ordner.
+
+## Nachtrag: Videosystem YouTube-fertig (tools/video)
+- Vervollständigt statt neu gebaut: 15 FPS konstant, 1920x1080 (Layout 1440x810 x 4/3), YouTube-MP4 (H.264 High, AAC stumm, BT.709), Ausgabe dauerhaft in videos/youtube/<name>/, SRT/Sprechertext/YouTube-Texte de+en, Vorschaubilder, einheitliches Intro/Outro, Kapitel, automatische Prüfungen (Format, Texte, Kapitel, Lesbarkeit, Datenisolierung) mit bericht.md. Szenarien: ersteinrichtung, import-und-prozess, stuetzen, komplett (Start bis G-Code-Vorschau und Speichern). Manuelle Stützen über Modellkoordinaten (support_hover) mit Zustandsprüfung. Portable Engine nur in der Demo-Umgebung verborgen (Hülle um window.__TAURI__), Produktivcode unverändert.
+
+## 2026-11-29 Linux-Vorbereitung
+Plattformschicht src-tauri/src/platform.rs (Datenordner, Engine-Suche/-Pakete, Schriften), Instanzsperre per File::try_lock, AppImage-Start, tauri.linux.conf.json, Build-Linux.sh/Starten-Linux.sh, LINUX.md. Windows-Build und Tests ok; Linux nicht kompiliert (WSL-apt hing). Sicherung: Sicherungen/vor-linux. Prusa 3.0 hat kein Linux-Paket.
+
+## 2026-11-29 Linux: Flatpak-Engine
+src-tauri/src/flatpak.rs (Startskript engines/<Version>/prusa-slicer, Installation Flathub+Flathub-Beta, Version per --version), platform::temp_dir (Arbeitsdateien im Datenordner statt /tmp), rfd unter Linux per GTK3, icon.png RGBA. Geprueft unter Ubuntu 24.04 (WSL SimpliyBuild): Build, 173 Rust-Tests, Start unter Xvfb, UI-Import+Slicen mit Flatpak-Engine (550 Schichten), Slicing-Test flatpak_real_engine_slices. Windows: 171 Rust- und 241 JS-Tests ok. Sicherung Sicherungen/vor-linux. Siehe LINUX.md.
+
+## 2026-11-29 Linux vervollstaendigt
+DEB+AppImage gebaut und gestartet, Flatpak-Installation per UI, G-Code-Export (GTK-Dialog), PrusaLink-TCP-Test, dialout-Hinweis, tauri.linux.conf.json (deb recommends flatpak). Ubuntu-26.04-WSL nach Sicherung von /home/micha (C:\Users\micha\wsl-backup) entfernt; Build-Umgebung: WSL SimpliyBuild (Ubuntu 24.04). Siehe LINUX.md.

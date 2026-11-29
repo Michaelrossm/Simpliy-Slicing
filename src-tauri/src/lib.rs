@@ -22,7 +22,11 @@ mod upload;
 mod zonepost;
 mod serial_control; // --simpliy-usb-monitor-alpha2
 mod util;
+mod workspace;
+mod slicing;
 mod fonts;
+mod platform;
+mod flatpak;
 mod holes;
 mod printer_net;
 mod dialogs;
@@ -36,6 +40,9 @@ mod prusa_import_engine_tests;
 #[cfg(test)]
 #[path = "tests/preview_pipeline_tests.rs"]
 mod preview_pipeline_tests;
+#[cfg(test)]
+#[path = "tests/vendor_profile_tests.rs"]
+mod vendor_profile_tests;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::{json, Map, Value};
@@ -53,148 +60,28 @@ pub(crate) fn hidden_engine(path: &Path) -> std::process::Command {
     let mut command = std::process::Command::new(path);
     #[cfg(windows)]
     command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    // AppImage ohne FUSE starten (entpackt sich selbst)
+    if platform::is_appimage(path) {
+        command.env("APPIMAGE_EXTRACT_AND_RUN", "1");
+    }
     command
 }
 
+pub(crate) use slicing::{advance_progress, clean_previews, reset_progress, set_job_status};
+pub(crate) use workspace::{write_state, read_or_create, validate_bundle, WORKSPACE};
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 
-const MAX_WORKSPACE: usize = 64 * 1024 * 1024;
 const MAX_PROFILE: usize = 8 * 1024 * 1024;
-static WORKSPACE: instance::Guard = instance::Guard::new();
-const INITIAL: &str = include_str!("../../frontend/initial_state.json");
 
 pub(crate) fn data_path() -> Result<PathBuf, String> {
-    let base = env::var_os("APPDATA")
-        .or_else(|| env::var_os("LOCALAPPDATA"))
-        .or_else(|| env::var_os("HOME"))
-        .ok_or("Kein Benutzerdatenverzeichnis gefunden")?;
-    Ok(PathBuf::from(base).join("SimpliySlicing").join("workspace.json"))
+    let base = platform::data_root().ok_or("Kein Benutzerdatenverzeichnis gefunden")?;
+    Ok(base.join("SimpliySlicing").join("workspace.json"))
 }
 pub(crate) fn uid(prefix: &str) -> String {
     // Die Windows-Uhr allein ist nicht eindeutig, wenn mehrere Aufgaben gleichzeitig laufen.
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
     format!("{prefix}-{timestamp:x}-{:x}", NEXT.fetch_add(1, Ordering::Relaxed))
-}
-fn ensure_workspace(ws: &Value) -> Result<(), String> {
-    let object = ws.as_object().ok_or("Arbeitsbereich ist kein JSON-Objekt")?;
-    if object.get("schema").and_then(Value::as_i64) != Some(1) {
-        return Err("Unbekannte Arbeitsbereich-Version".into());
-    }
-    let profiles = object.get("profiles").and_then(Value::as_array).ok_or("Profile fehlen")?;
-    if profiles.is_empty() || profiles.len() > 500 { return Err("Ungültige Anzahl an Profilen".into()); }
-    for bundle in profiles { validate_bundle(bundle)?; }
-    // Neu seit 0.13: optional, aeltere Arbeitsbereiche haben sie nicht.
-    for field in ["presets", "process_library"] {
-        if object.get(field).is_some_and(|v| v.as_array().map_or(true, |a| a.len() > 2000)) {
-            return Err(format!("Ungültige Liste: {field}"));
-        }
-    }
-    for field in ["processes", "printers", "filaments", "models"] {
-        if object.get(field).and_then(Value::as_array).map_or(true, |a|a.len()>2000) {
-            return Err(format!("Ungültige Liste: {field}"));
-        }
-    }
-    let len = serde_json::to_vec(ws).map_err(|e|e.to_string())?.len();
-    if len > MAX_WORKSPACE { return Err("Arbeitsbereich zu groß".into()); }
-    Ok(())
-}
-pub(crate) fn validate_bundle(bundle: &Value) -> Result<(), String> {
-    let m = bundle.get("manifest").ok_or("Profil-Manifest fehlt")?;
-    if m.get("format").and_then(Value::as_str) != Some("SimpliyProfile")
-        || m.get("schema_version").and_then(Value::as_u64) != Some(1) {
-        return Err("Kein kompatibles Simpliy-Profil".into());
-    }
-    let p = bundle.get("profile").ok_or("Profilinhalt fehlt")?;
-    if !p.get("base_parameters").map_or(false, Value::is_object)
-        || !p.get("categories").map_or(false, Value::is_array) {
-        return Err("Profileinstellungen ungültig".into());
-    }
-    Ok(())
-}
-fn atomic_write(path: &Path, content: &[u8]) -> Result<(), String> {
-    let folder = path.parent().ok_or("Zielverzeichnis fehlt")?;
-    fs::create_dir_all(folder).map_err(|e|e.to_string())?;
-    let tmp = folder.join(format!(".workspace-{}.tmp", uid("simpliy")));
-    {
-        let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|e|e.to_string())?;
-        f.write_all(content).map_err(|e|e.to_string())?;
-        f.sync_all().map_err(|e|e.to_string())?;
-    }
-    // Die alte Datei bleibt bis zum Ersetzen an ihrem Platz (Kopie als .bak, kein Verschieben):
-    // Bricht das Programm ab, existiert immer eine vollstaendige workspace.json.
-    let backup = path.with_extension("json.bak");
-    if path.exists() {
-        let _ = fs::copy(path, &backup);
-    }
-    if let Err(e) = fs::rename(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("Speichern fehlgeschlagen: {e}"));
-    }
-    Ok(())
-}
-/// Arbeitsbereich aus der Sicherung holen. Eine beschaedigte Datei bleibt als .defekt-<Zeit> erhalten.
-fn restore_backup(path: &Path) -> Option<Value> {
-    let backup = path.with_extension("json.bak");
-    let buf = fs::read(&backup).ok()?;
-    if buf.len() > MAX_WORKSPACE { return None; }
-    let ws: Value = serde_json::from_slice(&buf).ok()?;
-    ensure_workspace(&ws).ok()?;
-    if path.exists() {
-        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let _ = fs::rename(path, path.with_extension(format!("json.defekt-{stamp}")));
-    }
-    atomic_write(path, &buf).ok()?;
-    Some(ws)
-}
-fn read_or_create() -> Result<Value, String> {
-    let path = data_path()?;
-    if path.is_file() {
-        let buf = fs::read(&path).map_err(|e|e.to_string())?;
-        if buf.len()>MAX_WORKSPACE { return Err("Arbeitsbereich zu groß".into()); }
-        match serde_json::from_slice::<Value>(&buf) {
-            Ok(ws) => { ensure_workspace(&ws)?; return Ok(ws); }
-            Err(e) => {
-                if let Some(ws) = restore_backup(&path) { return Ok(ws); }
-                return Err(format!("Arbeitsbereich beschädigt (nicht verändert, keine brauchbare Sicherung): {e}"));
-            }
-        }
-    }
-    // Datei fehlt (z. B. Absturz beim Speichern): zuerst die Sicherung versuchen, nie gleich neu anlegen.
-    if let Some(ws) = restore_backup(&path) { return Ok(ws); }
-    let ws: Value = serde_json::from_str(INITIAL).map_err(|e|e.to_string())?;
-    ensure_workspace(&ws)?;
-    let bytes = serde_json::to_vec_pretty(&ws).map_err(|e|e.to_string())?;
-    atomic_write(&path, &bytes)?;
-    WORKSPACE.remember(&bytes);
-    Ok(ws)
-}
-fn write_state(ws: &Value) -> Result<(), String> {
-    ensure_workspace(ws)?;
-    let bytes = serde_json::to_vec_pretty(ws).map_err(|e|e.to_string())?;
-    let path = data_path()?;
-    WORKSPACE.check(&path)?;
-    atomic_write(&path, &bytes)?;
-    WORKSPACE.remember(&bytes);
-    Ok(())
-}
-#[tauri::command]
-fn get_workspace() -> Result<Value, String> {
-    static STARTED: AtomicBool = AtomicBool::new(false);
-    let mut workspace = read_or_create()?;
-    // Nur was die Oberflaeche bekommt, darf sie spaeter ueberschreiben.
-    WORKSPACE.remember(&fs::read(data_path()?).map_err(|e| e.to_string())?);
-    // Neu nummeriert wird nur beim Programmstart, nicht bei jedem Lesen.
-    if !STARTED.swap(true, Ordering::AcqRel) {
-        clean_previews(true);
-        plates::renumber(&mut workspace);
-    }
-    Ok(workspace)
-}
-#[tauri::command]
-fn save_workspace(workspace: Value) -> Result<Value, String> {
-    write_state(&workspace)?;
-    Ok(json!({"ok":true, "active_profile_id":workspace["active_profile_id"]}))
 }
 fn zip_bundle(bytes: &[u8]) -> Result<Value, String> {
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|e|e.to_string())?;
@@ -309,20 +196,18 @@ fn detect_engine() -> Result<Value, String> {
     let ws = read_or_create()?;
     let configured = ws["engine_path"].as_str().unwrap_or("");
     let mut detected = Vec::<String>::new();
-    let portable = Path::new(r"T:\Simply slicer\PrusaSlicer-3.0.0-alpha15\PrusaSlicer.exe");
     if Path::new(configured).is_file() {detected.push(configured.into());}
     if let Some(newest) = updates::newest_installed_engine() {
         let s = newest.to_string_lossy().into_owned();
         if !detected.contains(&s) { detected.push(s); }
     }
-    if portable.is_file() && !detected.iter().any(|p| Path::new(p) == portable) { detected.push(portable.to_string_lossy().into_owned()); }
-    for root in ["PROGRAMFILES", "PROGRAMFILES(X86)"] {
-        if let Some(base)=env::var_os(root) {
-            for rel in ["Prusa3D/PrusaSlicer/prusa-slicer-console.exe", "Prusa3D/PrusaSlicer/prusa-slicer.exe", "Prusa3D/PrusaSlicer/PrusaSlicer.exe"] {
-                let path=PathBuf::from(&base).join(rel);
-                if path.is_file() { let s=path.to_string_lossy().into_owned(); if !detected.contains(&s) {detected.push(s);} }
-            }
-        }
+    // Offizielle Flatpak-Version (Flathub-Beta): Startskript im Engine-Ordner anlegen, falls noch nicht vorhanden
+    if let Some(path) = updates::adopt_flatpak_engine() {
+        let s = path.to_string_lossy().into_owned();
+        if !detected.contains(&s) { detected.push(s); }
+    }
+    for path in platform::engine_candidates() {
+        if path.is_file() { let s = path.to_string_lossy().into_owned(); if !detected.contains(&s) { detected.push(s); } }
     }
     Ok(json!({"configured":configured,"detected":detected,"note":"Nur Pfaderkennung – PrusaSlicer wird noch nicht gestartet."}))
 }
@@ -456,7 +341,7 @@ fn query_profiles(engine_path: &str, printer: Option<String>) -> Result<Value, S
         if !engine.is_file() { return Err("Prusa-Engine nicht gefunden".into()); }
         engine::Engine::open(&engine.to_string_lossy())?;
         let dir=data_path()?.parent().ok_or("Datenordner fehlt")?.join("prusa-cli");fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
-        let output=env::temp_dir().join(format!("{}.json",uid("simpliy-prusa-query")));
+        let output=platform::temp_dir().join(format!("{}.json",uid("simpliy-prusa-query")));
         let mut cmd=hidden_engine(&engine);cmd.arg("--no-single-instance").arg("--datadir").arg(dir);
         if let Some(p)=printer {cmd.arg("--query-print-tool-filament-profiles").arg("--printer-profile").arg(p);}else{cmd.arg("--query-printer-models");}
         let result=cmd.arg("--output").arg(&output).output().map_err(|e|e.to_string())?;
@@ -525,7 +410,6 @@ fn resolve_parent(engine_path: &str, kind: &str, parent: &str, skeleton: &Value)
     let config = engine::Engine::open(engine_path)?.base_config(&preset)?;
     Ok((config, preset))
 }
-static SLICING: AtomicBool = AtomicBool::new(false);
 static UNSAVED: AtomicBool = AtomicBool::new(false);
 static CLOSING: AtomicBool = AtomicBool::new(false);
 /// Die Oberflaeche meldet ungespeicherte Prozesse. Nur dann haelt das Fenster das Schliessen fuer eine Rueckfrage an.
@@ -536,214 +420,17 @@ fn close_app(window: tauri::Window) -> Result<(), String> {
     CLOSING.store(true, Ordering::Relaxed);
     window.destroy().map_err(|e| e.to_string())
 }
-static PROGRESS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-pub(crate) fn reset_progress() {
-    PROGRESS.store(0, Ordering::Release);
-}
-/// Laeuft nur vorwaerts: Bei mehreren Objekten meldet die Engine dieselbe Stufe mehrfach.
-pub(crate) fn advance_progress(percent: u32) {
-    PROGRESS.fetch_max(percent.min(100), Ordering::AcqRel);
-}
-static JOB_STATUS: Mutex<String> = Mutex::new(String::new());
-pub(crate) fn set_job_status(message: &str) {
-    if let Ok(mut status) = JOB_STATUS.lock() { *status = message.to_string(); }
-}
-#[tauri::command]
-fn slicing_progress() -> u32 {
-    PROGRESS.load(Ordering::Acquire)
-}
-#[tauri::command]
-fn slicing_status() -> String {
-    JOB_STATUS.lock().map(|s| s.clone()).unwrap_or_default()
-}
-struct SlicingGuard;
-impl Drop for SlicingGuard { fn drop(&mut self) { SLICING.store(false, Ordering::Release); } }
-#[tauri::command]
-async fn slice_project(engine_path: String, job: project::Job, output: String) -> Result<Value, String> {
-    blocking(move || {
-        if SLICING.swap(true, Ordering::Acquire) {
-            return Err("Ein Slicing-Vorgang läuft bereits.".into());
-        }
-        let _guard = SlicingGuard;
-        engine::reset_cancel();
-        let engine = engine::Engine::open(&engine_path)?;
-        let mut job = job;
-        let prepared=expand_supports(&engine, &mut job)?;
-        // Direct output has no opportunity to validate mixed support toolpaths.
-        prepared.use_safe_fallback(&mut job);
-        let sliced = engine.slice(&job, Path::new(&output))?;
-        Ok(json!({"output": sliced.output.to_string_lossy(), "log": sliced.log, "effective": sliced.effective, "partBottom": sliced.part_bottom}))
-    })
-    .await
-}
-
-/// Alte Vorschau-Dateien loeschen: beim Start alle, sonst alles ausser den neuesten zwei.
-fn clean_previews(all: bool) {
-    let Ok(dir) = preview_directory() else { return };
-    let Ok(entries) = fs::read_dir(&dir) else { return };
-    let mut files: Vec<(SystemTime, PathBuf)> = entries
-        .flatten()
-        .filter(|e| e.path().is_file())
-        .map(|e| (e.metadata().and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH), e.path()))
-        .collect();
-    files.sort_by(|a, b| b.0.cmp(&a.0));
-    let keep = if all { 0 } else { 2 };
-    for (_, path) in files.into_iter().skip(keep) {
-        let _ = fs::remove_file(path);
-    }
-}
 /// Kalibrier-G-Code (Flow-Tests) in eine Datei schreiben, damit er wie jeder G-Code zum Drucker gesendet werden kann.
 #[tauri::command]
 fn calibration_save(name: String, content: String) -> Result<String, String> {
     if content.len() > 5_000_000 { return Err("Kalibrierdatei zu groß".into()); }
     let clean = upload::remote_name(&name)?;
-    let dir = env::temp_dir().join("SimpliySlicing").join("calibration");
+    let dir = platform::temp_dir().join("SimpliySlicing").join("calibration");
     fs::create_dir_all(&dir).map_err(|e| format!("Ordner nicht verfuegbar: {e}"))?;
     let path = dir.join(clean);
     fs::write(&path, content).map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().into_owned())
 }
-fn preview_directory() -> Result<PathBuf, String> {
-    let dir = env::temp_dir().join("SimpliySlicing").join("preview");
-    fs::create_dir_all(&dir).map_err(|e| format!("Vorschauordner nicht verfuegbar: {e}"))?;
-    Ok(dir)
-}
-#[tauri::command]
-async fn slice_preview(engine_path: String, job: project::Job) -> Result<Value, String> {
-    blocking(move || {
-        if SLICING.swap(true, Ordering::Acquire) { return Err("Ein Slicing-Vorgang laeuft bereits.".into()); }
-        let _guard = SlicingGuard;
-        engine::reset_cancel();
-        let binary = job.config["configuration"]["printer_settings"]["binary_gcode"] == json!(true);
-        clean_previews(false);
-        let mut path=preview_directory()?.join(format!("{}.{}",uid("preview"),if binary {"bgcode"} else {"gcode"}));
-        let engine = engine::Engine::open(&engine_path)?;
-        let mut job = job;
-        let original = (!binary && !job.disable_weak_retry).then(|| job.clone());
-        let mut prepared = expand_supports(&engine, &mut job)?;
-        if binary && prepared.has_automatic_trial() {
-            return Err("Automatische und eigene Stuetzen zusammen benoetigen vorerst Text-G-Code zur Kollisionspruefung. Bitte binaeren G-Code ausschalten.".into());
-        }
-        let mut sliced = engine.slice(&job, &path)?;
-        let mut fallback_note = None::<String>;
-        if prepared.has_automatic_trial() {
-            set_job_status("Automatische und eigene Stuetzen werden auf Kollisionen geprueft");
-            let reason = match gcode::load(&path.to_string_lossy(), |_| {}) {
-                Ok(preview) => {
-                    let report = supports::inspect::inspect(&preview, &prepared.checks);
-                    if preview.arcs > 0 { Some("nicht auswertbare G-Code-Boegen".to_owned()) }
-                    else if !report.floating.is_empty() { Some(format!("{} schwebende Stellen",report.floating.len())) }
-                    else if !report.missing.is_empty() || !report.broken.is_empty() { Some("fehlende oder unterbrochene Stuetzen".to_owned()) }
-                    else { match supports::inspect::mixed_support_overlap(&preview) {
-                        Ok(Some([x,y,z])) => Some(format!("ueberlappende Bahnen bei X {x:.1} Y {y:.1} Z {z:.1}")),
-                        Ok(None) => None,
-                        Err(error) => Some(error),
-                    }}
-                }
-                Err(error) => Some(format!("G-Code konnte nicht geprueft werden: {error}")),
-            };
-            if engine::cancelled() { return Err("Slicing abgebrochen.".into()); }
-            if let Some(reason)=reason {
-                prepared.use_safe_fallback(&mut job);
-                fs::remove_file(&path).map_err(|e|format!("Vorlaeufige Vorschau konnte nicht entfernt werden: {e}"))?;
-                path=preview_directory()?.join(format!("{}.gcode",uid("preview")));
-                set_job_status("Kollisionsfreie Stuetzeinstellungen werden erneut gesliced");
-                sliced=engine.slice(&job,&path)?;
-                fallback_note=Some(format!("Automatische Prusa-Stuetzen wurden fuer dieses Modell ausgeschaltet: {reason}. Eigene Stuetzen bleiben erhalten."));
-            }
-        }
-        let mut repaired = 0usize;
-        if let Some(mut original) = original {
-            if let Ok(first) = gcode::load(&path.to_string_lossy(), |_| {}) {
-                let before = supports::inspect::inspect(&first, &prepared.checks);
-                if !before.weak.is_empty() && before.weak.len() <= 8 {
-                    let changed = supports::job::retry_weak_as_native(&mut original, &before.weak);
-                    if changed > 0 {
-                        set_job_status("Schwache Kontakte werden mit Prusa erneut versucht");
-                        if let Ok(candidate_prepared) = expand_supports(&engine, &mut original) {
-                            let candidate_path=preview_directory()?.join(format!("{}.gcode",uid("preview")));
-                            if engine::cancelled() { return Err("Slicing abgebrochen.".into()); }
-                            if let Ok(candidate) = engine.slice(&original, &candidate_path) {
-                                let improved=std::cell::Cell::new(0usize);
-                                let accepted = gcode::load(&candidate_path.to_string_lossy(), |_| {}).ok().is_some_and(|after| {
-                                    let result=supports::inspect::inspect(&after, &candidate_prepared.checks);
-                                    improved.set(before.weak.len().saturating_sub(result.weak.len()));
-                                    let contained=|after:&[[f64;3]],before:&[[f64;3]],tolerance:f64| after.iter().all(|p|before.iter().any(|q|
-                                        (p[0]-q[0]).abs()<tolerance && (p[1]-q[1]).abs()<tolerance && (p[2]-q[2]).abs()<tolerance));
-                                    let no_new_weak=contained(&result.weak,&before.weak,0.05);
-                                    let no_new_faults=contained(&result.missing,&before.missing,0.05)
-                                        && contained(&result.broken,&before.broken,0.05)
-                                        && contained(&result.floating,&before.floating,0.5);
-                                    let needs_mixed_check=original.models.iter().any(|m|m.name.starts_with("Simpliy-Stuetze"));
-                                    let collision_free=!needs_mixed_check || matches!(supports::inspect::mixed_support_overlap(&after),Ok(None));
-                                    supports::plan::profile(&format!("Kontakt-Nachversuch: schwach {} -> {}, fehlend {} -> {}, gebrochen {} -> {}, schwebend {} -> {}, neue schwache {}, Kollision frei {}, nicht dekodierte Boegen {}", before.weak.len(), result.weak.len(), before.missing.len(), result.missing.len(), before.broken.len(), result.broken.len(), before.floating.len(), result.floating.len(), !no_new_weak, collision_free, after.arcs));
-                                    after.arcs==0 && collision_free && no_new_weak && no_new_faults && result.weak.len()<before.weak.len()
-                                        && result.missing.len()<=before.missing.len() && result.broken.len()<=before.broken.len()
-                                        && result.floating.len()<=before.floating.len()
-                                });
-                                if accepted {
-                                    let _=fs::remove_file(&path);
-                                    path=candidate_path.clone();sliced=candidate;prepared=candidate_prepared;
-                                    repaired=improved.get();
-                                    if prepared.has_automatic_trial() {fallback_note=None;}
-                                } else {let _=fs::remove_file(&candidate_path);}
-                            } else {
-                                let _=fs::remove_file(&candidate_path);
-                                if engine::cancelled() { return Err("Slicing abgebrochen.".into()); }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if engine::cancelled() { return Err("Slicing abgebrochen.".into()); }
-        let mut support_info = Value::Null;
-        if !prepared.checks.is_empty() && !binary {
-            set_job_status("St?tzen werden gepr?ft");
-            support_info = match gcode::load(&path.to_string_lossy(), |_| {}) {
-                Ok(preview) => {
-                    let report = supports::inspect::inspect(&preview, &prepared.checks);
-                    let mut warning=report.warning();
-                    if let Some(note)=&fallback_note { if !warning.is_empty(){warning.push('\n');} warning.push_str(note); }
-                    let mut text=report.summary();
-                    if prepared.has_automatic_trial() && fallback_note.is_none() {text.push_str(", automatische Prusa-Stuetzen ausserhalb der Schutzbereiche geprueft");}
-                    if repaired>0 {text.push_str(&format!(", {repaired} schwache Kontakte mit Prusa verbessert"));}
-                    json!({"text": text, "warning": warning})
-                }
-                Err(error) => json!({"text": "St?tzen nicht gepr?ft", "warning": format!("St?tzen konnten nicht gepr?ft werden: {error}")}),
-            };
-        }
-        Ok(json!({"output": sliced.output.to_string_lossy(), "log": sliced.log, "effective": sliced.effective, "supportInfo": support_info, "partBottom": sliced.part_bottom}))
-    }).await
-}
-#[tauri::command]
-async fn export_preview(source: String, output: String) -> Result<(), String> {
-    blocking(move || {
-        let root=fs::canonicalize(preview_directory()?).map_err(|e|e.to_string())?;
-        let src=fs::canonicalize(&source).map_err(|e|format!("Vorschau nicht gefunden: {e}"))?;
-        if src.parent()!=Some(root.as_path()) {return Err("Nur vorbereiteter G-Code kann exportiert werden.".into());}
-        let extension=src.extension().and_then(|x|x.to_str()).ok_or("Dateityp fehlt")?;
-        if !["gcode","bgcode"].contains(&extension) || Path::new(&output).extension().and_then(|x|x.to_str()).map(|s|s.to_ascii_lowercase()).as_deref()!=Some(extension) {return Err("Ausgabe-Dateityp passt nicht zur Vorschau.".into());}
-        engine::copy_new(&src, Path::new(&output))
-    }).await
-}
-#[tauri::command]
-async fn export_project(engine_path: String, job: project::Job, output: String) -> Result<(), String> {
-    blocking(move || {
-        let engine = engine::Engine::open(&engine_path)?;
-        let mut job = job;
-        let prepared=expand_supports(&engine, &mut job)?;
-        prepared.use_safe_fallback(&mut job);
-        engine.export_project(&job, Path::new(&output))
-    })
-    .await
-}
-
-#[tauri::command]
-fn cancel_slicing() {
-    engine::cancel();
-}
-
 pub(crate) fn printer_url(address: &str) -> Result<tauri::Url, String> {
     let trimmed = address.trim();
     if trimmed.is_empty() || trimmed.len() > 2048 { return Err("Bitte eine Druckeradresse eingeben.".into()); }
@@ -764,26 +451,6 @@ async fn save_project(document: Value, path: String) -> Result<(), String> {
 async fn open_project(path: String) -> Result<Value, String> {
     blocking(move || projects::open(Path::new(&path), &data_path()?.with_file_name("projects"))).await
 }
-
-/// Vor dem Oeffnen eines Projekts: der bisherige Arbeitsbereich bleibt erhalten.
-#[tauri::command]
-fn backup_workspace() -> Result<(), String> {
-    let source = data_path()?;
-    if !source.is_file() {
-        return Ok(());
-    }
-    let folder = source.with_file_name("backups");
-    fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    fs::copy(&source, folder.join(format!("{}.json", uid("workspace")))).map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-
-
-
-
-
-
 
 // ---- Aktualisierungen, Engine-Installation, Lizenzen, Programmsymbol ----
 static DOWNLOAD: std::sync::Mutex<(u64, u64)> = std::sync::Mutex::new((0, 0));
@@ -889,44 +556,8 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![serial_ports,serial_connect,serial_disconnect,serial_snapshot,serial_query,get_workspace,save_workspace,import_profile,export_profile,detect_engine,dialogs::choose_models,dialogs::choose_output,load_mesh,read_preview,query_prusa_profiles,prusa_import,thumbnails::add_thumbnails,set_unsaved,close_app,printer_net::printer_view_show,printer_net::printer_view_hide,engine_base_config,slicing_status,slicing_progress,slice_project,slice_preview,export_preview,export_project,cancel_slicing,printer_net::open_printer_web,dialogs::choose_project,dialogs::choose_folder,dialogs::choose_gcode,save_project,open_project,backup_workspace,fonts::list_fonts,holes::hole_scan,holes::hole_adjust,fonts::read_font,check_mesh,repair_mesh,calibration_save,support_schema,support_plate,support_edit,support_hover,support_stl,support_prepare,printer_net::printer_test,printer_net::printer_upload,download_progress,check_app_update,download_app_update,engine_releases,engine_auto_update,install_engine,legal_texts,set_app_icon,engine_texts])
+        .invoke_handler(tauri::generate_handler![serial_ports,serial_connect,serial_disconnect,serial_snapshot,serial_query,workspace::get_workspace,workspace::save_workspace,import_profile,export_profile,detect_engine,dialogs::choose_models,dialogs::choose_output,load_mesh,read_preview,query_prusa_profiles,prusa_import,thumbnails::add_thumbnails,set_unsaved,close_app,printer_net::printer_view_show,printer_net::printer_view_hide,engine_base_config,slicing::slicing_status,slicing::slicing_progress,slicing::slice_project,slicing::slice_preview,slicing::export_preview,slicing::export_project,slicing::cancel_slicing,printer_net::open_printer_web,dialogs::choose_project,dialogs::choose_folder,dialogs::choose_gcode,save_project,open_project,workspace::backup_workspace,fonts::list_fonts,holes::hole_scan,holes::hole_adjust,fonts::read_font,check_mesh,repair_mesh,calibration_save,support_schema,support_plate,support_edit,support_hover,support_stl,support_prepare,printer_net::printer_test,printer_net::printer_upload,download_progress,check_app_update,download_app_update,engine_releases,engine_auto_update,install_engine,legal_texts,set_app_icon,engine_texts])
         .run(tauri::generate_context!())
         .expect("Simpliy Slicing: nativer Tauri-Start fehlgeschlagen");
 }
 
-#[cfg(test)]
-mod workspace_recovery_tests {
-    use super::*;
-
-    fn folder() -> PathBuf {
-        let dir = env::temp_dir().join(uid("ws-test"));
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    #[test]
-    fn saving_keeps_a_complete_file_and_a_backup() {
-        let dir = folder();
-        let path = dir.join("workspace.json");
-        atomic_write(&path, b"{\"a\":1}").unwrap();
-        atomic_write(&path, b"{\"a\":2}").unwrap();
-        assert_eq!(fs::read(&path).unwrap(), b"{\"a\":2}");
-        assert_eq!(fs::read(path.with_extension("json.bak")).unwrap(), b"{\"a\":1}");
-        let _ = fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn missing_or_broken_file_is_restored_from_the_backup() {
-        let dir = folder();
-        let path = dir.join("workspace.json");
-        let good = INITIAL.as_bytes();
-        fs::write(path.with_extension("json.bak"), good).unwrap();
-        assert!(restore_backup(&path).is_some(), "fehlende Datei");
-        assert!(path.is_file());
-        fs::write(&path, b"{kaputt").unwrap();
-        assert!(restore_backup(&path).is_some(), "beschaedigte Datei");
-        assert!(serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).is_ok());
-        assert!(fs::read_dir(&dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains("defekt")));
-        let _ = fs::remove_dir_all(dir);
-    }
-}

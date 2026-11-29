@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {padsJob, boxJob, newFlow, DEFAULTS} from '../frontend/flow-calibration.js';
+import {padsJob, boxJob, newFlow, DEFAULTS} from '../frontend/core/flow-calibration.js';
 
 const codes = {startCode: DEFAULTS.startCode, endCode: DEFAULTS.endCode};
 

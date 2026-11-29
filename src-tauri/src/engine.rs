@@ -63,7 +63,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new() -> Result<Self, String> {
-        let dir = std::env::temp_dir().join(uid("simpliy-job"));
+        let dir = crate::platform::temp_dir().join(uid("simpliy-job"));
         fs::create_dir(&dir).map_err(|e| format!("Arbeitsordner: {e}"))?;
         Ok(Self(dir))
     }
@@ -551,6 +551,10 @@ fn without_ansi(text: &str) -> String {
 /// Lesbare Meldung aus der Engine-Ausgabe, ohne Infozeilen und Stacktrace.
 fn explain(log: &str) -> String {
     let clean = without_ansi(log);
+    #[cfg(test)]
+    if std::env::var_os("SIMPLIY_ENGINE_RAW").is_some() { eprintln!("ENGINE-LOG>>>
+{clean}
+<<<"); }
     let mut lines: Vec<&str> = Vec::new();
     for line in clean.lines().map(str::trim) {
         let noise = line.is_empty()
@@ -647,7 +651,9 @@ pub(crate) fn label_support_bodies(text: &str) -> String {
 
 fn support_role(role: &str) -> &str {
     match role {
-        "Top solid infill" | "Solid infill" | "Internal infill" => "Support material interface",
+        // Nur die dichten Lagen sind Kontaktlagen. Normale Innenfüllung eigener Stützkörper bleibt „Support material“,
+        // sonst gälte jede Füllung als Kontaktfläche (Kontaktprüfung und Vorschau wären verfälscht).
+        "Top solid infill" | "Solid infill" => "Support material interface",
         "Custom" | "Wipe tower" | "Skirt/Brim" | "Skirt" => role,
         _ => "Support material",
     }
@@ -714,6 +720,9 @@ mod tests {
         assert!(out.contains(";TYPE:Support material\nG1 X1"));
         assert!(out.contains(";TYPE:Support material interface\nG1 X2"));
         assert!(out.contains(";TYPE:Top solid infill\nG1 X3"));
+        let infill = label_support_bodies("; printing object Simpliy-Stuetze m id:1 copy 0\n;TYPE:Internal infill\nG1 X1 E1\n;TYPE:Solid infill\nG1 X2 E2\n; stop printing object Simpliy-Stuetze m id:1 copy 0\n");
+        assert!(infill.contains(";TYPE:Support material\nG1 X1"), "Innenfüllung ist keine Kontaktlage");
+        assert!(infill.contains(";TYPE:Support material interface\nG1 X2"));
         let moves = |t: &str| t.lines().filter(|l| l.starts_with('G')).map(str::to_owned).collect::<Vec<_>>();
         assert_eq!(moves(source), moves(&out));
     }
@@ -800,6 +809,39 @@ mod neutral_tests {
         assert_eq!(neutral_printer(1), "Simpliy Neutral");
         assert_eq!(neutral_printer(2), "Simpliy 2T Neutral, Neutral");
         assert_eq!(neutral_printer(0), "Simpliy Neutral");
+    }
+
+    /// Offizielle Flatpak-Engine (Flathub-Beta) unter Linux: Startskript, Version, Versionsliste und ein vollständiger Slicing-Auftrag.
+    /// Voraussetzung: Flatpak-Beta installiert, Anzeige vorhanden (z. B. xvfb-run) und Sitzungsbus (dbus-run-session).
+    /// Aufruf: xvfb-run -a dbus-run-session -- cargo test flatpak_real_engine_slices -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    #[cfg(target_os = "linux")]
+    fn flatpak_real_engine_slices() {
+        assert!(crate::flatpak::is_installed(), "Flatpak com.prusa3d.PrusaSlicer//beta ist nicht installiert");
+        let root = crate::platform::temp_dir().join(uid("simpliy-fp-engines"));
+        let (version, exe) = crate::flatpak::provision(&root).expect("Startskript/Version");
+        println!("Flatpak-Engine {version}: {}", exe.display());
+        assert!(crate::platform::find_engine_exe(&root.join(&version)).is_some());
+        assert_eq!(crate::flatpak::existing_launcher(&root).map(|(v, _)| v), Some(version.clone()));
+        let engine = Engine::open(&exe.to_string_lossy()).expect("Engine.open (Version, Funktionsprüfung)");
+        let scratch = Scratch::new().unwrap();
+        let preset = json!({"printer": neutral_printer(1), "print": "Simpliy", "tool": "Simpliy", "filament": "Simpliy"});
+        let mut config = engine.base_config(&preset).unwrap();
+        config["configuration"]["printer_settings"]["binary_gcode"] = json!(false);
+        let cube = json!({"vertices": [[0,0,0],[20,0,0],[20,20,0],[0,20,0],[0,0,20],[20,0,20],[20,20,20],[0,20,20]],
+            "triangles": [[0,2,1],[0,3,2],[4,5,6],[4,6,7],[0,1,5],[0,5,4],[1,2,6],[1,6,5],[2,3,7],[2,7,6],[3,0,4],[3,4,7]]});
+        let model = json!({"id":"fp-cube", "path":"", "inline":cube, "name":"Flatpak-Testwuerfel", "signature":null,
+            "matrix":[1,0,0,0,1,0,0,0,1,80,80,0], "ranges":[]});
+        let job: project::Job = serde_json::from_value(json!({"config":config,"models":[model]})).unwrap();
+        let output = scratch.file("flatpak.gcode");
+        engine.slice(&job, &output).expect("Slicing mit der Flatpak-Engine");
+        let text = fs::read_to_string(&output).unwrap();
+        let layers = text.lines().filter(|l| l.starts_with(";LAYER_CHANGE")).count();
+        let extrusions = text.lines().filter(|l| l.starts_with("G1") && l.contains(" E")).count();
+        println!("G-Code: {} Bytes, {layers} Schichten, {extrusions} Extrusionsbefehle", text.len());
+        assert!(layers >= 50 && extrusions > 1000, "G-Code unvollständig: {layers} Schichten, {extrusions} Extrusionen");
+        let _ = fs::remove_dir_all(root);
     }
 
     /// Native Zonen gegen die unveränderte Windows-Engine prüfen. Es wird nur eine temporäre Datei gesliced.

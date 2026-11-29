@@ -372,7 +372,7 @@ fn slice_performance_scene() {
         return;
     }
     let now = Instant::now();
-    let result = tauri::async_runtime::block_on(crate::slice_preview(engine, job)).expect("Echter Engine-Slice der Leistungsszene");
+    let result = tauri::async_runtime::block_on(crate::slicing::slice_preview(engine, job)).expect("Echter Engine-Slice der Leistungsszene");
     println!("Engine-Slice {:.3} s, Stützenbericht: {}", now.elapsed().as_secs_f64(), result["supportInfo"]);
     let output = result["output"].as_str().expect("G-Code fehlt");
     let text = std::fs::read_to_string(output).unwrap();

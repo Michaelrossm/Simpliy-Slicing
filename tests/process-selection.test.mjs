@@ -1,7 +1,7 @@
 ﻿import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {processModelDraft,applyProcessModelDraft} from '../frontend/process-dialog.js';
-import {plateProcesses} from '../frontend/plate-plan.js';
+import {processModelDraft,applyProcessModelDraft} from '../frontend/ui/process-dialog.js';
+import {plateProcesses} from '../frontend/core/plate-plan.js';
 
 test('process selection assigns each model across plates and feeds the slice planner',()=>{
  const processes=[{id:'a',name:'A'},{id:'b',name:'B'}];

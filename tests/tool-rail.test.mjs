@@ -1,6 +1,6 @@
 ﻿import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {TOOLS,renderRail} from '../frontend/workbench.js';
+import {TOOLS,renderRail} from '../frontend/ui/workbench.js';
 test('all existing tool actions have coloured labelled icons and accessible names',()=>{
  const keys=['select','move','scale','rotate','flat','supports','section','paint','volumes','layers','cut','text','measure','repair','object','machine','view'];
  assert.deepEqual(TOOLS.map(t=>t[0]),keys);

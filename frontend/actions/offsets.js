@@ -1,9 +1,9 @@
 // Auto-Konfig-Offset-Editor: Entwurf der Regeln, gewählte Ansicht (Kategorie/Option) und alle zugehörigen Aktionen.
 // Die Regelliste wird mit `offset-rules.js` bearbeitet; der Entwurf liegt in proc.pending.offsetRules und wird erst mit
 // „Prozess speichern“ (commitPending in app.js) in state.auto_offsets übernommen.
-import * as P from '../profiles.js';
-import * as R from '../offset-rules.js';
-import {PLACE} from '../settings-layout.js';
+import * as P from '../core/profiles.js';
+import * as R from '../core/offset-rules.js';
+import {PLACE} from '../core/settings-layout.js';
 
 /**
  * env: {state (Getter), catalogByKey (Getter), autoList, autoField, printerOf, offsetsOf,

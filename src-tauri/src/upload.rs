@@ -466,4 +466,52 @@ mod tests {
         let chunked = parse_response(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n").unwrap();
         assert_eq!(chunked.body, b"abc");
     }
+
+    /// Echte TCP-Verbindung (kein Testersatz): Ein kleiner Server auf 127.0.0.1 spielt PrusaLink. Gilt unter Windows und Linux gleich.
+    #[test]
+    fn real_tcp_prusalink_test_and_upload() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut request_line = String::new();
+                reader.read_line(&mut request_line).unwrap();
+                let mut length = 0usize;
+                let mut key = String::new();
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() { break; }
+                    let lower = line.to_ascii_lowercase();
+                    if let Some(v) = lower.strip_prefix("content-length:") { length = v.trim().parse().unwrap(); }
+                    if lower.starts_with("x-api-key:") { key = line.split_once(':').unwrap().1.trim().to_owned(); }
+                }
+                let mut body = vec![0u8; length];
+                reader.read_exact(&mut body).unwrap();
+                let status = if request_line.starts_with("PUT") { "201 Created" } else { "200 OK" };
+                let mut out = stream;
+                out.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").as_bytes()).unwrap();
+                // sauber beenden (erst fertig senden, dann Rest lesen), sonst meldet Windows „Verbindung zurückgesetzt“
+                let _ = out.shutdown(std::net::Shutdown::Write);
+                let mut rest = Vec::new();
+                let _ = reader.read_to_end(&mut rest);
+                seen.push((request_line.trim().to_owned(), length, key));
+            }
+            seen
+        });
+        let target = Target { kind: Kind::Prusalink, address: format!("http://127.0.0.1:{port}"), secret: "geheim".into() };
+        assert_eq!(test(&target).unwrap(), "PrusaLink erreichbar");
+        let file = std::env::temp_dir().join(crate::uid("simpliy-upload")).with_extension("gcode");
+        std::fs::write(&file, vec![b'G'; 150_000]).unwrap();
+        send(&target, &file, "Wuerfel.gcode", false, &|_, _| {}).unwrap();
+        let seen = server.join().unwrap();
+        assert!(seen[0].0.starts_with("GET /api/v1/status "), "{:?}", seen[0]);
+        assert!(seen[1].0.starts_with("PUT /api/v1/files/usb/Wuerfel.gcode "), "{:?}", seen[1]);
+        assert_eq!((seen[1].1, seen[1].2.as_str()), (150_000, "geheim"));
+        let _ = std::fs::remove_file(file);
+    }
 }

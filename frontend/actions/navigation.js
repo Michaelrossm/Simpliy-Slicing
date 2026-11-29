@@ -1,6 +1,6 @@
 // Navigation: Dialoge oeffnen/schliessen, Auswahl, Reiter, Werkzeuge.
 // Erzeugt aus dem frueheren Aktions-Schalter von app.js; Abhaengigkeiten kommen ausdruecklich ueber `env`.
-import {PLACE, TABS} from '../settings-layout.js';
+import {PLACE, TABS} from '../core/settings-layout.js';
 
 /** env: siehe actionEnv in app.js. */
 export function createNavigationActions(env) {
@@ -142,6 +142,7 @@ export function createNavigationActions(env) {
   async function openFilamentsAction() {
     env.openModal('filaments');
     env.render();
+    try { await env.materialDatabase(); env.render(); } catch (err) { env.notify(`Materialdatenbank konnte nicht geladen werden: ${err}`, true); }
   }
 
   async function openEngineAction() {

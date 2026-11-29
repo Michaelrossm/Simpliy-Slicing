@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as Z from '../frontend/zone-plan.js';
-import * as R from '../frontend/offset-rules.js';
+import * as Z from '../frontend/core/zone-plan.js';
+import * as R from '../frontend/core/offset-rules.js';
 
 test('zone-plan: Zonen lesen, aktive Zonen je Modell', () => {
   const on = {id: 'z', zone: {fromOn: true, from: '2,5', toOn: false, to: 0}};

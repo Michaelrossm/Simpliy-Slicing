@@ -1,10 +1,10 @@
 ﻿import {test} from 'node:test';import assert from 'node:assert/strict';
 import * as THREE from '../frontend/vendor/build/three.module.js';
-import {Viewport,instanceModelCopies} from '../frontend/viewport.js';
-import {sectionPlaneSpec,sectionRange,clampSectionPosition} from '../frontend/section.js';
-import {renderDock,renderQuickbar} from '../frontend/workbench.js';
+import {Viewport,instanceModelCopies} from '../frontend/ui/viewport.js';
+import {sectionPlaneSpec,sectionRange,clampSectionPosition} from '../frontend/core/section.js';
+import {renderDock,renderQuickbar} from '../frontend/ui/workbench.js';
 const bed={minX:0,maxX:250,minY:0,maxY:210,height:210,points:[[0,0],[250,0],[250,210],[0,210]]};
-function view(){const v=Object.create(Viewport.prototype);v.modelGroup=new THREE.Group();v.pathGroup=new THREE.Group();v.sectionGroup=new THREE.Group();v.sectionBases=new WeakMap();v.bed=bed;v.bedKey='bed';v.redraw=()=>{};return v}
+function view(){const v=Object.create(Viewport.prototype);v.modelGroup=new THREE.Group();v.pathGroup=new THREE.Group();v.sectionGroup=new THREE.Group();v.sectionBases=new WeakMap();v.bed=bed;v.bedKey='bed';v.redraw=()=>{};v.rotationGizmo=new THREE.Group();v.translationGizmo=new THREE.Group();v.scaleGizmo=new THREE.Group();return v}
 test('pillar deltas retain the GPU instances of unchanged groups', () => {
   const viewport = view();
   viewport.supportGroup = new THREE.Group();

@@ -1,10 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readPacket, readMesh, latest} from '../frontend/native.js';
-import {PaintMesh} from '../frontend/paint-core.js';
-import {meshGeometry} from '../frontend/surface-shading.js';
-import {supportSignature} from '../frontend/support-plate.js';
-import {createSupportClient} from '../frontend/support-client.js';
+import {readPacket, readMesh, latest} from '../frontend/core/native.js';
+import {PaintMesh} from '../frontend/core/paint-core.js';
+import {meshGeometry} from '../frontend/ui/surface-shading.js';
+import {supportSignature} from '../frontend/core/support-plate.js';
+import {createSupportClient} from '../frontend/core/support-client.js';
 
 test('packets from Rust are read without a detour through text', () => {
   const head = new TextEncoder().encode(JSON.stringify({

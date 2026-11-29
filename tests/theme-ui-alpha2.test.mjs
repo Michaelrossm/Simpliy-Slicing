@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {getThemePreference,resolvedTheme,setThemePreference,applyTheme,THEMES} from '../frontend/themes.js';
+import {getThemePreference,resolvedTheme,setThemePreference,applyTheme,THEMES} from '../frontend/ui/themes.js';
 
 test('theme choices and persisted preference do not change slicing data', () => {
   const processValues = {temperature: 260, gcode_flavor: 'reprapfirmware'};

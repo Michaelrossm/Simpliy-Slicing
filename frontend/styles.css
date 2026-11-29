@@ -357,8 +357,8 @@ input[type=color] { width: 52px; padding: 1px; }
 
 /* Uebrige Dialoge */
 .dialog {
-  width: min(1040px, 100%);
-  height: min(700px, 100%);
+  width: min(1200px, 96vw);
+  height: min(820px, 94vh);
   display: flex;
   flex-direction: column;
   background: var(--bg);
@@ -377,6 +377,20 @@ input[type=color] { width: 52px; padding: 1px; }
 .form-field { margin-bottom: 6px; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; }
 .printer-grid { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 8px; }
+.printer-material-heading { margin: 20px 0 10px; }
+.printer-material-heading h4 { font-size: 15px; margin: 0 0 4px; }
+.printer-material-tools, .printer-material-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.printer-material-tools input[type="search"] { flex: 1 1 240px; min-width: 0; }
+.printer-material-tools label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.printer-material-actions { margin: 8px 0 12px; }
+.printer-material-list { display: grid; gap: 10px; margin-bottom: 16px; }
+.printer-material-group { border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+.printer-material-group h5 { display: flex; justify-content: space-between; margin: 0; padding: 8px 10px; background: #ffffff0d; font-size: 12px; }
+.printer-material-group h5 span { color: var(--muted); }
+.printer-material-row { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 7px 10px; border-top: 1px solid var(--line); }
+.printer-material-row label.check { flex: 1; gap: 8px; align-items: center; margin: 0; min-width: 0; }
+.printer-material-row label span { display: grid; gap: 2px; }
+.printer-material-row small { color: var(--muted); }
 .printer-list, .editor-col { min-width: 0; padding: 7px; overflow: auto; border: 1px solid var(--line); }
 .editor-grid { display: grid; grid-template-columns: .8fr .9fr 1.7fr; gap: 6px; }
 .editor-col h3, .section-title { margin: 0 0 6px; font-size: 13px; font-weight: 400; }
@@ -675,3 +689,5 @@ button.pd-errors:hover { background: #e53935; }
 
 .flat-btn.icon-btn { display: inline-flex; align-items: center; padding: 2px 6px; }
 .flat-btn.active { background: #ffffff1f; outline: 1px solid var(--accent, #1e90ff); }
+
+.swatch.transparent{background-image:conic-gradient(#8a8a8a 25%,#cfcfcf 0 50%,#8a8a8a 0 75%,#cfcfcf 0);background-size:10px 10px}

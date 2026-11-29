@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {holeAdvice, DEFAULT_UNDERSIZE, TINY} from '../frontend/hole-advice.js';
-import {renderRepairPanel} from '../frontend/feature-panels.js';
+import {holeAdvice, DEFAULT_UNDERSIZE, TINY} from '../frontend/core/hole-advice.js';
+import {renderRepairPanel} from '../frontend/ui/feature-panels.js';
 
 const holes = [{diameter: 5, orientation: 'senkrecht', depth: 6, axis: [0, 0, 1]}, {diameter: 2, orientation: 'waagerecht', depth: 4, axis: [1, 0, 0]}];
 

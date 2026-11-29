@@ -1,5 +1,5 @@
 // Favoriten-Reiter: Liste in state.favorites, Suchtext und Aktionen.
-import {renderFavResults} from '../process-dialog.js';
+import {renderFavResults} from '../ui/process-dialog.js';
 
 /** env: {state (Getter), catalogByKey (Getter), update, byId} */
 export function createFavoriteActions(env) {

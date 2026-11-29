@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {renderSupportPanel} from '../frontend/support-panel.js';
+import {renderSupportPanel} from '../frontend/ui/support-panel.js';
 
 const base = tab => ({
   model: {id: 'm'}, ready: true, mode: '', count: 0, automatic: [], manual: [],

@@ -1,6 +1,6 @@
 // „Prozess zurücksetzen“: nur der Entwurf des aktuellen Prozesses geht auf den gespeicherten Stand zurück.
 // Gespeicherte Prozesse, Materialien und Auto-Konfigurationen bleiben unverändert.
-import * as P from '../profiles.js';
+import * as P from '../core/profiles.js';
 
 /** env: {state (Getter), notify, confirmRemove, update, invalidateBase} */
 export function createProcessResetActions(env) {

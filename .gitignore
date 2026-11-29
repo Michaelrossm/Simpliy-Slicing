@@ -1,6 +1,7 @@
 node_modules/
 src-tauri/target/
 src-tauri/target-build/
+src-tauri/target-material-release/
 src-tauri/gen/schemas/
 .DS_Store
 *.log
