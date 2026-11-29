@@ -20,7 +20,7 @@ Diese Alpha erweitert die Druckereinrichtung, Materialverwaltung und Stützenbea
 - Alpha-Version: Drucker, Filament und Prozessprofil vor dem Slicen prüfen. G-Code und insbesondere Stützen vor einem echten Druck kontrollieren.
 - Die große Referenzszene meldete weiterhin auffällige Stützstellen und zwei schwebende Bereiche. Nicht jeder Fall wurde durch einen Testdruck verifiziert.
 - Der lokale Anschluss neuer verzweigter Stützen an vorhandene Stämme und gruppengenaue Aktualisierung aller Geometriearten sind nicht vollständig umgesetzt.
-- Eine frühere Linux-Version wurde laut Entwicklungsdokumentation unter Ubuntu 24.04 in WSL/Xvfb mit Flatpak-Engine und echtem Slicing geprüft. Der erneute Starttest dieses aktuellen Builds unter WSL/Xvfb endete jedoch vorzeitig; der aktuelle Linux-Build ist daher nicht als funktional bestätigt. Andere Distributionen, ein physischer Drucker und Desktop-/Wayland-Kombinationen sind nicht umfassend geprüft.
+- Unter Ubuntu 24.04 in WSL/Xvfb wurde ein früherer Entwicklungsstand mit Flatpak-Engine und echtem Slicing geprüft. Der aktuelle Linux-Build startete unter Xvfb mit Softwaregrafik und blieb bis zum kontrollierten Testende geöffnet; die Oberfläche wurde dabei nicht manuell geprüft. Andere Distributionen, ein physischer Drucker und Desktop-/Wayland-Kombinationen sind nicht umfassend geprüft.
 - Windows benötigt die WebView2-Laufzeit; Linux benötigt eine geeignete PrusaSlicer-3.0-Engine, gegebenenfalls Flatpak und XWayland.
 
 ## Dateien
