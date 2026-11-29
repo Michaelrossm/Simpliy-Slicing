@@ -27,6 +27,6 @@ Diese Alpha erweitert die Druckereinrichtung, Materialverwaltung und Stützenbea
 
 - Windows: ausführbare Datei und Setup für x64.
 - Linux: DEB und AppImage für x86-64.
-- [Linux-Anleitung](https://github.com/Michaelrossm/Simpliy-Slicing/blob/main/LINUX.md) (sofern im öffentlichen Repository vorhanden).
+- `LINUX.md`: Installations- und Einrichtungshinweise für Linux.
 
 PrusaSlicer ist ein eigenständiges Projekt; Simpliy Slicing liefert dessen Engine nicht in diesen Paketen mit.
