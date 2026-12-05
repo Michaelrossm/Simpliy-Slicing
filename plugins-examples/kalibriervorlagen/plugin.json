@@ -1,0 +1,27 @@
+{
+  "format": "SimpliyPlugin",
+  "apiVersion": 1,
+  "id": "simpliy.beispiel.kalibriervorlagen",
+  "name": "Kalibrierungsvorlagen",
+  "version": "1.0.0",
+  "author": "Simpliy Beispiele",
+  "description": "Vorlagen für den Flow-Test. Eine Vorlage füllt nur die Felder des Kalibrierdialogs; Start- und Endcode bleiben unverändert.",
+  "simpliy": {"min": "0.0.1-alpha.3"},
+  "permissions": ["calibration.templates"],
+  "contributes": {
+    "menu": [{"id": "vorlagen", "title": "Kalibrierungsvorlagen wählen", "view": "vorlagen"}],
+    "calibrationTemplates": [
+      {"id": "pla", "name": "Flow-Plättchen PLA", "description": "215 / 60 °C, Mitte 95 %, ±4 %", "tab": "pads", "shared": {"hotendTemp": 215, "bedTemp": 60, "fanPct": 100}, "pads": {"H": 215, "B": 60, "C": 95, "D": 4, "R": 1}},
+      {"id": "petg", "name": "Flow-Plättchen PETG", "description": "240 / 85 °C, Mitte 95 %, ±5 %", "tab": "pads", "shared": {"hotendTemp": 240, "bedTemp": 85, "fanPct": 40, "printSpeed": 35}, "pads": {"H": 240, "B": 85, "C": 95, "D": 5, "R": 1}},
+      {"id": "tpu-box", "name": "Einzelwand-Box TPU", "description": "225 / 50 °C, langsam", "tab": "box", "shared": {"hotendTemp": 225, "bedTemp": 50, "printSpeed": 20, "firstLayerSpeed": 15}, "box": {"H": 225, "B": 50, "S": 40, "Z": 40}}
+    ],
+    "views": [{
+      "id": "vorlagen",
+      "title": "Kalibrierungsvorlagen",
+      "blocks": [
+        {"type": "text", "text": "Werte vor dem Drucken prüfen: Sie sind Ausgangspunkte, keine Herstellerangaben."},
+        {"type": "templates"}
+      ]
+    }]
+  }
+}
