@@ -1,0 +1,36 @@
+[package]
+name = "simpliy-slicing"
+version = "0.0.1-alpha.3"
+description = "Simpliy Slicing native desktop shell"
+authors = ["Michael Roßmann"]
+edition = "2021"
+license = "AGPL-3.0-or-later"
+
+[lib]
+name = "simpliy_slicing_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["unstable", "image-png", "image-ico"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+base64 = "0.22"
+crc32fast = "1.5"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] } # Deflate-Blöcke des binären G-Codes (bereits über zip im Build)
+ureq = { version = "2", features = ["json"] }
+semver = "1"
+sha2 = "0.10" # Prüfsumme der Ausgabefreigabe (bereits im Build)
+
+serialport = { version = "4.7", default-features = false } # --simpliy-usb-monitor-alpha2
+
+# Dateidialoge: Windows/macOS nativ; Linux ueber GTK3 (laeuft auf jedem Desktop, ohne xdg-desktop-portal)
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+rfd = "0.15"
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39" # nur für die Wiederherstellung nach einem Absturz der Anzeige (steckt bereits in Tauri)
+[target.'cfg(target_os = "linux")'.dependencies]
+rfd = { version = "0.15", default-features = false, features = ["gtk3"] }
