@@ -10,6 +10,12 @@
 
 ![G-Code-Vorschau mit Modell und Stützen](bilder/vorschau.png)
 
+## Video
+
+[![Simpliy Slicing – Video auf YouTube ansehen](https://img.youtube.com/vi/-lpHk1fcBpQ/hqdefault.jpg)](https://www.youtube.com/watch?v=-lpHk1fcBpQ)
+
+[Video auf YouTube ansehen](https://www.youtube.com/watch?v=-lpHk1fcBpQ)
+
 ## Was kann Simpliy Slicing?
 
 ### Modelle und Druckplatten
