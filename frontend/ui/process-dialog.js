@@ -1,6 +1,7 @@
 // Kompakter Prozessdialog: Kopf mit Profil und Auto-Konfiguration, Reiter,
 // links Liste der Bereiche, rechts Gruppen mit einer Zeile je Wert.
 import {LAYOUT, TABS, PLACE} from '../core/settings-layout.js';
+import {renderNozzlePanel, nozzleStep, plainValue} from './nozzle-panel.js';
 import {display, convert, LOCKED} from '../core/engine-config.js';
 import {MANUFACTURERS, MATERIAL_TYPES} from '../core/material-lists.js';
 import {toolSelect} from './feature-panels.js';
@@ -120,6 +121,15 @@ const sign = n => `${n > 0 ? '+' : '−'}${Math.abs(n)}`;
 
 /** Offsets hinter dem Wert. Ohne Farbe: Auto-Konfig-Offset und Ergebnis. Mit Farb-Offset: Grundwert, Auto-Offset, Farb-Offset (in Filamentfarbe) und Endwert. */
 export function offsetNote(key, spec, shown, ctx, always = false) {
+  // Von der Düse beeinflusst: Grundwert, Düsen-Offset in Düsenfarbe, dann die übrigen Offsets.
+  const nozzle = always ? null : ctx.nozzleOf?.get(key);
+  if (nozzle) {
+    const own = ctx.offsetOf?.get(key) || 0, colour = ctx.colorOf?.get(key) || 0, unit = unitOf(spec, shown);
+    let result = nozzle.result;
+    if (own && ctx.shift) result = ctx.shift(result, own);
+    if (colour && ctx.shiftClamped) result = ctx.shiftClamped(result, colour, spec);
+    return `<span class="offset-note calc nozzle-note" title="Von der Düse beeinflusst: Grundwert, Düsen-Offset, weitere Offsets = Wert beim Slicen">${esc(plainValue(shown))} ${nozzleStep(nozzle.base, nozzle.result)}${own ? ` ${sign(own)}` : ''}${colour ? ` <b class="color-offset" style="${esc(ctx.colorStyle?.(ctx.colorHex) || '')}">${sign(colour)}</b>` : ''} = ${esc(plainValue(result))}${unit ? ` ${esc(unit)}` : ''}</span>`;
+  }
   const delta = ctx.offsetOf?.get(key) || 0;
   const cdelta = ctx.colorOf?.get(key) || 0;
   if (!ctx.shift || (!delta && !cdelta && !always)) return '';
@@ -138,7 +148,7 @@ function row({key, label}, ctx, wide) {
   // Englisch: Beschriftung aus der installierten Engine statt der deutschen Simpliy-Bezeichnung.
   if (ctx.lang === 'en' && spec.label) label = spec.label;
   const {shown, extra, scope} = perSlot(spec, raw, ctx);
-  const kind = sourceKind(source);
+  const kind = ctx.nozzleOf?.has(key) ? 'nozzle' : sourceKind(source);
   const origin = source || (inBase ? 'Prusa-Basisprofil' : 'Standardwert der Engine');
   const compat = SUPPORT_COMPAT[key];
   const title = [spec.tip, compat?.[1], scope, `Schlüssel: ${key}`, `Quelle: ${origin}`, LOCKED[key], error && `Fehler: ${error}`]
@@ -218,15 +228,38 @@ function unknownGroup(ctx) {
     + `<div class="s-box">${rows.join('')}</div></section>`;
 }
 
+/** Schreibweise angleichen: Groß/klein sowie ä/ae, ö/oe, ü/ue, ß/ss. */
+const fold = text => String(text).toLocaleLowerCase('de').replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss');
+/** Gebräuchliche Begriffe, die in den Bezeichnungen nicht vorkommen (alles in gefalteter Schreibweise). */
+const SYNONYMS = {
+  rueckzug: ['einzug', 'retract'], stringing: ['einzug', 'retract'], faeden: ['einzug', 'retract'],
+  haftung: ['brim', 'raft'], heizbett: ['bed_temperature', 'betttemperatur'], glaetten: ['buegeln', 'ironing'],
+  toleranz: ['massausgleich', 'elefantenfuss', 'compensation'], wandstaerke: ['perimeter', 'wandstaerke'],
+  duesentemperatur: ['duesentemperatur', 'temperature'],
+};
+const PHRASES = {'linear advance': 'pressure advance'};
+
 export function searchSettings(query, byKey) {
-  const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  let wanted = fold(query).trim();
+  for (const [from, to] of Object.entries(PHRASES)) wanted = wanted.replace(from, to);
+  const words = wanted.split(/\s+/).filter(Boolean).map(word => [word, ...(SYNONYMS[word] || [])]);
   if (!words.length) return [];
+  const startsWord = (text, part) => { for (let at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + 1)) if (at === 0 || !/[a-z]/.test(text[at - 1])) return true; return false; };
   const hits = [];
   for (const [key, place] of PLACE) {
     const spec = key === NOZZLE.key ? NOZZLE : byKey.get(key);
-    const strong = `${place.label} ${key}`.toLocaleLowerCase();
-    const all = `${strong} ${place.group} ${place.tab} ${spec?.label || ''}`.toLocaleLowerCase();
-    if (words.every(word => all.includes(word))) hits.push({key, ...place, rank: words.every(w => strong.includes(w)) ? 0 : 1});
+    const strong = fold(`${place.label} ${key}`);
+    const all = `${strong} ${fold(`${place.group} ${place.tab} ${spec?.label || ''}`)}`;
+    const tip = fold(spec?.tip || '');
+    const every = test => words.every(forms => forms.some(test));
+    let rank;
+    if (every(w => startsWord(strong, w))) rank = 0;
+    else if (every(w => startsWord(all, w))) rank = 1; // Gruppe oder Reiter beginnt so (z. B. Gruppe „Ruck“)
+    else if (every(w => strong.includes(w))) rank = 2;
+    else if (every(w => all.includes(w))) rank = 3;
+    else if (every(w => w.length >= 5 && (all.includes(w) || tip.includes(w)))) rank = 4;
+    else continue;
+    hits.push({key, ...place, rank});
   }
   return hits.sort((a, b) => a.rank - b.rank).slice(0, 30);
 }
@@ -254,7 +287,7 @@ export function renderSearchResults(query, byKey) {
   if (!query.trim()) return '';
   const hits = searchSettings(query, byKey);
   if (!hits.length) return '<div class="no-hit">Keine Einstellung gefunden</div>';
-  return hits.map(hit => `<button data-action="goto-setting" data-key="${esc(hit.key)}">`
+  return hits.map(hit => `<button data-action="goto-setting" data-key="${esc(hit.key)}" title="${esc(byKey.get(hit.key)?.tip || '')}">`
     + `<b>${esc(hit.label)}</b><span>${esc(`${hit.tab} › ${hit.page} › ${hit.group}`)}</span></button>`).join('');
 }
 
@@ -361,14 +394,20 @@ const DEFAULT_ITEMS = [
   {key: 'first_layer_temperature', label: 'Düsentemperatur – erste Schicht'},
   {key: 'temperature', label: 'Düsentemperatur – ab Schicht 2'},
 ];
+const MODE_LABELS = [['delta', 'Abweichung (+/−)'], ['factor', 'Faktor (×)'], ['fixed', 'Fester Wert']];
 const fmtDelta = n => `${n > 0 ? '+' : n < 0 ? '−' : ''}${String(Math.abs(n)).replace('.', ',')}`;
 
-function offsetPage(ctx) {
-  const cats = ctx.offsetCats || [];
+function nozzleControl(ctx) {
+  const st = settingState(NOZZLE.key, ctx);
+  return control(NOZZLE.key, NOZZLE, st.raw, 'Düsendurchmesser', false) + '<span class="unit">mm</span>';
+}
+
+function offsetPage(ctx, nozzleTab = false) {
+  const cats = (ctx.offsetCats || []).filter(c => !nozzleTab || c.id === 'nozzle');
   const view = ctx.offsetView || {};
   const cat = cats.find(x => x.id === view.cat);
   if (!cat) return '<section class="s-group span"><h4>Auto-Konfig-Offset</h4><div class="s-box"><p class="meta">Es gibt noch keine Auto-Konfiguration.</p></div></section>';
-  const tabs = cats.map(x => `<button role="tab" aria-selected="${x.id === cat.id}" class="${x.id === cat.id ? 'active' : ''}" data-action="offset-cat" data-cat="${esc(x.id)}">${esc(x.name)}</button>`).join('');
+  const tabs = nozzleTab ? '' : cats.map(x => `<button role="tab" aria-selected="${x.id === cat.id}" class="${x.id === cat.id ? 'active' : ''}" data-action="offset-cat" data-cat="${esc(x.id)}">${esc(x.name)}</button>`).join('');
   const optionId = view.option;
   const active = ctx.proc?.[`${cat.id}_id`];
   // Angezeigte Parameter einer Option: vorhandene Regeln plus (bei Schichthoehen) die Standardtemperaturen.
@@ -381,7 +420,9 @@ function offsetPage(ctx) {
     all.sort((x, y) => (DEFAULT_ITEMS.findIndex(d => d.key === x.key) + 99) % 99 - (DEFAULT_ITEMS.findIndex(d => d.key === y.key) + 99) % 99);
     return {rules: rs, shown: all, master: !rs.some(o => o.enabled === false)};
   };
-  const {rules, shown, master} = shownFor(optionId);
+  const {rules, shown: allShown, master} = shownFor(optionId);
+  const shown = allShown.filter(it => !it.scope);
+  const exceptions = allShown.filter(it => it.scope);
   const everything = (cat.options || []).map(x => shownFor(x.id));
   const stateOf = list => (list.every(Boolean) ? 'all' : list.some(Boolean) ? 'some' : 'none');
   const catState = stateOf(everything.flatMap(e => e.shown.map(it => e.master && it.enabled !== false)));
@@ -416,7 +457,7 @@ function offsetPage(ctx) {
     return `<tr class="${on ? 'on' : 'off'}" data-row="${esc(it.key)}">
       <td><input type="checkbox" data-offset-on="${esc(it.key)}" ${it.enabled !== false ? 'checked' : ''} ${master ? '' : 'disabled'} aria-label="${esc(label)} anwenden"></td>
       <td><label>${esc(label)}</label><div class="meta">${esc(it.key)}</div></td>
-      <td><input class="num" data-offset-delta="${esc(it.key)}" value="${esc(it.delta ? fmtDelta(Number(it.delta)) : '0')}" ${master ? '' : 'disabled'} aria-label="${esc(label)} Offset"><span class="unit">${esc(unit)}</span></td>
+      <td class="mode-cell">${nozzleTab ? `<select data-offset-mode="${esc(it.key)}" ${master ? '' : 'disabled'} aria-label="${esc(label)} Modus">${MODE_LABELS.map(([m, t]) => option(m, t, (it.mode || 'delta') === m)).join('')}</select>` : ''}<input class="num" data-offset-delta="${esc(it.key)}" value="${esc((it.mode || 'delta') === 'delta' ? (it.delta ? fmtDelta(Number(it.delta)) : '0') : String(it.delta ?? '').replace('.', ','))}" ${master ? '' : 'disabled'} aria-label="${esc(label)} Betrag"><span class="unit">${esc((it.mode || 'delta') === 'factor' ? '×' : unit)}</span></td>
       <td class="meta calc">${preview}</td>
       <td>${it.virtual || DEFAULT_ITEMS.some(d => d.key === it.key) ? '' : `<button class="undo" data-action="offset-item-remove" data-key="${esc(it.key)}" title="Parameter entfernen">×</button>`}</td></tr>`;
   };
@@ -424,7 +465,31 @@ function offsetPage(ctx) {
     .filter(([key]) => !shown.some(it => it.key === key))
     .map(([key, p]) => `${ctx.byKey.get(key)?.label || p.label} – ${p.tab} › ${p.group} › ${p.label} (${key})`);
 
-  return `<section class="s-group span offset-editor"><h4>Auto-Konfig-Offset</h4><div class="s-box">
+  const exLine = it => {
+    const spec = ctx.byKey.get(it.key) || {};
+    const label = PLACE.get(it.key)?.label || spec.label || it.key;
+    const sc = it.scope || {};
+    const sel = (field, list, current) => `<select data-ex-id="${esc(it.id)}" data-ex-field="${field}">${option('', 'alle', !current)}${list.map(([v, t]) => option(v, t, v === current)).join('')}</select>`;
+    return `<tr class="${it.enabled !== false && master ? 'on' : 'off'}"><td><input type="checkbox" data-ex-id="${esc(it.id)}" data-ex-field="on" ${it.enabled !== false ? 'checked' : ''} ${master ? '' : 'disabled'} aria-label="Ausnahme anwenden"></td>
+      <td><label>${esc(label)}</label><div class="meta">${esc(it.key)}</div></td>
+      <td><select data-ex-id="${esc(it.id)}" data-ex-field="mode">${MODE_LABELS.map(([m, t]) => option(m, t, (it.mode || 'delta') === m)).join('')}</select>
+        <input class="num" data-ex-id="${esc(it.id)}" data-ex-field="delta" value="${esc(String(it.delta ?? '').replace('.', ','))}" aria-label="Betrag"></td>
+      <td>${sel('printer', (ctx.printerList || []).map(p => [p.id, p.name]), sc.printer)}</td>
+      <td>${sel('material', (ctx.materialList || []).map(m => [m.id, m.name]), sc.material)}</td>
+      <td><input class="num" data-ex-id="${esc(it.id)}" data-ex-field="layerMin" value="${esc(sc.layerMin ? String(sc.layerMin).replace('.', ',') : '')}" placeholder="ab" aria-label="Schichthöhe ab"> <input class="num" data-ex-id="${esc(it.id)}" data-ex-field="layerMax" value="${esc(sc.layerMax ? String(sc.layerMax).replace('.', ',') : '')}" placeholder="bis" aria-label="Schichthöhe bis"></td>
+      <td><button class="undo" data-action="offset-ex-remove" data-id="${esc(it.id)}" title="Ausnahme entfernen">×</button></td></tr>`;
+  };
+  const exceptionBlock = nozzleTab ? `<h5>Ausnahmen (gelten statt der Standardregel, wenn Drucker, Material und Schichthöhe passen)</h5>
+      <table class="setpoints offsets exceptions"><thead><tr><th></th><th>Parameter</th><th>Modus und Betrag</th><th>Drucker</th><th>Material</th><th>Schichthöhe (mm)</th><th></th></tr></thead><tbody>${exceptions.map(exLine).join('') || '<tr><td colspan="7" class="meta">Keine Ausnahmen.</td></tr>'}</tbody></table>
+      <div class="row"><input type="search" list="offset-params" data-field="offset-ex-param" placeholder="+ Ausnahme für Parameter (suchen)…" autocomplete="off"><button data-action="offset-ex-add">Ausnahme hinzufügen</button>
+        <button data-action="offset-reset-option" title="Alle Regeln dieser Düsenoption entfernen">Auf Standard zurücksetzen</button></div>` : '';
+  const head = nozzleTab ? `<h4>Düse</h4>` : '<h4>Auto-Konfig-Offset</h4>';
+  const nozzleBox = nozzleTab ? `<div class="offset-head"><label>Düsendurchmesser des Prozesses</label>${nozzleControl(ctx)}<span class="meta">${(ctx.printerNozzles || []).length ? `Verfügbare Düsen des Druckers: ${esc(ctx.printerNozzles.map(n => String(n).replace('.', ',')).join(', '))} mm.` : 'Für diesen Drucker ist keine Düsenliste hinterlegt.'} Regeln gelten für die tatsächlich eingestellte Düse.</span></div>` : '';
+  // Düsenreiter: oben die festen Werte, die freien Offset-Regeln nur auf Wunsch darunter.
+  const rulesOpen = !!ctx.nozzlePanel?.rulesOpen || (ctx.offsets || []).some(o => o.cat === 'nozzle');
+  const free = nozzleTab ? `<button class="nozzle-rules-toggle" data-action="nozzle-rules-toggle" aria-expanded="${rulesOpen}">${rulesOpen ? '▾' : '▸'} Zusätzliche eigene Regeln (Offsets, Faktoren, Ausnahmen)</button><div class="nozzle-rules" ${rulesOpen ? '' : 'hidden'}>` : '';
+  return `<section class="s-group span offset-editor">${head}<div class="s-box">${nozzleBox}${nozzleTab ? renderNozzlePanel(ctx.nozzlePanel) : ''}
+      <div class="offset-head"><label for="min-auto-temp">Mindesttemperatur für Auto-Konfigurationen</label><input id="min-auto-temp" class="num" type="text" data-min-auto-temp value="${esc(String(ctx.minAutoTemp ?? 185))}"><span class="unit">°C</span><span class="meta">Auto-Konfigurationen (Düse, Offsets, Farbe, Material, eigene) senken die Düsentemperatur nie darunter und machen keinen Wert negativ. Von Hand Eingetragenes bleibt.</span></div>${free}
       <nav class="pd-subtabs" role="tablist">${tabs}</nav>
       <div class="offset-head">
         <label class="check all"><input type="checkbox" data-offset-all-cat ${catState === 'all' ? 'checked' : ''} data-state="${catState}"> Alle Offsets aller Optionen dieser Auto-Konfiguration</label>
@@ -432,6 +497,7 @@ function offsetPage(ctx) {
       <div class="offset-head">
         <label>Option</label>
         <select data-field="offset-option">${(cat.options || []).map(x => option(x.id, `${x.id === active ? '● ' : ''}${x.name}${x.id === active ? ' (aktiv im Prozess)' : ''}`, x.id === optionId)).join('')}</select>
+        ${cat.id === 'nozzle' ? '<button data-action="nozzle-add" title="Eigene Düsengröße anlegen und hier ihre Offsets einstellen">＋ Düsengröße…</button>' : ''}
         <label class="check"><input type="checkbox" data-offset-master ${master ? 'checked' : ''}> Offsets für diese Option verwenden</label>
         <span class="meta">${optionActive ? 'Diese Option ist im Prozess aktiv.' : 'Nicht aktiv im Prozess – Bearbeiten ist trotzdem möglich.'}</span>
       </div>
@@ -440,7 +506,8 @@ function offsetPage(ctx) {
       <div class="row"><input type="search" list="offset-params" data-field="offset-add-param" placeholder="+ Parameter hinzufügen (suchen)…" autocomplete="off">
         ${cat.id === 'quality' ? '<button data-action="offset-suggest" title="Optionaler Vorschlag aus Durchfluss und Materialgrenze, in ganzen Grad. Wird erst nach Bestätigung übernommen.">Temperatur-Offsets vorschlagen</button>' : ''}
 </div>
-      <p class="meta">Ergebnis = Grundwert + Auto-Konfig-Offset + Farb-Offset. Mehrere aktive Offsets addieren sich. Deaktivierte Offsets zählen als 0, ihre Werte bleiben gespeichert. Der eingestellte Grundwert bleibt unverändert.</p>
+      ${exceptionBlock}
+      <p class="meta">${nozzleTab ? 'Reihenfolge: Ersatzwert, dann Faktor, dann Abweichung – immer aus dem unveränderten Grundwert, ohne Aufsummieren bei Düsenwechseln. ' : ''}Ergebnis = Grundwert + Auto-Konfig-Offset + Farb-Offset. Mehrere aktive Offsets addieren sich. Deaktivierte Offsets zählen als 0, ihre Werte bleiben gespeichert. Der eingestellte Grundwert bleibt unverändert.</p>${nozzleTab ? '</div>' : ''}
     </div></section>`;
 }
 
@@ -522,7 +589,7 @@ export function renderProcessDialog(ctx) {
         <div class="pd-content" data-keep-scroll="${esc(`settings:${ctx.tab}`)}">
           ${ctx.tab === 'Material' ? `<div class="material-toolbar row"><button class="primary" data-action="material-add-catalog" title="Dieses Material mit den Werten des Prozesses als neuen Eintrag in den Materialkatalog aufnehmen">Zum Materialkatalog hinzufügen</button><button data-action="material-reset-catalog" title="Eigene Fassung dieses Druckers verwerfen und die Katalogwerte laden">Mit Katalogeinstellungen überschreiben</button>${ctx.printer?.material_values?.[ctx.proc?.material_id] ? '<span class="tag ok">eigene Fassung dieses Druckers</span>' : ''}</div>` : ''}
           ${ctx.tab === 'Stützen' ? '<div class="compat-legend"><b>Gültigkeit für eigene Simpliy-Stützen:</b> <span class="compat c-full">●</span> vollständig <span class="compat c-partial">◐</span> teilweise (Maus über das Zeichen zeigt die Abweichung) <span class="compat c-native">P</span> nur native Prusa-Stützen</div>' : ''}
-          ${layout.favorites ? favoritesPage(ctx) : layout.offsets ? offsetPage(ctx) : layout.fans ? fanPage(layout, ctx) : layout.controllers ? controllerPage(layout, index, ctx) : layout.pages[0]?.extruders ? extruderPage(layout.pages[0], ctx) : layout.scripts ? scriptPage(layout, index, ctx) : `<div class="pd-groups flow">${layout.pages.map(p => p.network ? networkPage(ctx.network)
+          ${layout.favorites ? favoritesPage(ctx) : layout.offsets ? offsetPage(ctx, !!layout.nozzle) : layout.fans ? fanPage(layout, ctx) : layout.controllers ? controllerPage(layout, index, ctx) : layout.pages[0]?.extruders ? extruderPage(layout.pages[0], ctx) : layout.scripts ? scriptPage(layout, index, ctx) : `<div class="pd-groups flow">${layout.pages.map(p => p.network ? networkPage(ctx.network)
             : p.slots ? `<section class="s-group span"><h4>${esc(p.name)}</h4><div class="s-box slot-box">${ctx.slots || ''}</div></section>`
             : p.groups.map(g => groupBox(g, ctx)).join('') + (ctx.tab === 'Fortgeschritten' && p.name === 'Freie Parameter' ? unknownGroup(ctx) : '')).join('')}</div>`}
         </div>
@@ -533,7 +600,7 @@ export function renderProcessDialog(ctx) {
         <select data-field="setting-edit-target">${targets.map(([v, l]) => option(v, l, v === ctx.target)).join('')}</select>`}
         <span class="legend">
           <i class="src engine"></i>Prusa <i class="src library"></i>Drucker/Filament
-          <i class="src profile"></i>Profil <i class="src auto"></i>Auto <i class="src process"></i>Manuell
+          <i class="src profile"></i>Profil <i class="src auto"></i>Auto <i class="src nozzle"></i>Düse <i class="src process"></i>Manuell
         </span>
         <button data-action="process-models">Modelle auswaehlen...</button>
         <button data-action="open-zones" title="Nur einen Z-Bereich mit diesem Prozess drucken">Benutzerdefinierte Zonen${ctx.zoneOn ? ' •' : ''}…</button>

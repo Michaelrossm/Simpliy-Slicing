@@ -11,6 +11,8 @@ import {PLACE} from '../core/settings-layout.js';
  */
 export function createOffsetActions(env) {
   let view = {cat: '', option: ''}; // betrachtete Kategorie/Option (unabhängig von der im Prozess aktiven Option)
+  let forced = ''; // Reiter „Düse“: feste Kategorie
+  const uid = () => `r-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
   /** Offset-Regeln im Entwurf: die erste Änderung kopiert die globalen Regeln in den Entwurf. */
   function draft(proc) {
@@ -25,7 +27,8 @@ export function createOffsetActions(env) {
   /** Aufgelöste Ansicht: gewählte Kategorie/Option, sonst die im Prozess aktive Option. */
   function viewOf(proc) {
     const cats = P.autoCategories(env.state);
-    const cat = cats.find(c => c.id === view.cat)?.id || cats[0]?.id || '';
+    // Die Düse hat ihren eigenen Reiter; ohne Wahl beginnt die allgemeine Ansicht wie bisher beim Material.
+    const cat = cats.find(c => c.id === (forced || view.cat))?.id || cats.find(c => c.id !== 'nozzle')?.id || cats[0]?.id || '';
     const options = env.autoList(cat, proc);
     const option = options.find(o => o.id === view.option)?.id
       || options.find(o => o.id === proc?.[env.autoField[cat]])?.id || options[0]?.id || '';
@@ -79,9 +82,35 @@ export function createOffsetActions(env) {
   }
 
   const actions = {
+    async 'nozzle-add'() {
+      const text = await env.askName('Neue Düsengröße in mm (z. B. 0,3)', '');
+      if (!text) return env.render();
+      const {option, existed, error} = P.addNozzleSize(env.state, text);
+      if (error) return env.notify(error, true);
+      view = {cat: 'nozzle', option: option.id};
+      env.update();
+      env.notify(existed ? `Düse ${option.name} gibt es schon.` : `Düse ${option.name} angelegt. Wählen kannst du sie oben bei „Düsendurchmesser“.`);
+    },
     'offset-cat'({el}) {
       view = {cat: el.dataset.cat, option: ''};
       env.render();
+    },
+    'offset-ex-add'({proc, el}) {
+      const input = document.querySelector('[data-field=offset-ex-param]');
+      const m = /\(([a-z0-9_]+)\)\s*$/.exec(input?.value || '') || /^([a-z0-9_]+)$/.exec((input?.value || '').trim());
+      if (!(m && PLACE.has(m[1]))) return env.notify('Bitte zuerst einen Parameter aus der Liste wählen.', true);
+      R.addException(draft(proc), viewOf(proc), m[1], uid());
+      env.update();
+    },
+    'offset-ex-remove'({proc, el}) {
+      R.removeException(draft(proc), viewOf(proc), el.dataset.id);
+      env.update();
+    },
+    async 'offset-reset-option'({proc}) {
+      const v = viewOf(proc);
+      if (!(await env.confirmRemove('Alle Regeln dieser Option auf den Standard zurücksetzen (keine Regeln)? Die Werte der Prozesse bleiben unverändert. Gespeichert wird erst mit „Prozess speichern“.', {title: 'Auf Standard zurücksetzen', ok: 'Zurücksetzen'}))) return;
+      R.resetOption(draft(proc), v);
+      env.update();
     },
     'offset-item-remove'({proc, el}) {
       R.removeItem(draft(proc), viewOf(proc), el.dataset.key);
@@ -95,6 +124,29 @@ export function createOffsetActions(env) {
   /** Änderungen im Editor. Liefert true, wenn das Ereignis zu diesem Modul gehört. */
   function change(el, proc) {
     const data = el.dataset;
+    if (data.exId !== undefined) {
+      const ex = R.exceptionById(draft(proc), viewOf(proc), data.exId);
+      if (!ex) return true;
+      const field = data.exField;
+      if (field === 'on') ex.enabled = el.checked;
+      else if (field === 'mode') ex.mode = P.OFFSET_MODES.includes(el.value) ? el.value : 'delta';
+      else if (field === 'delta') {
+        const text = String(el.value).replace(',', '.').replace('−', '-').replace('+', '').trim();
+        if (ex.mode === 'fixed') ex.delta = text;
+        else if (Number.isFinite(Number(text)) && text !== '') ex.delta = Number(text);
+        else return env.notify('Bitte eine Zahl eingeben.', true), true;
+      } else if (field === 'printer' || field === 'material') { if (el.value) (ex.scope ??= {})[field] = el.value; else delete ex.scope?.[field]; }
+      else if (field === 'layerMin' || field === 'layerMax') { const n = Number(String(el.value).replace(',', '.')); if (n > 0) (ex.scope ??= {})[field] = n; else delete ex.scope?.[field]; }
+      env.update();
+      return true;
+    }
+    if (data.offsetMode !== undefined) {
+      const it = item(proc, data.offsetMode);
+      it.mode = P.OFFSET_MODES.includes(el.value) ? el.value : 'delta';
+      if (it.mode === 'factor' && !(Number(it.delta) > 0)) it.delta = 1;
+      env.update();
+      return true;
+    }
     if (data.offsetOn !== undefined) {
       item(proc, data.offsetOn).enabled = el.checked;
       env.update();
@@ -129,7 +181,8 @@ export function createOffsetActions(env) {
         return true;
       }
       const key = data.offsetDelta;
-      item(proc, key).delta = env.catalogByKey.get(key)?.type === 'Int' ? Math.round(n) : n;
+      const target = item(proc, key);
+      target.delta = target.mode === 'fixed' ? String(el.value).replace('−', '-').replace('+', '').trim() : env.catalogByKey.get(key)?.type === 'Int' && target.mode !== 'factor' ? Math.round(n) : n;
       env.update();
       return true;
     }
@@ -152,5 +205,5 @@ export function createOffsetActions(env) {
     return false;
   }
 
-  return {actions, change, viewOf, draft, item};
+  return {actions, change, viewOf, draft, item, force: cat => { forced = cat || ''; }};
 }

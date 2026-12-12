@@ -19,6 +19,12 @@ pub struct Job {
     pub support_plate: Option<crate::supports::Plate>,
     #[serde(default)]
     pub disable_weak_retry: bool,
+    /// Örtliche Stützblöcke [x0, y0, z0, x1, y1, z1] aus der Reparatur nach der G-Code-Prüfung (nie aus der Oberfläche).
+    #[serde(skip)]
+    pub props: Vec<[f64; 6]>,
+    /// Nur beim Reparieren nach dem Slicen: Ausschnitte aus den eigenen Stützkörpern.
+    #[serde(skip)]
+    pub trims: Vec<[f64; 6]>,
     /// Einstellungsuebersicht von Simpliy fuer den G-Code-Kopf: (Name, Wert).
     #[serde(default)]
     pub summary: Vec<(String, String)>,
@@ -37,6 +43,9 @@ pub struct Job {
     /// Zonenwerte, die nach dem gemeinsamen nativen Slicing im G-Code gesetzt werden (Temperatur, Bett, Lüfter, Geschwindigkeiten).
     #[serde(default)]
     pub zone_post: crate::zonepost::ZonePost,
+    /// Coasting (experimentell, standardmäßig aus): Extrusion am Bahnende kürzen, nach dem Slicen.
+    #[serde(default)]
+    pub coasting: crate::coasting::Coasting,
 }
 
 #[derive(Clone, Deserialize)]
@@ -65,6 +74,9 @@ pub struct Model {
     pub ranges: Vec<Range>,
     #[serde(default)]
     pub settings: Map<String, Value>,
+    /// Nur bei eigenen Stützkörpern: welche Bahnen Kontaktlage sind. Setzt allein Rust beim Bau der Körper.
+    #[serde(skip)]
+    pub(crate) contact: Option<std::sync::Arc<crate::contact_roles::Body>>,
 }
 
 /// Netz direkt im Auftrag, schon in Bettlage. Nicht zentrieren.

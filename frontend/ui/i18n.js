@@ -2,6 +2,9 @@
 const STORAGE_KEY = 'simpliy.language.preference';
 let preference = null;
 const en = {
+  'Druckplattentextur anzeigen':'Show build plate texture','Druckbettmodell anzeigen':'Show bed model',
+  'Speichern unter …':'Save as …','Modell laden':'Load model','Prozesseinstellungen':'Process settings','Netz':'Mesh','Werte':'Values','3MF exportieren':'Export 3MF','Exportieren':'Export','Erweiterungen':'Extensions','Plugin installieren …':'Install plugin …','Firmware flashen':'Flash firmware','Eigene Düsengröße hinzufügen…':'Add custom nozzle size…','＋ Düsengröße…':'＋ Nozzle size…','An Drucker senden':'Send to printer','USB-Monitor':'USB monitor','USB-Steuerung':'USB control','Steuerung':'Control','Referenzfahrt':'Homing','Verfahren':'Jog','Heizungen aus':'Heaters off','Motoren aus':'Motors off','NOT-AUS':'EMERGENCY STOP','Nach Bahntyp':'By feature','Zeit':'Time',
+  'Größe':'Scale','Schneiden':'Cut',
   'Neu':'New','Öffnen':'Open','Speichern':'Save','Speichern unter':'Save as',
   'Modell importieren':'Import model','Prozess':'Process','Rückgängig':'Undo',
   '3MF speichern':'Save 3MF','G-Code speichern':'Save G-code',
@@ -25,6 +28,10 @@ const en = {
   'Prozess hinzufügen':'Add process','Prozess entfernen':'Remove process',
   'Prozess löschen':'Delete process','Modelle auswählen':'Select models',
   'Modelle auswaehlen...':'Select models...','Abbrechen':'Cancel','Schließen':'Close',
+  'Jetzt slicen':'Slice now','Importieren':'Import','Kein Modell geladen':'No model loaded','▲ Früher':'▲ Earlier','▼ Später':'▼ Later',
+  'Zentrieren und anordnen':'Centre and arrange','Beste Lage (automatisch)':'Best orientation (automatic)',
+  'Platte duplizieren':'Duplicate plate','Platte löschen':'Delete plate','Alle Platten slicen':'Slice all plates',
+  '+ Stütze':'+ Support','− Stütze':'− Support','Einrichtung':'Setup',
   'OK':'OK','Übernehmen':'Apply','Hinzufügen':'Add','Entfernen':'Remove',
   'Bearbeiten':'Edit','Löschen':'Delete','Duplizieren':'Duplicate',
   'Umbenennen':'Rename','Zurücksetzen':'Reset','Zurück':'Back','Weiter':'Next',

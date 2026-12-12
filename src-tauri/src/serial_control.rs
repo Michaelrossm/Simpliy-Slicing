@@ -1,7 +1,7 @@
 //! Simpliy USB/COM monitor: deliberately separate from the PrusaSlicer engine.
-//! Alpha-2 foundation, NOT a host G-code print streamer. Read-only query allowlist.
-//! No G28/G0/G1/M104/M109/M140/M190 or raw arbitrary G-code is accepted.
-use serde::Serialize;
+//! NOT a host G-code print streamer. Queries use a fixed allowlist. Machine control accepts only fixed actions
+//! (`Control`), validated and translated here; raw or arbitrary G-code is never accepted.
+use serde::{Deserialize, Serialize};
 use std::{
     io::{Read, Write},
     sync::{mpsc, Arc, Mutex, OnceLock},
@@ -15,6 +15,16 @@ const READ_TIMEOUT: u64 = 140;
 const POLL_INTERVAL: Duration = Duration::from_secs(4);
 const ACK_TIMEOUT: Duration = Duration::from_secs(6);
 const VALID_BAUD: [u32; 6] = [9600, 57600, 115200, 230400, 250000, 500000];
+/// Zulässige Verfahrwege (mm) für X/Y/Z und den Extruder.
+const JOG_STEPS: [f64; 4] = [0.1, 1.0, 10.0, 50.0];
+const EXTRUDE_STEP: f64 = 5.0;
+/// Höchste Solltemperaturen der Steuerung (°C).
+const MAX_NOZZLE: f64 = 300.0;
+const MAX_BED: f64 = 120.0;
+/// Extruder nur ab dieser gemessenen Düsentemperatur (°C), sonst schleift der Antrieb am kalten Filament.
+const COLD_EXTRUDE: f64 = 170.0;
+/// Platz in der Befehlswarteschlange: Eine Verfahrbewegung braucht drei Zeilen (G91, G1, G90).
+const QUEUE_LIMIT: usize = 12;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -41,6 +51,80 @@ pub struct SerialSnapshot {
     pub log: Vec<String>,
     pub updated_at_ms: u64,
     pub mode: String,
+    /// Referenzfahrt aller Achsen in dieser Verbindung gesendet (Voraussetzung für das Verfahren).
+    pub homed: bool,
+}
+
+/// Feste Aktionen der Maschinensteuerung (aus der Oberfläche).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(tag = "action", rename_all = "camelCase")]
+pub enum Control {
+    Home { axis: String },
+    Jog { axis: String, distance: f64 },
+    Temperature { heater: String, target: f64 },
+    Cool,
+    MotorsOff,
+    Emergency,
+}
+
+/// G-Code-Zeilen einer Aktion; Fehler, wenn sie nicht zulässig ist. `homed`: Referenzfahrt aller Achsen gesendet;
+/// `nozzle`: gemessene Düsentemperatur.
+pub fn control_lines(control: &Control, homed: bool, nozzle: Option<f64>) -> Result<Vec<String>, String> {
+    let number = |v: f64| { let text = format!("{v:.3}"); text.trim_end_matches('0').trim_end_matches('.').to_owned() };
+    Ok(match control {
+        Control::Home { axis } => match axis.as_str() {
+            "all" => vec!["G28".into()],
+            "X" | "Y" | "Z" => vec![format!("G28 {axis}")],
+            _ => return Err("Unbekannte Achse für die Referenzfahrt".into()),
+        },
+        Control::Jog { axis, distance } => {
+            if !distance.is_finite() || *distance == 0.0 { return Err("Ungültiger Verfahrweg".into()); }
+            let (feed, allowed) = match axis.as_str() {
+                "X" | "Y" => (3000, JOG_STEPS.iter().any(|s| (s - distance.abs()).abs() < 1e-9)),
+                "Z" => (600, JOG_STEPS[..3].iter().any(|s| (s - distance.abs()).abs() < 1e-9)),
+                "E" => (120, (distance.abs() - EXTRUDE_STEP).abs() < 1e-9),
+                _ => return Err("Unbekannte Achse".into()),
+            };
+            if !allowed { return Err("Verfahrweg nicht zulässig (X/Y 0,1–50 mm, Z 0,1–10 mm, Extruder 5 mm)".into()); }
+            if axis == "E" {
+                if !nozzle.is_some_and(|t| t >= COLD_EXTRUDE) { return Err(format!("Extruder erst ab {COLD_EXTRUDE} °C Düsentemperatur")); }
+                vec!["M83".into(), format!("G1 E{} F{feed}", number(*distance)), "M82".into()]
+            } else {
+                if !homed { return Err("Erst Referenzfahrt aller Achsen, dann verfahren".into()); }
+                vec!["G91".into(), format!("G1 {axis}{} F{feed}", number(*distance)), "G90".into()]
+            }
+        }
+        Control::Temperature { heater, target } => {
+            let (code, max) = match heater.as_str() { "nozzle" => ("M104", MAX_NOZZLE), "bed" => ("M140", MAX_BED), _ => return Err("Unbekannte Heizung".into()) };
+            if !target.is_finite() || *target < 0.0 || *target > max { return Err(format!("Solltemperatur muss zwischen 0 und {max} °C liegen")); }
+            vec![format!("{code} S{}", number(target.round()))]
+        }
+        Control::Cool => vec!["M104 S0".into(), "M140 S0".into()],
+        Control::MotorsOff => vec!["M84".into()],
+        Control::Emergency => vec!["M112".into()],
+    })
+}
+
+/// Aktion an den verbundenen Drucker. Not-Aus geht sofort hinaus, alles andere über die Warteschlange.
+pub fn send_control(control: Control) -> Result<(), String> {
+    let guard = locked()?;
+    let session = guard.session.as_ref().ok_or("Kein USB-Drucker verbunden")?;
+    let (homed, nozzle) = {
+        let status = session.status.lock().map_err(|e| e.to_string())?;
+        if !status.connected { return Err("USB-Verbindung wurde unterbrochen".into()); }
+        (status.homed, status.nozzle)
+    };
+    let lines = control_lines(&control, homed, nozzle)?;
+    let message = if control == Control::Emergency { WorkerMessage::Emergency } else { WorkerMessage::Control(lines) };
+    session.sender.send(message).map_err(|_| "USB-Überwachung wurde beendet".to_owned())?;
+    if matches!(&control, Control::Home { axis } if axis == "all") {
+        if let Ok(mut status) = session.status.lock() { status.homed = true; status.mode = "control".into(); }
+    }
+    if matches!(control, Control::MotorsOff | Control::Emergency) {
+        // Ohne Haltestrom oder nach dem Halt kennt die Firmware die Position nicht mehr sicher.
+        if let Ok(mut status) = session.status.lock() { status.homed = false; }
+    }
+    Ok(())
 }
 
 impl SerialSnapshot {
@@ -91,7 +175,7 @@ fn parse_temperature(line: &str, key: &str) -> Option<(f64, Option<f64>)> {
     let first = rest.split_whitespace().next()?;
     let target = rest.get(first.len()..).unwrap_or("")
         .trim_start().strip_prefix('/')
-        .and_then(|r| r.trim_start().split_whitespace().next())
+        .and_then(|r| r.split_whitespace().next())
         .and_then(|v| v.parse::<f64>().ok())
         .filter(|v| v.is_finite());
     Some((current, target))
@@ -106,7 +190,7 @@ fn parse_sd_progress(line: &str) -> Option<f64> {
     Some((current * 100.0 / total).clamp(0.0, 100.0))
 }
 
-enum WorkerMessage { Query(&'static str), Close }
+enum WorkerMessage { Query(&'static str), Control(Vec<String>), Emergency, Close }
 
 struct Session {
     sender: mpsc::Sender<WorkerMessage>,
@@ -213,7 +297,7 @@ pub fn send_query(command: String) -> Result<(), String> {
 
 fn worker(mut device: Box<dyn serialport::SerialPort>, receiver: mpsc::Receiver<WorkerMessage>, status: Arc<Mutex<SerialSnapshot>>) {
     let mut current = Vec::<u8>::with_capacity(200);
-    let mut queued = std::collections::VecDeque::<&'static str>::new();
+    let mut queued = std::collections::VecDeque::<String>::new();
     let mut waiting: Option<Instant> = None;
     let mut last_poll = Instant::now();
     let ready_at = Instant::now() + Duration::from_secs(3);
@@ -224,7 +308,20 @@ fn worker(mut device: Box<dyn serialport::SerialPort>, receiver: mpsc::Receiver<
             match message {
                 WorkerMessage::Close => { disconnected = true; break; }
                 WorkerMessage::Query(s) => {
-                    if queued.len() < 8 { queued.push_back(s); }
+                    if queued.len() < 8 { queued.push_back(s.to_owned()); }
+                }
+                WorkerMessage::Control(lines) => {
+                    // Ganz oder gar nicht: Eine halbe Verfahrbewegung (G91 ohne G90) darf nie entstehen.
+                    if queued.len() + lines.len() <= QUEUE_LIMIT { queued.extend(lines); }
+                    else if let Ok(mut s) = status.lock() { s.note("Warnung: Befehl verworfen, Warteschlange voll".into()); }
+                }
+                WorkerMessage::Emergency => {
+                    queued.clear();
+                    let sent = device.write_all(b"M112\n").and_then(|_| device.flush());
+                    if let Ok(mut s) = status.lock() {
+                        s.note("> M112 (Not-Aus)".into());
+                        if let Err(e) = sent { s.last_error = format!("Not-Aus konnte nicht gesendet werden: {e}"); }
+                    }
                 }
             }
         }
@@ -236,7 +333,7 @@ fn worker(mut device: Box<dyn serialport::SerialPort>, receiver: mpsc::Receiver<
             }
         }
         if Instant::now() >= ready_at && last_poll.elapsed() >= POLL_INTERVAL {
-            if !queued.contains(&"M105") { queued.push_back("M105"); }
+            if !queued.iter().any(|q| q == "M105") && queued.len() < QUEUE_LIMIT { queued.push_back("M105".into()); }
             last_poll = Instant::now();
         }
         if waiting.is_none() && Instant::now() >= ready_at {
@@ -296,6 +393,37 @@ mod tests {
         assert_eq!(parse_sd_progress("SD printing byte 50/200"), Some(25.0));
         assert_eq!(parse_sd_progress("Not SD printing"), None);
         assert_eq!(parse_sd_progress("SD printing byte 0/0"), None);
+    }
+    #[test]
+    fn control_actions_translate_to_fixed_gcode_only() {
+        let lines = |c: Control, homed: bool, nozzle: Option<f64>| control_lines(&c, homed, nozzle);
+        assert_eq!(lines(Control::Home { axis: "all".into() }, false, None).unwrap(), ["G28"]);
+        assert_eq!(lines(Control::Home { axis: "Z".into() }, false, None).unwrap(), ["G28 Z"]);
+        assert!(lines(Control::Home { axis: "X Y".into() }, false, None).is_err());
+        assert_eq!(lines(Control::Jog { axis: "X".into(), distance: -10.0 }, true, None).unwrap(), ["G91", "G1 X-10 F3000", "G90"]);
+        assert_eq!(lines(Control::Jog { axis: "Z".into(), distance: 0.1 }, true, None).unwrap(), ["G91", "G1 Z0.1 F600", "G90"]);
+        assert!(lines(Control::Jog { axis: "X".into(), distance: 10.0 }, false, None).is_err(), "ohne Referenzfahrt");
+        assert!(lines(Control::Jog { axis: "Z".into(), distance: 50.0 }, true, None).is_err(), "Z höchstens 10 mm");
+        assert!(lines(Control::Jog { axis: "X".into(), distance: 7.0 }, true, None).is_err(), "nur feste Schritte");
+        assert!(lines(Control::Jog { axis: "X".into(), distance: f64::NAN }, true, None).is_err());
+        assert!(lines(Control::Jog { axis: "E".into(), distance: 5.0 }, true, Some(150.0)).is_err(), "kalte Düse");
+        assert_eq!(lines(Control::Jog { axis: "E".into(), distance: -5.0 }, false, Some(200.0)).unwrap(), ["M83", "G1 E-5 F120", "M82"]);
+        assert_eq!(lines(Control::Temperature { heater: "nozzle".into(), target: 215.4 }, false, None).unwrap(), ["M104 S215"]);
+        assert_eq!(lines(Control::Temperature { heater: "bed".into(), target: 60.0 }, false, None).unwrap(), ["M140 S60"]);
+        assert!(lines(Control::Temperature { heater: "nozzle".into(), target: 310.0 }, false, None).is_err());
+        assert!(lines(Control::Temperature { heater: "bed".into(), target: -1.0 }, false, None).is_err());
+        assert!(lines(Control::Temperature { heater: "chamber".into(), target: 40.0 }, false, None).is_err());
+        assert_eq!(lines(Control::Cool, false, None).unwrap(), ["M104 S0", "M140 S0"]);
+        assert_eq!(lines(Control::MotorsOff, false, None).unwrap(), ["M84"]);
+        assert_eq!(lines(Control::Emergency, false, None).unwrap(), ["M112"]);
+        // Aus der Oberfläche: nur bekannte Aktionen lassen sich lesen.
+        let parsed: Control = serde_json::from_str(r#"{"action":"jog","axis":"Y","distance":1}"#).unwrap();
+        assert_eq!(parsed, Control::Jog { axis: "Y".into(), distance: 1.0 });
+        assert!(serde_json::from_str::<Control>(r#"{"action":"raw","line":"G1 X0"}"#).is_err());
+    }
+    #[test]
+    fn control_needs_a_connection() {
+        assert!(send_control(Control::Home { axis: "all".into() }).is_err());
     }
     #[test]
     fn no_raw_commands_without_explicit_allowlist() {

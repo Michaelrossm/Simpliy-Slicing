@@ -3,9 +3,13 @@
 import * as THREE from '../vendor/build/three.module.js';
 import {OrbitControls} from '../vendor/addons/controls/OrbitControls.js';
 import {placement, keptPlanes, volumeMesh, insideBed, overlapping} from '../core/geometry.js';
+
+/** Vorschau beim Drehen und Skalieren: die Mitte bleibt am Platz (wie beim Übernehmen). */
+const anchored = (before, after) => after.offset.map((v, a) => (a === 2 ? v : v + (before.min[a] + before.max[a] - after.min[a] - after.max[a]) / 2));
 import {paintedTriangles} from '../core/paint-core.js';
 import {sectionPlaneSpec} from '../core/section.js';
 import {RenderPipeline} from './render-pipeline.js';
+import {BedDecor} from './bed-decor.js';
 import {ToolpathRenderer} from './toolpath-render.js';
 import {meshGeometry, drawnGeometry, overhangColours} from './surface-shading.js';
 
@@ -138,6 +142,8 @@ export class Viewport {
     this.scene.add(this.head);
 
     this.bedGroup = new THREE.Group();
+    this.bedDecor = new BedDecor(() => this.redraw());
+    this.scene.add(this.bedDecor.group);
     this.modelGroup = new THREE.Group();
     this.pathGroup = new THREE.Group();
     this.supportGroup = new THREE.Group();
@@ -230,6 +236,8 @@ export class Viewport {
       this.camera.far = distance + 3000;
       this.camera.updateProjectionMatrix();
       if (this.toolpath) this.toolpath.mesh.material.uniforms.uPixels.value = this.element.clientHeight;
+      // Von unten gesehen würde das Bettmodell die Teile verdecken.
+      if (this.bedDecor) this.bedDecor.group.visible = this.camera.position.z >= 0;
       this.pipeline.render(this.scene, this.camera);
     });
   }
@@ -250,8 +258,7 @@ export class Viewport {
     const major = [];
     for (let x = Math.ceil(minX / 10) * 10; x <= maxX; x += 10) (x % 50 ? minor : major).push(x, minY, 0, x, maxY, 0);
     for (let y = Math.ceil(minY / 10) * 10; y <= maxY; y += 10) (y % 50 ? minor : major).push(minX, y, 0, maxX, y, 0);
-    this.addLines(minor, '#80868c');
-    this.addLines(major, '#656b71');
+    const grid = [this.addLines(minor, '#80868c'), this.addLines(major, '#656b71')];
     const frame = [];
     points.forEach((p, i) => {
       const q = points[(i + 1) % points.length];
@@ -262,13 +269,16 @@ export class Viewport {
     const axes = new THREE.AxesHelper(30);
     axes.position.set(minX, minY, 0.1);
     this.bedGroup.add(axes);
+    this.bedDecor?.setBed(bed, plate, grid);
     this.setView('iso');
   }
 
   addLines(list, color) {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(list, 3));
-    this.bedGroup.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({color})));
+    const lines = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({color}));
+    this.bedGroup.add(lines);
+    return lines;
   }
 
   /** Vorschaubild fuer den G-Code: nur Modelle und Stuetzen, isometrisch eingepasst, transparenter Hintergrund. PNG als Base64. */
@@ -284,7 +294,7 @@ export class Viewport {
     camera.add(new THREE.DirectionalLight(0xffffff, 1.9));
     this.scene.add(camera);
     // Auswahlrahmen und Hilfsobjekte gehoeren nicht ins Bild.
-    const hidden = [this.bedGroup, this.pathGroup, this.ring, this.overlayGroup, this.sectionGroup, this.markGroup, this.head, this.supportPreviewGroup,
+    const hidden = [this.bedGroup, this.bedDecor.group, this.pathGroup, this.ring, this.overlayGroup, this.sectionGroup, this.markGroup, this.head, this.supportPreviewGroup,
       ...this.modelGroup.children.filter(o => o.type === 'Box3Helper')].filter(g => g.visible);
     hidden.forEach(g => { g.visible = false; });
     const background = this.scene.background;
@@ -384,7 +394,7 @@ export class Viewport {
   }
 
   /** @returns Meldungen zur Platzierung */
-  setModels(models, meshes, selectedId, zones = []) {
+  setModels(models, meshes, selectedId, zones = [], marked = []) {
     empty(this.modelGroup);
     this.placed.clear();
     this.selectedId = selectedId;
@@ -467,6 +477,10 @@ export class Viewport {
         }
       }
     });
+    for (const item of shown) {
+      if (item.model.id === selectedId || !marked.includes(item.model.id)) continue;
+      this.modelGroup.add(new THREE.Box3Helper(new THREE.Box3(new THREE.Vector3(...item.box.min), new THREE.Vector3(...item.box.max)), '#4db3ff'));
+    }
     instanceModelCopies(shown, selectedId, this.modelGroup);
     this.modelGroup.updateMatrixWorld(true);
     this.redraw();
@@ -869,7 +883,7 @@ export class Viewport {
 
   supportTargetAt(event,mode) {
     const hit=this.pick(event);
-    const onSupport=['remove','removearea','wipe','edit','editarea','take'].includes(mode)||(mode==='move'&&!this.tool.moving);
+    const onSupport=['remove','removearea','wipe','edit','editarea','take','lock'].includes(mode)||(mode==='move'&&!this.tool.moving);
     const supportHit=onSupport&&this.supportGroup
       ?this.ray(event).intersectObjects(this.supportGroup.children,false)[0]:null;
     const onBed=this.ray(event).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,0,1),0),new THREE.Vector3());
@@ -941,9 +955,7 @@ export class Viewport {
             const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, center);
             const point = this.ray(event).ray.intersectPlane(plane, new THREE.Vector3());
             if (!point) { this.pointer = null; return; }
-            item.holder.updateMatrixWorld(true);
-            const localPivot=center.clone().applyMatrix4(item.holder.matrix.clone().invert());
-            Object.assign(this.pointer, {plane, center, normal, localPivot, previous: point.sub(center).normalize(), angle: 0, ring: object, ringColor: object.material.color.getHex()});
+            Object.assign(this.pointer, {plane, center, normal, previous: point.sub(center).normalize(), angle: 0, ring: object, ringColor: object.material.color.getHex()});
             object.material.color.set('#ffffff');
             this.rotationHint.style.display='block';
           }
@@ -972,7 +984,7 @@ export class Viewport {
           this.pointer.origin = hit.item.box.offset.slice(0, 2);
         }
         if (name === 'rotate') {
-          // S3D-like direct manipulation: horizontal drag rotates around the
+          // Direct manipulation: horizontal drag rotates around the
           // bed's Z axis, vertical drag around X.  Y remains available as the
           // explicit world-axis control in the dock, so it cannot be confused
           // with the screen's vertical direction.
@@ -1007,14 +1019,7 @@ export class Viewport {
         else if(name==='scale') model.scale=values;
         else {model.position=values.slice(0,2); model.bedZ=Math.max(0,values[2]);}
         const box=placement(model,down.item.mesh,this.bed), [a,b,c]=box.rows;
-        let [x,y,z]=box.offset;
-        if(name==='rotate') {
-          const p=down.localPivot, q=down.center;
-          x=q.x-(a[0]*p.x+a[1]*p.y+a[2]*p.z);
-          y=q.y-(b[0]*p.x+b[1]*p.y+b[2]*p.z);
-          z=q.z-(c[0]*p.x+c[1]*p.y+c[2]*p.z);
-          down.placement=[x,y,box.min[2]+z-box.offset[2]];
-        }
+        const [x,y,z]=name==='move'?box.offset:anchored(down.item.box,box);
         down.item.holder.matrix.set(...a,x,...b,y,...c,z,0,0,0,1);
         down.item.holder.matrixWorldNeedsUpdate=true; this.redraw();
       } else if(down?.strokes){
@@ -1048,7 +1053,7 @@ export class Viewport {
         // Keep the preview responsive while the model is being dragged. The
         // persistent workspace is changed once on pointer-up only.
         const rows = placement({...down.hit.item.model, rotation}, down.hit.item.mesh, this.bed);
-        const [a,b,c] = rows.rows, [x,y,z] = rows.offset;
+        const [a,b,c] = rows.rows, [x,y,z] = anchored(down.hit.item.box, rows);
         down.hit.item.holder.matrix.set(...a,x,...b,y,...c,z,0,0,0,1);
         down.hit.item.holder.matrixWorldNeedsUpdate = true;
         this.redraw();
@@ -1071,7 +1076,7 @@ export class Viewport {
       if(down.ring){down.ring.material.color.setHex(down.ringColor);this.rotationHint.style.display='none';this.redraw();}
       const still = Math.hypot(event.clientX - down.x, event.clientY - down.y) < 4;
       const {name} = this.tool;
-      if (down.gizmo && down.values && !still) this.on.gizmo?.(down.item.model.id,name,down.values,down.placement);
+      if (down.gizmo && down.values && !still) this.on.gizmo?.(down.item.model.id,name,down.values);
       else if (down.strokes && name==='supports') this.on.supportWipe?.(down.strokes);
       else if (down.supportTarget && still && name==='supports') this.on.supportPoint?.(down.supportTarget);
       else if (down.supportTarget) return;
@@ -1080,8 +1085,29 @@ export class Viewport {
       else if (down.rotation && !still && name === 'rotate') this.on.rotate?.(down.hit.id, down.rotation);
       else if (still && down.hit && name === 'flat') this.on.face?.(down.hit.id, down.hit.item.mesh.normal(down.hit.triangle));
       else if (still && down.hit && (name === 'text' || name === 'measure')) this.on.pick?.(name, this.describe(down.hit, event));
-      else if (still && down.hit) this.on.select?.(down.hit.id);
+      else if (still && down.hit) this.on.select?.(down.hit.id, {ctrl: event.ctrlKey || event.metaKey, shift: event.shiftKey});
     };
+    // Vorschau: Klick auf eine Druckbahn meldet die Bahn (Zeile im G-Code); Strg+Klick öffnet den Editor an dieser Zeile
+    let previewDown = null;
+    canvas.addEventListener('pointerdown', event => { previewDown = event.button === 0 ? {x: event.clientX, y: event.clientY} : null; }, true);
+    canvas.addEventListener('pointerup', event => {
+      const down = previewDown; previewDown = null;
+      if (!down || this.modelGroup.visible || !this.toolpath || Math.hypot(event.clientX - down.x, event.clientY - down.y) >= 4) return;
+      const hits = [];
+      this.toolpath.raycast(this.ray(event), hits);
+      hits.sort((a, b) => a.distance - b.distance);
+      if (hits[0]) (event.ctrlKey ? this.on.pathEdit : this.on.pathPick)?.(hits[0].index);
+    });
+    // Rechtsklick ohne Ziehen öffnet das Menü; mit Ziehen verschiebt die rechte Taste weiterhin die Ansicht.
+    let rightDown = null;
+    canvas.addEventListener('pointerdown', event => { if (event.button === 2) rightDown = {x: event.clientX, y: event.clientY}; }, true);
+    canvas.addEventListener('contextmenu', event => {
+      event.preventDefault();
+      const moved = rightDown && Math.hypot(event.clientX - rightDown.x, event.clientY - rightDown.y) >= 4;
+      rightDown = null;
+      if (moved || !this.modelGroup.visible) return;
+      this.on.menu?.(this.pick(event)?.id, event.clientX, event.clientY);
+    });
     canvas.addEventListener('pointerup', finish);
     canvas.addEventListener('pointercancel', finish);
     canvas.addEventListener('pointerleave',()=>{this.clearSupportPreview();this.showFlatFace(null)});

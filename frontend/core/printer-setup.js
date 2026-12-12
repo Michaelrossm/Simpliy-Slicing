@@ -37,21 +37,36 @@ export function initialAnswers(entry = null) {
   const x = entry?.x ?? 220, y = entry?.y ?? 220;
   return {
     catalog: entry?.id || '', name: entry ? (entry.model.startsWith(entry.maker) || entry.maker === 'Prusa Research' ? entry.model : `${entry.maker} ${entry.model}`) : '',
-    maker: entry?.maker || '', model: entry?.model || '',
+    maker: entry?.maker || '', model: entry?.model || '', variant: entry?.variant || '', plates: entry?.plates || [], exclude: entry?.exclude || [],
     fw: fw.id, x, y, z: entry?.z ?? 250, nozzle: entry?.nozzle ?? 0.4, nozzles: entry?.nozzles || [], tools: entry?.tools ?? 1,
     shape: entry?.shape || '', shapeSize: entry?.shape ? `${x}x${y}` : '',
     bedKind: roundBed(entry?.shape) ? 'round' : 'rect', originCenter: roundBed(entry?.shape)?.centered ?? true,
     params: entry?.params || {}, paramTools: entry?.tools ?? 1, source: entry?.source || '',
+    firstLayerScripts: entry?.firstLayerScripts || [], nozzleVariants: entry?.nozzleVariants || {}, nozzleBase: {scripts: entry?.scripts || {}, params: entry?.params || {}, process: entry?.process || {}},
     flavor: entry?.flavor || '', scripts: entry?.scripts || {}, process: entry?.process || {}, compat: entry?.compat || null, toolNozzles: entry?.toolNozzles || [], entryNozzle: entry?.nozzle ?? null,
     materials: [], catalogNotes: entry?.notes || [], multiSlot: Boolean(entry?.multiSlot), ackLimited: false,
     host: entry?.host || fw.host, address: '', secret: '', connect: false,
   };
 }
 
+/**
+ * Düse wählen: Der Katalog nennt je weiterer Düsengröße nur die Abweichungen vom Grundprofil (`nozzleVariants`: Skripte, Maschinenwerte, Prozess-Vorgaben
+ * wie Rückzug). Sie werden über die Werte des Grundprofils gelegt; für die Grunddüse gilt das Grundprofil unverändert.
+ */
+export function applyNozzle(a, size) {
+  const variant = a.nozzleVariants?.[Number(size).toFixed(1)] || {};
+  const base = a.nozzleBase || {};
+  a.nozzle = Number(size);
+  a.scripts = {...(base.scripts || {}), ...(variant.scripts || {})};
+  a.params = {...(base.params || {}), ...(variant.params || {})};
+  a.process = {...(base.process || {}), ...(variant.process || {})};
+  return a;
+}
+
 /** Treffer der Suche und des Hersteller-Filters; jedes Wort der Suche muss in Hersteller oder Modell vorkommen. */
 export function filterCatalog(catalog, query = '', maker = '') {
   const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
-  return catalog.filter(c => (!maker || c.maker === maker) && words.every(w => `${c.maker} ${c.model} ${c.source}`.toLowerCase().includes(w)));
+  return catalog.filter(c => !c.disabled && (!maker || c.maker === maker) && words.every(w => `${c.maker} ${c.model} ${c.source}`.toLowerCase().includes(w)));
 }
 
 /** Meldung zum Eingabestand eines Schritts oder '' wenn alles passt. */
@@ -119,12 +134,83 @@ export function printerFromAnswers(a, {makePrinter, base, byKey, taken, names, n
   // Vorgaben des Herstellers für Rückzug und Hub gehören bei Prusa zum Prozess: werden beim Anlegen auf den aktiven Prozess gelegt
   if (Object.keys(a.process || {}).length) printer.process_defaults = structuredClone(a.process);
   if (a.compat) printer.compat = {level: a.compat.level, notes: [...(a.compat.notes || []), ...(a.catalogNotes || [])]};
-  // Freigegebene Materialien: nur die angehakten (keine Auswahl = alle, wie bei jedem Drucker)
+  // Freigegebene Materialien: nur die angehakten (ein neuer Drucker bietet ohne Auswahl keine an)
   printer.materials = [...new Set(a.materials || [])];
   printer.model = String(a.model || '').trim();
   printer.catalog_id = a.catalog || '';
+  if (a.exclude?.length) printer.exclude_areas = structuredClone(a.exclude); // Sperrflächen des Herstellers [minX, minY, maxX, maxY] in mm
+  if (a.plates?.length) printer.plates = structuredClone(a.plates); // Druckplatten des Herstellers (im Druckerprofil bearbeitbar)
+  if (a.firstLayerScripts?.length) { printer.first_layer_scripts = [...a.firstLayerScripts]; printer.first_layer_emulation = true; } // Schichtcode der ersten Schicht nachbilden (Hersteller rufen ihn auf, die Engine nicht)
+  if (Object.keys(a.nozzleVariants || {}).length) printer.nozzle_applied = Number(a.nozzle); // Düse, deren Herstellerwerte im Profil stehen (für den späteren Düsenwechsel)
+  if (a.variant) printer.variant = a.variant; // Herstellerbezeichnung des Modells: wählt beim Laden von Materialien deren druckerspezifische Werte
   printer.manufacturer = String(a.maker || '').trim() || 'Benutzerdefiniert';
   printer.host_type = a.host || fw.host;
   printer.web_url = a.connect ? String(a.address).trim() : '';
   return printer;
+}
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Herstellerwerte (Skripte, Maschinenwerte, Prozess-Vorgaben) eines Katalogeintrags für eine Düsengröße: Grundprofil plus Abweichungen. */
+export function nozzleValues(entry, size) {
+  const variant = (Number(size) === Number(entry.nozzle ?? 0.4) ? null : entry.nozzleVariants?.[Number(size).toFixed(1)]) || {};
+  return {scripts: {...(entry.scripts || {}), ...(variant.scripts || {})}, params: {...(entry.params || {}), ...(variant.params || {})}, process: {...(entry.process || {}), ...(variant.process || {})}};
+}
+
+/** Herstellerwerte eines Materials (Katalog) für Drucker-Variante und Düsengröße. */
+export function materialVarsFor(material, variant, size) {
+  const by = material?.vendor?.byPrinter || {};
+  return {...(material?.vendor?.values || {}), ...(by[variant] || {}), ...(Number(size) !== 0.4 ? by[`${variant} ${size}`] || {} : {})};
+}
+
+/**
+ * Düsenwechsel an einem bestehenden Drucker: alle düsenabhängigen Herstellerwerte auf die neue Düse bringen.
+ * Ein Wert wird nur ersetzt, wenn er noch dem Herstellerwert der bisherigen Düse entspricht; von Hand geänderte Werte bleiben und
+ * werden gemeldet. Betroffen: Skripte und Maschinenwerte des Druckers, Prozess-Vorgaben (Drucker und Prozesse), Herstellerwerte der Materialien.
+ * @param {object} printer Druckerprofil (wird verändert)
+ * @param {object} entry Katalogeintrag des Druckers
+ * @param {number} size neue Düse
+ * @param {{processes?: object[], database?: object[]}} context Prozesse dieses Druckers, Materialdatenbank (cr3d-materials.json)
+ * @returns {{from: number, to: number, updated: string[], kept: string[]}|null} null, wenn nichts zu tun ist
+ */
+export function syncNozzle(printer, entry, size, {processes = [], database = []} = {}) {
+  size = Number(size);
+  const from = Number(printer.nozzle_applied ?? entry?.nozzle ?? 0.4);
+  if (!entry || !Number.isFinite(size) || size <= 0 || from === size) return null;
+  if (!Object.keys(entry.nozzleVariants || {}).length) return null;
+  const was = nozzleValues(entry, from), will = nozzleValues(entry, size);
+  const updated = [], kept = [];
+  const move = (target, key, before, after, label) => {
+    if (same(before, after)) return;
+    if (same(target[key], before)) {
+      if (after === undefined) delete target[key]; else target[key] = structuredClone(after);
+      updated.push(label);
+    } else if (!same(target[key], after)) kept.push(label);
+  };
+  const keys = group => [...new Set([...Object.keys(was[group]), ...Object.keys(will[group])])];
+  printer.settings ??= {};
+  for (const key of keys('scripts')) move(printer.settings, key, was.scripts[key], will.scripts[key], `Skript ${key}`);
+  for (const key of keys('params')) move(printer.settings, key, was.params[key], will.params[key], `Maschinenwert ${key}`);
+  printer.process_defaults ??= {};
+  for (const key of keys('process')) {
+    move(printer.process_defaults, key, was.process[key], will.process[key], `Vorgabe ${key}`);
+    for (const proc of processes) if (proc.values) { // Prozesse übernehmen die Vorgaben beim Anlegen: dieselbe Regel
+      const label = `Prozess „${proc.name || proc.id}“: ${key}`;
+      const before = proc.values[key];
+      move(proc.values, key, was.process[key], will.process[key], label);
+      if (proc.values[key] !== before) (proc.origins ??= {})[key] = `Hersteller: Düse ${size}`;
+    }
+  }
+  // Druckerwert der Düse selbst: Prozesse, die noch die alte Düse tragen, folgen
+  for (const proc of processes) if (proc.values && Number(proc.values.nozzle_diameter) === from) { proc.values.nozzle_diameter = size; (proc.origins ??= {}).nozzle_diameter = `Hersteller: Düse ${size}`; }
+  printer.settings.nozzle_diameter = size;
+  // Materialien aus der Materialdatenbank: Herstellerwerte der Düsenvariante
+  for (const material of printer.material_profiles || []) {
+    const source = database.find(m => m.id === material.id);
+    if (!source?.vendor || !material.vars) continue;
+    const before = materialVarsFor(source, printer.variant, from), after = materialVarsFor(source, printer.variant, size);
+    for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) move(material.vars, key, before[key], after[key], `Material „${material.name}“: ${key}`);
+  }
+  printer.nozzle_applied = size;
+  return {from, to: size, updated, kept};
 }

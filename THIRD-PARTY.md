@@ -8,10 +8,7 @@
   `src-tauri/src/project.rs` das 3MF-Projektformat. Beides entstand anhand des Quellcodes.
 - Die Engine selbst läuft unverändert als externer Prozess.
 
-**Vor einer Weitergabe von Simpliy zu klären:** `Cargo.toml` nennt MIT. Übernommene Texte und am
-Quellcode orientierte Formate können AGPL-Pflichten auslösen. Für die private Nutzung ist das
-unkritisch. Für eine Veröffentlichung entweder unter AGPL-3.0 stellen oder die Texte ersetzen und
-die Formatmodule rechtlich prüfen lassen.
+Simpliy steht unter AGPL-3.0-or-later (siehe `LICENSE`) und ist damit mit diesen AGPL-Quellen verträglich.
 
 ## three.js (MIT)
 
@@ -21,3 +18,8 @@ die Formatmodule rechtlich prüfen lassen.
 
 `frontend/vendor/opentype/`, unverändert aus dem npm-Paket; enthält tiny-inflate (MIT).
 Schriften werden von Windows gelesen und nicht mitgeliefert. Für geprägten Text gilt die Lizenz der Schrift.
+
+## Druckplattentexturen und Bettmodelle
+
+Simpliy liefert keine Herstellergrafiken mit. Die Ansicht liest sie zur Laufzeit aus der vom Nutzer installierten PrusaSlicer-Engine
+(`resources/presets`) bzw. aus Dateien, die im Druckerprofil angegeben sind. Namen und Logos gehören den jeweiligen Herstellern.

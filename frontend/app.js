@@ -1,23 +1,38 @@
 import {sectionRange, clampSectionPosition} from './core/section.js';
 import {visibleProcesses} from './core/process-utils.js';
-import {Viewport} from './ui/viewport.js';
+import {Viewport, ROLE_COLOURS as PREVIEW_ROLE_COLOURS} from './ui/viewport.js';
 import {readPacket, readMesh} from './core/native.js';
 import {readPreview} from './core/preview-data.js';
 import {PLACE} from './core/settings-layout.js';
 import {applyEngineTexts} from './core/option-labels.js';
 import {getLanguagePreference, getLanguage, setLanguagePreference, translateDOM, watchTranslations} from './ui/i18n.js';
 import {createSerialPanel} from './ui/serial-panel.js'; // --simpliy-usb-monitor-alpha2
-import {getThemePreference,setThemePreference,applyTheme,watchSystemTheme} from './ui/themes.js';
+import {createFirmwarePanel} from './ui/firmware-panel.js';
+import {createPluginPanel} from './ui/plugin-panel.js';
+import {marked,pick,withGroups} from './core/selection.js';
+import {prusaEntry,bedDifference,applyBed} from './core/bed-match.js';
+import {createNozzleValues} from './actions/nozzle-values.js';
+import {showMenu,closeMenu,menuContains,menuOpen} from './ui/context-menu.js';
+import {createFileWatch} from './actions/file-watch.js';
+import {getThemePreference,setThemePreference,applyTheme,watchSystemTheme,resolvedTheme} from './ui/themes.js';
+import {mountSimpliyTooltips} from './tooltips/integration.js';
 import {baseValues, compileConfig, display, convert} from './core/engine-config.js';
 import {renderColorDialog} from './ui/color-dialog.js';
 import {setAppearance} from './core/filament-appearance.js';
-import {esc, renderProcessDialog, renderSearchResults} from './ui/process-dialog.js';
-import {renderDock, renderRail, renderQuickbar, renderSidebar, renderPreviewControls, paintStates, PREVIEW_METRICS} from './ui/workbench.js';
+import {esc, renderProcessDialog, renderSearchResults, settingState} from './ui/process-dialog.js';
+import {renderDock, renderRail, renderQuickbar, renderSidebar, renderPreviewControls, paintStates, PREVIEW_METRICS, ROLE_NAMES} from './ui/workbench.js';
+import {featureStats, parseDuration, shortDuration} from './core/feature-stats.js';
 import {createModelActions} from './core/model-actions.js';
 import {libraryValues, effectiveBed, buildJob, fansAndTemps} from './core/print-job.js';
 import {placement} from './core/geometry.js';
+import {parseAreas,parsePlates} from './core/printer-extras.js';
+import {activeRules} from './core/vendor-rules.js';
+import {withPlateBedTemperature} from './core/material-variables.js';
+import {syncNozzle} from './core/printer-setup.js';
 import {SUPPORT_MODES} from './ui/support-panel.js';
 import {supportCount, quickSupports} from './core/support-plate.js';
+import {materialWarning,settingProblem,namedProblem,overhangArea,overhangWarning,OVERHANG_AREA,BLOCK_ADVICE} from './core/advice.js';
+import {profileHints} from './core/profile-check.js';
 let quickCache=null;
 import {createSupportClient} from './core/support-client.js';
 import {PaintMesh} from './core/paint-core.js';
@@ -28,6 +43,9 @@ import * as P from './core/profiles.js';
 import {createColorActions} from './actions/colors.js';
 import {createOffsetActions} from './actions/offsets.js';
 import {createZoneActions} from './actions/zones.js';
+import {createSliceSelectActions} from './actions/slice-select.js';
+import {createGcodeEditorActions} from './actions/gcode-editor.js';
+import {candidatesOf, defaultChoice, applyChoice, headOf} from './core/slice-selection.js';
 import {createAssignmentActions} from './actions/model-assignment.js';
 import {createFavoriteActions} from './actions/favorites.js';
 import {createProcessResetActions} from './actions/process-reset.js';
@@ -41,6 +59,9 @@ import {createProfileEditorActions} from './actions/profile-editor.js';
 import {createLibraryActions} from './actions/library.js';
 import {createWizardActions,needsFirstRun} from './actions/wizard.js';
 import {createCr3dActions} from './actions/cr3d.js';
+import {createExpertRulesActions} from './actions/expert-rules.js';
+import {createPrinterScriptsActions} from './actions/printer-scripts.js';
+import {SCRIPT_KEY_LIST} from './core/printer-scripts.js';
 import * as ML from './core/material-list.js';
 import {shell} from './ui/dialog-shell.js';
 import {renderHelp, renderEngine, fmtMB} from './ui/help-dialog.js';
@@ -58,6 +79,14 @@ const id=(p='id')=>`${p}-${Array.from(globalThis.crypto.getRandomValues(new Uint
 const clone=(o)=>structuredClone(o);
 const invoke=(name,args)=>window.__TAURI__.core.invoke(name,args);
 const serialPanel=createSerialPanel({invoke,rerender:()=>render(),visible:()=>modal==='serial'});
+const pluginPanel=createPluginPanel({invoke,rerender:()=>render(),confirm:(text,opts)=>confirmRemove(text,opts),preview:()=>preview,applyTemplate:template=>features.applyCalibrationTemplate(template),addMaterial:material=>addPluginMaterial(material)});
+/** Vorschlag einer Erweiterung als gewöhnliches eigenes Material anlegen; es bleibt auch ohne die Erweiterung erhalten. */
+function addPluginMaterial(material){
+  const taken=new Set(state.filaments.map(m=>m.id));let n=1;while(taken.has(`material-plugin-${n}`))n++;
+  state.filaments.push({id:`material-plugin-${n}`,name:material.name,manufacturer:material.manufacturer||'',type:material.type||'',colour:'',settings:structuredClone(material.settings)});
+  update();return `Material „${material.name}“ angelegt. Beim Drucker unter „Drucker verwalten“ freigeben.`;
+}
+const firmwarePanel=createFirmwarePanel({invoke,rerender:()=>render(),confirm:(text,opts)=>confirmRemove(text,opts),tools:()=>(state.ui.flash_tools??={}),save:()=>markSave()});
 const DRAFT_ID='s3d-mk3s-reprapt-entwurf';
 
 // Arbeitsbereich
@@ -109,7 +138,7 @@ const actionEnv={
   selectedLibraryPrinter:()=>libraryActions.view.printerEdit||state.active_printer_id,
   shell:(...a)=>shell(...a),activeProcess:()=>activeProcess(),visibleProcesses:list=>visibleProcesses(list),
   invalidateBase:()=>{baseKey=''},byId:id=>document.getElementById(id),
-  setJobStatus:v=>setJobStatus(v),resetEngine:()=>{baseKey='';prusaPrinters=[];prusaProfiles=[]},resetUpdateInfo:()=>{updateInfo=null},
+  resetEngine:()=>{baseKey='';prusaPrinters=[];prusaProfiles=[]},resetUpdateInfo:()=>{updateInfo=null},
   // --- fuer die Aktions-Module (vormals im grossen Schalter)
   $:(...a)=>$(...a),
   absorbOverrides:(...a)=>absorbOverrides(...a),
@@ -125,6 +154,7 @@ const actionEnv={
   get autoMenu(){return autoConfigActions.view.autoMenu},set autoMenu(v){autoConfigActions.view.autoMenu=v},
   autoPickPrusa:(...a)=>autoPickPrusa(...a),
   get baseFlat(){return baseFlat},
+  retryBase:async()=>{baseKey='';await loadBase();return baseError},
   get baseKey(){return baseKey},set baseKey(v){baseKey=v},
   category:(...a)=>category(...a),
   catName:(...a)=>catName(...a),
@@ -159,6 +189,7 @@ const actionEnv={
   get legal(){return legal},set legal(v){legal=v},
   loadEnginePrinters:(...a)=>loadEnginePrinters(...a),
   loadPreview:(...a)=>loadPreview(...a),
+  openGcodeFile:()=>openGcodeFile(),
   mainProcess:(...a)=>mainProcess(...a),
   makeProfile:(...a)=>makeProfile(...a),
   markSave:(...a)=>markSave(...a),
@@ -201,6 +232,17 @@ const colors=createColorActions(actionEnv);
 const {materialOf,colorsOf,activeColorOf,editColors,colorOptions}=colors;
 const offsets=createOffsetActions(actionEnv);
 const zones=createZoneActions(actionEnv);
+const sliceSelect=createSliceSelectActions(actionEnv);
+const gcodeEditor=createGcodeEditorActions({
+  invoke:(...a)=>invoke(...a),notify:(...a)=>notify(...a),confirmRemove:(...a)=>confirmRemove(...a),
+  openModal:name=>openModal(name),closeModal:()=>closeModal(),render:()=>render(),
+  // Quelle: die geöffnete Datei, sonst das letzte Slice-Ergebnis der Platte (ASCII-Vorschau)
+  sourcePath:()=>previewExternal&&externalGcodePath?externalGcodePath:(features.outputs.get(state.ui.active_plate)?.previewPath||features.outputs.get(state.ui.active_plate)?.path||''),
+  showPreview:(packet,label)=>{preview=readPreview(readPacket(packet));previewExternal=true;previewPath=label;previewStamp='';stopPlayback();Object.assign(previewView,{layer:preview.layers.length-1,minLayer:0,role:'all',move:null});previewMode=true;setJobStatus('Analyse: '+preview.layers.length+' Schichten (bearbeiteter G-Code, nicht gespeichert)')},
+  lineToOpen:()=>{const line=pickedGcodeLine;pickedGcodeLine=0;return line||undefined},
+  showPathAtLine:line=>showPathAtLine(line),
+  suggestedName:source=>String(source||'G-Code').split(/[\\/]/).pop().replace(/\.[^.]+$/,'')+'_bearbeitet',
+});
 const assignment=createAssignmentActions(actionEnv);
 const favorites=createFavoriteActions(actionEnv);
 const processReset=createProcessResetActions(actionEnv);
@@ -214,15 +256,18 @@ const profileEditorActions=createProfileEditorActions(actionEnv);
 const libraryActions=createLibraryActions(actionEnv);
 const wizard=createWizardActions(actionEnv);
 const cr3d=createCr3dActions(actionEnv);
+const expertRules=createExpertRulesActions(actionEnv);
+const printerScripts=createPrinterScriptsActions(actionEnv);
 const fieldChanges=createFieldChangeActions(actionEnv);
 const engineUpdate=createEngineUpdateActions(actionEnv);
 /** Aktionsname -> Funktion({proc, el}). Was hier steht, steht nicht mehr im grossen Schalter von handleAction. */
-const actionTable={...offsets.actions,...colors.actions,...zones.actions,...assignment.actions,...favorites.actions,...processReset.actions,...engineUpdate.actions,...navigationActions.actions,...jobActions.actions,...toolListsActions.actions,...processOpsActions.actions,...configFilesActions.actions,...autoConfigActions.actions,...profileEditorActions.actions,...libraryActions.actions,...wizard.actions,...cr3d.actions};
+const nozzleValues=createNozzleValues({processes:()=>state.processes,ui:()=>state.ui,printerOf:proc=>printerOf(proc),proc:()=>activeProcess(),values:proc=>proc.values?resolve(processProfile(proc),proc).values:{},catalog:()=>catalogEntriesSync,defaults:()=>nozzleDefaults,presets:()=>(state.presets||[]).filter(p=>p.kind==='nozzle'),materialTemp:proc=>{const t=autoList('material',proc).find(m=>m.id===proc?.material_id)?.settings?.temperature;return Number(Array.isArray(t)?t[0]:t)||0},render:()=>render(),update:()=>update(),notify:(...a)=>notify(...a)});
+const actionTable={...offsets.actions,...colors.actions,...zones.actions,...sliceSelect.actions,...gcodeEditor.actions,...assignment.actions,...favorites.actions,...processReset.actions,...engineUpdate.actions,...navigationActions.actions,...jobActions.actions,...toolListsActions.actions,...processOpsActions.actions,...configFilesActions.actions,...autoConfigActions.actions,...profileEditorActions.actions,...libraryActions.actions,...wizard.actions,...cr3d.actions,...expertRules.actions,...printerScripts.actions,...nozzleValues.actions};
 /** Feldname (data-field) -> Funktion({el, proc, bundle}); true = Ereignis erledigt, sonst folgt update(). */
 const fieldTable={...fieldChanges.actions,...engineUpdate.fields};
 /** Aenderungs-Ereignisse der Module (liefern true, wenn sie das Ereignis behandelt haben). */
 const earlyChange=[assignment.change];
-const lateChange=[colors.change,zones.change,offsets.change];
+const lateChange=[colors.change,zones.change,sliceSelect.change,offsets.change];
 function autoList(cat,proc){
   if(cat==='material')return [...(printerOf(proc)?.material_profiles||[]),...state.filaments,...pendingOf(proc,'material')].filter((m,i,a)=>a.findIndex(x=>x.id===m.id)===i);
   if(cat==='quality')return [...(printerOf(proc)?.qualities||[]),...pendingOf(proc,'quality')];
@@ -288,7 +333,7 @@ function newAutoOption(proc,cat,name){
 let jobStatus='Bereit',jobRunning=false,prusaPrinters=[],prusaProfiles=[];
 let baseConfig=null,baseFlat=null,baseKey='',baseError='',baseLoading=null;
 // Modelle und Ansicht
-let viewport=null,viewWarnings=[],modelsKey='',preview=null,previewMode=false,previewPath='',previewStamp='';
+let viewport=null,viewWarnings=[],modelsKey='',preview=null,previewMode=false,previewPath='',previewStamp='',previewExternal=false,externalGcodePath='',pickedGcodeLine=0;
 const previews=new Map();
 const previewView={layer:0,minLayer:0,metric:'type',move:null,playing:false,rate:4,single:false,travel:false,role:'all'};
 const meshes=new Map(),meshErrors=new Map(),meshLoading=new Set();
@@ -398,6 +443,34 @@ function resolveLegacy(bundle,proc){
 
 // A single parameter editor: every field is edited in the normal settings tab.
 // Auto-Configure options are sparse patches, not independent parameter copies.
+/** Felder, deren Schichtcode für die erste Schicht nachgebildet wird (Druckerprofil, Standard: an, wenn der Katalog sie nennt). */
+function firstLayerFields(printer){return printer&&printer.first_layer_emulation!==false?(printer.first_layer_scripts||[]):[]}
+let catalogCache=null;
+let catalogEntriesSync=[];
+const catalogData=()=>catalogCache??=Promise.all([fetch('./printer-catalog.json').then(r=>r.json()).catch(()=>[]),fetch('./cr3d-materials.json').then(r=>r.json()).catch(()=>[])]);
+/** Drucker, die vor dieser Funktion angelegt wurden: Katalogvorgaben für die erste Schicht und die Düse nachtragen (nur wenn noch nicht gesetzt). */
+async function catalogDefaults(printer){
+  if(!printer?.catalog_id||printer.first_layer_scripts!==undefined)return;
+  const [catalog]=await catalogData();const entry=catalog.find(e=>e.id===printer.catalog_id);
+  if(entry?.firstLayerScripts?.length){printer.first_layer_scripts=[...entry.firstLayerScripts];printer.first_layer_emulation??=true}else printer.first_layer_scripts=[];
+}
+/**
+ * Nachträglicher Düsenwechsel: Hat ein Prozess eine andere Düse als die, deren Herstellerwerte im Druckerprofil stehen, werden Skripte, Maschinenwerte,
+ * Rückzug und Materialwerte auf die neue Düse gebracht; Handänderungen bleiben. Läuft nach OK im Prozessdialog und vor jedem Slicen
+ * (der Dialog arbeitet auf einem Schnappschuss, „Abbrechen“ stellt Prozesse zurück: Drucker werden erst bei bestätigter Änderung angepasst).
+ */
+async function reconcileNozzles(){
+  const done=new Set();
+  for(const proc of state.processes||[]){
+    const printer=proc.values&&printerOf(proc);const size=Number(proc.values?.nozzle_diameter);
+    if(!printer?.catalog_id||!(size>0)||done.has(printer.id))continue;
+    const [catalog,database]=await catalogData();const entry=catalog.find(e=>e.id===printer.catalog_id);if(!entry)continue;
+    const result=syncNozzle(printer,entry,size,{processes:(state.processes||[]).filter(p=>printerOf(p)?.id===printer.id),database});
+    if(!result)continue;
+    done.add(printer.id);update();
+    notify(`Düse ${result.from} → ${result.to} mm: ${result.updated.length} Herstellerwerte aktualisiert${result.kept.length?`, ${result.kept.length} von Hand geänderte bleiben (${result.kept.slice(0,3).join(', ')}${result.kept.length>3?' …':''})`:''}.`);
+  }
+}
 function selectedTargetForKey(bundle,proc,key){
  if(settingEditTarget!=='smart')return settingEditTarget;
  if(Object.hasOwn(proc?.overrides||{},key))return 'process';
@@ -407,6 +480,8 @@ function selectedTargetForKey(bundle,proc,key){
  return 'base';
 }
 function writeSetting(key,value,proc=activeProcess(),bundle=processProfile(proc)){
+ // Skripte (Start-, End-, Schicht-G-Code …) gehören zum Drucker: im Prozessdialog bearbeitet, im Druckerprofil gespeichert (nicht im Prozess, damit sie nicht für jeden Drucker gelten)
+ if(proc?.values&&(SCRIPT_KEY_LIST.includes(key)||catalogByKey.get(key)?.box==='printer')){const pr=printerOf(proc);if(pr){(pr.settings??={})[key]=value;delete proc.values[key];if(proc.origins)delete proc.origins[key];update();return}}
  if(proc?.values){P.setValue(proc,key,value);update();return}
  const target=selectedTargetForKey(bundle,proc,key);
  if(target==='process'){
@@ -654,6 +729,8 @@ function loadBase(){
       baseFlat=baseValues(config);
       await maybeMigrate();
       await upgradeLayerHeights();
+      if(!(state.nozzle_scheme>=1)){if(window.__TAURI__)await invoke('backup_workspace').catch(()=>{});}
+      if(P.ensureNozzleAuto(state)){update();notify('Auto-Konfiguration „Düsendurchmesser“ eingerichtet (0,25 bis 1 mm). Sie steuert nur den Düsendurchmesser; Prozesswerte bleiben unverändert.')}
       // Neu uebernommener Prusa-Drucker: alle Druckerwerte jetzt aus dem Geruest, danach gehoeren sie Simpliy.
       const fresh=state.profile_schema>=P.SCHEMA&&printerOf(mainProcess());
       if(fresh?.needs_settings){fresh.settings=P.pick(baseFlat,catalogByKey,['printer']);fresh.qualities=P.defaultQualities(baseFlat);delete fresh.needs_settings;update()}
@@ -671,16 +748,206 @@ async function loadMesh(path){
   if(!path||meshes.has(path)||meshLoading.has(path)||!window.__TAURI__||!state.engine_path)return;
   meshLoading.add(path);
   try{
+    const [stamp]=await fileStamps([path]);
     const data=await invoke('load_mesh',{enginePath:state.engine_path,path});
     const mesh=readMesh(data,PaintMesh);
     meshes.set(path,mesh);
     meshErrors.delete(path);
+    fileWatch.remember(path,stamp);
   }catch(e){
     meshErrors.set(path,String(e));
   }
   meshLoading.delete(path);
   scheduleRender();
 }
+
+const fileStamps=async paths=>{const found=await invoke('file_stamps',{paths}).catch(()=>null);return Array.isArray(found)?found:[]};
+const watchedPaths=list=>[...new Set(list.flatMap(m=>m.original_path?[m.path,m.original_path]:[m.path]))];
+/** Beim Start: Stand der Originaldateien reparierter Modelle, auch wenn sie bei geschlossenem Programm geändert wurden. */
+async function watchOriginals(){
+  const derived=state.models.filter(m=>m.original_path);
+  const now=await fileStamps(derived.map(m=>m.original_path));
+  derived.forEach((m,i)=>{m.original_stamp??=now[i]||undefined;fileWatch.baseline(m.original_path,m.original_stamp)});
+}
+/** Die Originaldatei eines reparierten Modells wurde geändert: neu lesen und die Reparatur wiederholen. */
+async function rederive(path,mesh){
+  const list=state.models.filter(m=>m.original_path===path);
+  if(!list.length)return false;
+  const [stamp]=await fileStamps([path]);
+  const next=new Map();
+  for(const model of list){
+    if(model.derived==='holes'){next.set(model,path);continue}
+    const tolerance=model.repair_tolerance||0.001;
+    const answer=await invoke('repair_mesh',{enginePath:state.engine_path,path,tolerance,save:true});
+    if(answer.changed){await loadMesh(answer.path);if(!meshes.has(answer.path))throw Error(meshErrors.get(answer.path)||'Repariertes Netz fehlt');next.set(model,answer.path)}
+    else next.set(model,path);
+  }
+  let holes=false;
+  for(const [model,target] of next){
+    holes||=model.derived==='holes';
+    model.path=target;
+    if(target===path)for(const key of ['original_path','original_stamp','derived','repair_tolerance'])delete model[key];
+    else model.original_stamp=stamp;
+    delete model.paint;
+    model.signature=meshes.get(target)?.signature??mesh.signature;
+    model.revision=(model.revision||0)+1;
+  }
+  if(holes)notify('Neu geladen ohne Bohrungsaufmaß. Es kann unter „Netz“ erneut angewendet werden.');
+  return true;
+}
+/** Geänderte Datei neu laden. Bei einem Fehler bleibt das bisherige Netz sichtbar. */
+async function reloadMesh(path){
+  try{
+    const mesh=readMesh(await invoke('load_mesh',{enginePath:state.engine_path,path}),PaintMesh);
+    meshes.set(path,mesh);meshErrors.delete(path);
+    let unpainted=false;
+    for(const model of state.models){
+      if(model.path!==path)continue;
+      // Die Bemalung hängt an den Dreiecken der alten Datei.
+      if(model.paint&&model.signature!==mesh.signature){unpainted||=Object.values(model.paint).some(l=>Object.keys(l).length);delete model.paint}
+      model.signature=mesh.signature;
+      model.revision=(model.revision||0)+1; // Vorschau und Ansicht gelten als veraltet
+    }
+    await rederive(path,mesh);
+    previewMode=false;modelsKey='';update();
+    setJobStatus(`Neu geladen: ${path.split(/[\\/]/).pop()}`);
+    if(unpainted)notify('Die Geometrie hat sich geändert: Die Bemalung dieses Modells wurde entfernt.');
+    return true;
+  }catch(e){
+    notify(`Neu laden fehlgeschlagen, das bisherige Modell bleibt: ${e}`,true);
+    return false;
+  }
+}
+const fileWatch=createFileWatch({stamps:fileStamps,confirm:(text,opts)=>confirmRemove(text,opts),reload:reloadMesh,busy:()=>jobRunning||!!appDialog||!!modal||pointerDown,notify:(...a)=>notify(...a)});
+
+// ---- Mehrfachauswahl, Zwischenablage und Rechtsklickmenü -----------------------------------------------------------
+const modelMarks=new Set(),processMarks=new Set();
+let listFocus='model',modelClipboard=[];
+const markedModels=()=>{const list=plateModels(state);return withGroups(marked(modelMarks,state.ui.selected_model_id,list.map(m=>m.id)),list)};
+const markedProcesses=()=>marked(processMarks,activeProcess()?.id,visibleProcesses(state.processes).map(p=>p.id));
+function selectModel(key,mods={}){
+  listFocus='model';
+  state.ui.selected_model_id=pick(modelMarks,state.ui.selected_model_id,plateModels(state).map(m=>m.id),key,mods);
+  toolOptions.cutHeight=null;update();
+}
+function selectProcess(key,mods={}){
+  listFocus='process';
+  state.active_process_id=pick(processMarks,activeProcess()?.id,visibleProcesses(state.processes).map(p=>p.id),key,mods);
+  update();
+}
+function selectAll(kind){
+  const ids=kind==='process'?visibleProcesses(state.processes).map(p=>p.id):plateModels(state).map(m=>m.id);
+  const set=kind==='process'?processMarks:modelMarks;
+  set.clear();ids.forEach(x=>set.add(x));
+  if(kind==='process'){if(!set.has(state.active_process_id))state.active_process_id=ids[0]}else if(!set.has(state.ui.selected_model_id))state.ui.selected_model_id=ids[0]||'';
+  update();
+}
+function removeModels(){if(models.removeMany(markedModels())){modelMarks.clear();update()}}
+function copyModels(){const ids=markedModels();modelClipboard=structuredClone(plateModels(state).filter(m=>ids.includes(m.id)));if(modelClipboard.length)setJobStatus(`${modelClipboard.length} Modell(e) kopiert`)}
+function markModels(ids){modelMarks.clear();ids.forEach(x=>modelMarks.add(x))}
+function pasteModels(){const made=models.insert(modelClipboard);if(made.length){markModels(made);update()}}
+function duplicateModels(){const ids=markedModels();const made=models.insert(plateModels(state).filter(m=>ids.includes(m.id)));if(made.length){markModels(made);update()}}
+function groupModels(on){const ids=markedModels();if(on?models.group(ids):models.ungroup(ids)){markModels(ids);update()}}
+async function renameModel(){
+  const model=selectedModel();if(!model)return;
+  const name=await askName('Modell umbenennen',model.name);
+  if(models.rename(model.id,name))update();
+}
+async function reloadSelectedModel(){
+  const model=selectedModel();if(!model?.path)return;
+  const [stamp]=await fileStamps([model.path]);
+  if(await reloadMesh(model.path))fileWatch.remember(model.path,stamp);
+}
+function meshProperties(){
+  const model=selectedModel(),mesh=model&&meshes.get(model.path);if(!mesh)return;
+  const size=placement(model,mesh,currentBed()).size.map(v=>v.toFixed(2)).join(' × ');
+  openAppDialog({kind:'confirm',title:'Netzeigenschaften',message:`${model.name}\nDatei: ${model.path}\nGröße auf dem Bett: ${size} mm\nDreiecke: ${mesh.indices.length/3}\nPunkte: ${mesh.vertices.length/3}`,ok:'Schließen',cancel:'Zurück'});
+}
+async function deleteProcesses(){
+  const ids=markedProcesses(),all=visibleProcesses(state.processes);
+  if(ids.length<2)return false;
+  if(ids.length>=all.length){notify('Mindestens ein Prozess muss bleiben.',true);return true}
+  const names=all.filter(p=>ids.includes(p.id)).map(p=>`„${p.name}“`).join(', ');
+  if(!await confirmRemove(`${ids.length} Prozesse löschen?\n${names}`))return true;
+  state.processes=state.processes.filter(p=>!ids.includes(p.id));
+  for(const m of state.models){
+    if(ids.includes(m.process))delete m.process;
+    if(m.zone_processes){m.zone_processes=m.zone_processes.filter(x=>!ids.includes(x));if(!m.zone_processes.length)delete m.zone_processes}
+  }
+  state.active_process_id=visibleProcesses(state.processes)[0].id;processMarks.clear();update();return true;
+}
+function duplicateProcesses(){
+  const ids=markedProcesses();if(ids.length<2)return false;
+  const made=state.processes.filter(p=>ids.includes(p.id)).map(p=>{const twin={...structuredClone(p),id:id('proc'),name:`${p.name} – Kopie`};delete twin.library_id;return twin});
+  state.processes.push(...made);processMarks.clear();made.forEach(p=>processMarks.add(p.id));state.active_process_id=made.at(-1).id;update();
+  notify(`${made.length} Kopien angelegt. Sie sind unabhängig von den Originalen.`);return true;
+}
+function modelMenu(key,x,y){
+  if(!state||previewMode||modal||appDialog)return;
+  listFocus='model';
+  if(key&&!markedModels().includes(key))selectModel(key);
+  const ids=key?markedModels():[],one=ids.length===1,some=ids.length>0,grouped=plateModels(state).some(m=>ids.includes(m.id)&&m.group);
+  const paste={label:'Einfügen',key:'Strg+V',disabled:!modelClipboard.length,run:pasteModels};
+  if(!some)return showMenu(x,y,[paste,{label:'Modell importieren …',run:()=>importModels()},null,{label:'Alle markieren',key:'Strg+A',disabled:!plateModels(state).length,run:()=>selectAll('model')},{label:'Alle anordnen',disabled:!plateModels(state).length,run:()=>handleAction('arrange-models',{dataset:{}})}]);
+  showMenu(x,y,[
+    {label:'Modell umbenennen …',disabled:!one,run:renameModel},
+    {label:'Kopieren',key:'Strg+C',run:copyModels},
+    paste,
+    {label:'Duplizieren',run:duplicateModels},
+    {label:'Entfernen',key:'Entf',run:removeModels},
+    null,
+    {label:'Gruppieren',key:'Strg+G',disabled:ids.length<2,run:()=>groupModels(true)},
+    {label:'Gruppierung auflösen',key:'Strg+Umschalt+G',disabled:!grouped,run:()=>groupModels(false)},
+    null,
+    {label:'Modelltyp ändern …',disabled:!one||!typeTargets().length,run:()=>typeMenu(x,y)},
+    {label:'Datei neu laden',disabled:!one,run:reloadSelectedModel},
+    {label:'Netz prüfen und reparieren',disabled:!one,run:()=>{if(!(state.ui.dock_open&&state.ui.tool==='repair'))handleAction('select-tool',{dataset:{tool:'repair'}})}},
+    {label:'Netzeigenschaften …',disabled:!one||!meshes.has(selectedModel()?.path),run:meshProperties},
+  ]);
+}
+/** Andere Teile der Platte, überlappende zuerst. */
+function typeTargets(){
+  const model=selectedModel();
+  if(!model||!meshes.has(model.path))return [];
+  const bed=currentBed(),own=placement(model,meshes.get(model.path),bed);
+  const touches=m=>{const b=placement(m,meshes.get(m.path),bed);return [0,1,2].every(a=>b.min[a]<own.max[a]&&own.min[a]<b.max[a])};
+  return plateModels(state).filter(m=>m!==model&&meshes.has(m.path)).map(m=>({model:m,touches:touches(m)})).sort((a,b)=>b.touches-a.touches);
+}
+function typeMenu(x,y){
+  const model=selectedModel();
+  const apply=(kind,target)=>{if(models.changeType(model.id,target.id,kind)){modelMarks.clear();state.ui.dock_open=true;state.ui.tool='volumes';update()}};
+  showMenu(x,y,[['ParameterModifier','Parameter-Modifikator'],['NegativeVolume','Negativvolumen'],['SupportEnforcer','Stützen erzwingen'],['SupportBlocker','Stützen blockieren'],['ModelPart','Zusätzliches Teil']].map(([kind,label])=>({label,run:()=>{
+    const targets=typeTargets();
+    if(targets.length===1)return apply(kind,targets[0].model);
+    showMenu(x,y,targets.map(t=>({label:`${label} für „${t.model.name}“`,key:t.touches?'überlappt':'',run:()=>apply(kind,t.model)})));
+  }})));
+}
+function processMenu(key,x,y){
+  listFocus='process';
+  if(!markedProcesses().includes(key))selectProcess(key);
+  const many=markedProcesses().length>1;
+  showMenu(x,y,[
+    {label:'Prozesseinstellungen bearbeiten',disabled:many,run:()=>handleAction('open-process',{dataset:{}})},
+    {label:'Neuer Prozess',run:()=>handleAction('add-process',{dataset:{}})},
+    {label:'Duplizieren',run:()=>handleAction('duplicate-process',{dataset:{}})},
+    {label:'Löschen',key:'Entf',run:()=>handleAction('delete-process',{dataset:{}})},
+  ]);
+}
+const typing=el=>el?.isContentEditable||el?.tagName==='TEXTAREA'||el?.tagName==='SELECT'||(el?.tagName==='INPUT'&&!['checkbox','radio','button','range'].includes(el.type));
+/** Tasten für Modell- und Prozessliste. true = verarbeitet. */
+function selectionKey(e){
+  if(!state||modal||appDialog||previewMode||printerView||typing(e.target))return false;
+  const key=e.key.toLowerCase(),ctrl=e.ctrlKey||e.metaKey;
+  if(!ctrl&&(e.key==='Delete'||e.key==='Backspace')){
+    if(listFocus==='process')handleAction('delete-process',{dataset:{}});else removeModels();
+  }else if(ctrl&&key==='a')selectAll(listFocus);
+  else if(ctrl&&key==='c'&&listFocus==='model'&&!String(globalThis.getSelection?.()||''))copyModels();
+  else if(ctrl&&key==='v'&&listFocus==='model')pasteModels();
+  else if(ctrl&&key==='g'&&listFocus==='model')groupModels(!e.shiftKey);
+  else return false;
+  e.preventDefault();return true;
+}
+
 
 const models=createModelActions({
   state:()=>state,
@@ -690,6 +957,7 @@ const models=createModelActions({
   bed:currentBed,
   id,
   notify,
+  marked:()=>markedModels(),
 });
 
 const toolCount=()=>baseFlat?.temperature?.length||1;
@@ -699,6 +967,8 @@ const features=createFeatures({
   processValues:()=>plateValues(),
   // Kalibrierung: Drucker zur Auswahl und seine Werte (Prozess, dann Material des Druckers, zuletzt die Druckerwerte)
   printers:()=>state.printers.map(p=>({id:p.id,name:p.name})),
+  activePrinterId:()=>printerOf(activeProcess())?.id||state.active_printer_id,
+  printerFlavor:id=>{const p=state.printers.find(x=>x.id===id);return p?String((p.use_values&&p.gcode_flavor)||p.settings?.gcode_flavor||baseFlat?.gcode_flavor||''):''},
   printerValues:id=>{const pr=state.printers.find(p=>p.id===id);if(!pr)return {};const mat=P.materialsFor(pr,state.filaments).find(m=>m.id===pr.default_material)||P.materialsFor(pr,state.filaments)[0];return {...plateValues(),...(mat?.settings||{}),...(pr.settings||{})}},
   invoke,id,notify,
   confirm:(message,opts)=>confirmRemove(message,opts),
@@ -715,7 +985,7 @@ const features=createFeatures({
   stamp:plate=>stampPlate(plate),
   busy:()=>jobRunning,
   overlay:data=>viewport?.setOverlay(data),
-  resetView(){const saved=previews.get(state.ui.active_plate),out=features.outputs.get(state.ui.active_plate);preview=saved&&(out?.previewPath||out?.path)===saved.path?saved.data:null;previewPath=preview?(out.savedPath?'Export: '+out.savedPath:(out.name||'Druck')+' - nur Vorschau, noch nicht exportiert'):'';previewStamp=preview?saved.stamp:'';if(preview){previewView.layer=Math.min(previewView.layer,preview.layers.length-1);previewView.minLayer=Math.min(previewView.minLayer||0,previewView.layer);previewView.role='all'}previewMode=false;toolOptions.cutHeight=null},
+  resetView(){previewExternal=false;externalGcodePath='';const saved=previews.get(state.ui.active_plate),out=features.outputs.get(state.ui.active_plate);preview=saved&&(out?.previewPath||out?.path)===saved.path?saved.data:null;previewPath=preview?(out.savedPath?'Export: '+out.savedPath:(out.name||'Druck')+' - nur Vorschau, noch nicht exportiert'+orderNote(out)):'';previewStamp=preview?saved.stamp:'';if(preview){previewView.layer=Math.min(previewView.layer,preview.layers.length-1);previewView.minLayer=Math.min(previewView.minLayer||0,previewView.layer);previewView.role='all'}previewMode=false;toolOptions.cutHeight=null},
 });
 
 function sectionCenter(orientation){
@@ -797,6 +1067,7 @@ async function onSupportPick(point){
     :mode==='fill'?{op:'fill',point:at,id:`manual-${id('area')}`}
     :mode==='move'?(moving?{op:'move',support:moving.id,point:at,stamp}:{op:'select',point:at})
     :mode==='take'?{op:'take',point:at}
+    :mode==='lock'?{op:'lock',point:at,stamp}
     :mode.startsWith('remove')?{op:'remove',point:at,area}
     :{op:'edit',point:at,area,stamp};
   const answer=await editSupports(model,op);
@@ -947,15 +1218,14 @@ function render(){
       <button data-action="project-new">Neu</button>
       <button data-action="project-open">Öffnen</button>
       <button data-action="project-save" title="Strg+S">Speichern</button>
-      <button data-action="project-save-as">Speichern unter</button>
+      <button data-action="project-save-as">Speichern unter …</button>
       <div class="sep"></div>
-      <button data-action="model-upload">Modell importieren</button>
-      <button data-action="open-process" title="Prozess, Drucker, Material und Qualität einstellen">Prozess</button>
+      <button class="tool-glyph" data-action="undo" title="Rückgängig (Strg+Z)" aria-label="Rückgängig">↶</button>
+      <button class="tool-glyph" data-action="redo" title="Wiederholen (Strg+Y oder Strg+Umschalt+Z)" aria-label="Wiederholen">↷</button>
       <div class="sep"></div>
-      <button data-action="undo" title="Strg+Z">Rückgängig</button>
-      <button data-action="redo" title="Strg+Y oder Strg+Umschalt+Z">Wiederholen</button>
-      <button data-action="export-project">3MF speichern</button>
-      <button data-action="export-gcode" ${features.outputs.has(state.ui.active_plate)?'':'disabled'}>G-Code speichern</button><button data-action="open-upload">Zum Drucker senden</button><button data-action="open-calibration" title="Flow-Test drucken und auswerten">Kalibrierung</button>
+      <button data-action="open-export" title="Als 3MF (Projekt), STL oder OBJ speichern">Exportieren</button>
+      <button data-action="export-gcode" ${features.outputs.has(state.ui.active_plate)?'':'disabled'}>G-Code speichern</button>
+      ${features.outputs.has(state.ui.active_plate)?'<button data-action="open-upload">An Drucker senden</button>':''}
       <span class="grow"></span>
       <button data-action="backup-workspace">Arbeitsbereich sichern</button>
       <label class="simpliy-theme-picker" title="Design">
@@ -967,7 +1237,7 @@ function render(){
     <option value="midnight" ${getThemePreference()==='midnight'?'selected':''}>Nachtblau</option>
   </select>
 </label>
-<button data-action="serial-open" title="USB/COM-Druckermonitor (Alpha 2)">USB / COM</button>
+<div class="sep"></div><span class="toolbar-group" role="group" aria-label="Drucker"><button data-action="open-calibration" title="Flow- und PA-Test drucken und auswerten (RepRapFirmware, Marlin, Klipper)">Kalibrierung</button><button data-action="serial-open" title="USB/COM: Monitor und einfache Steuerung (Referenzfahrt, Verfahren, Temperaturen)">USB-Steuerung</button><button data-action="flash-open" title="Firmware (.hex oder .bin) auf ein Board aufspielen">Firmware</button></span><div class="sep"></div><button data-action="plugins-open" title="Einstellungen → Erweiterungen">Erweiterungen</button>
       <label class="simpliy-language-select" title="Sprache / Language" style="display:inline-flex;align-items:center;gap:5px;font-size:12px">🌐
   <select id="simpliy-language" aria-label="Sprache / Language" style="max-width:145px">
     <option value="auto" ${getLanguagePreference()==='auto'?'selected':''}>Automatisch</option>
@@ -979,19 +1249,20 @@ function render(){
 <button data-action="help">Hilfe</button>
     </header>
     <div class="workspace">
-      ${previewMode&&preview?renderPreviewSidebar(preview,{collapsed:state.ui.left_open===false,modelCount:enabled,stale:previewStamp!==stampPlate()}):renderSidebar({models:onPlate,usage,assignment:renderAssignment({model:selectedModel(),processes:allProcesses,plates:state.plates}),selected:state.ui.selected_model_id,meshErrors,processes:visibleProcesses(state.processes),activeProcess:proc.id,slicing:jobRunning,collapsed:state.ui.left_open===false})}
+      ${previewMode&&preview?renderPreviewSidebar(preview,{collapsed:state.ui.left_open===false,modelCount:enabled,stale:!previewExternal&&previewStamp!==stampPlate()}):renderSidebar({markedModels:markedModels(),markedProcesses:markedProcesses(),models:onPlate,usage,assignment:renderAssignment({model:selectedModel(),processes:allProcesses,plates:state.plates}),selected:state.ui.selected_model_id,meshErrors,processes:visibleProcesses(state.processes),printers:state.printers,activeProcess:proc.id,slicing:jobRunning,collapsed:state.ui.left_open===false})}
       <main class="viewport">
         <div class="viewport-header">
           <button class="flat-btn" data-action="toggle-left" title="Linke Spalte ein-/ausblenden">☰</button>
           <button class="view-tab ${previewMode||printerView?'':'active'}" data-action="model-view">Modell</button>
-          <button class="view-tab ${previewMode&&!printerView?'active':''}" data-action="preview-view" ${preview||features.outputs.has(state.ui.active_plate)?'':'disabled'}>G-Code</button>
+          <button class="view-tab ${previewMode&&!printerView?'active':''}" data-action="preview-view" title="${preview||features.outputs.has(state.ui.active_plate)?'G-Code-Vorschau':'Noch nicht gesliced: G-Code-Datei zum Ansehen öffnen'}">G-Code</button>
           <button class="view-tab ${printerView?'active':''}" data-action="printer-view" title="Weboberfläche des Druckers in diesem Fenster">Drucker</button>
           <span class="grow"></span>
-          ${printerView?'':[['iso','Iso'],['top','Oben'],['bottom','Unten'],['front','Vorne'],['back','Hinten'],['right','Rechts'],['fit','Einpassen']].map(([key,label])=>`<button class="flat-btn" data-action="camera" data-view="${key}">${label}</button>`).join('')}${printerView?'':`<button class="flat-btn icon-btn ${state.ui.show_triangles?'active':''}" data-action="toggle-triangles" title="Dreiecke anzeigen" aria-label="Dreiecke anzeigen" aria-pressed="${!!state.ui.show_triangles}"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M3 20L12 4l9 16z M7.500 12h9 M12 4v16 M3 20l9-8 9 8" fill="none" stroke="currentColor" stroke-width="1.600" stroke-linejoin="round"/></svg></button>`}
+          ${printerView?'':[['iso','Iso'],['top','Oben'],['bottom','Unten'],['front','Vorne'],['back','Hinten'],['right','Rechts'],['fit','Einpassen']].map(([key,label])=>`<button class="flat-btn" data-action="camera" data-view="${key}">${label}</button>`).join('')}${printerView?'':bedHint()}${printerView?'':bedDecorButtons()}${printerView?'':`<button class="flat-btn icon-btn ${state.ui.show_triangles?'active':''}" data-action="toggle-triangles" title="Dreiecke anzeigen" aria-label="Dreiecke anzeigen" aria-pressed="${!!state.ui.show_triangles}"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M3 20L12 4l9 16z M7.500 12h9 M12 4v16 M3 20l9-8 9 8" fill="none" stroke="currentColor" stroke-width="1.600" stroke-linejoin="round"/></svg></button>`}
         </div>
         ${renderPlateBar(state.plates,state.ui.active_plate,counts)}
+        ${previewMode&&preview&&!printerView?'<div class="preview-actions"><button data-action="open-gcode" title="G-Code (.gcode und .bgcode, auch komprimiert) zum Ansehen öffnen; die Datei wird nicht verändert">G-Code öffnen</button><button data-action="open-gcode-editor" title="G-Code bearbeiten: geöffnete Datei oder letztes Slice-Ergebnis; gespeichert wird nur als neue, gekennzeichnete Datei">G-Code bearbeiten</button></div>':''}
         <div class="stage" id="model-view">${printerView?printerHost():''}<div class="stage-note" id="stage-note"></div>${previewMode&&preview&&previewView.metric!=='type'?`<div class="preview-scale"><strong>${metricTitle()}</strong><div class="preview-scale-body"><i></i><span id="preview-scale-ticks"></span></div></div>`:''}</div>
-        ${previewMode&&preview?renderPreviewControls(preview,previewView,{path:previewPath,stale:previewStamp!==stampPlate()}):''}
+        ${previewMode&&preview?renderPreviewControls(preview,previewView,{path:previewPath,stale:!previewExternal&&previewStamp!==stampPlate()}):''}
         ${renderQuickbar(state.ui.tool,open,previewMode,supportMode)}
       </main>
       <aside class="dock-panel ${open?'open':''}">${open?renderDock(state.ui.tool,dockContext(values)):''}</aside>
@@ -1024,10 +1295,20 @@ function render(){
   if(highlightKey)app.querySelector?.('.s-row.found')?.scrollIntoView({block:'center'});
 }
 
+// Zeit und Material je Bahntyp (Material genau aus Fluss und Länge, Zeit anteilig auf die Engine-Gesamtzeit verteilt).
+function renderFeatureStats(data){
+  const rows=featureStats(data);if(!rows.length)return '';
+  const total=parseDuration(data.summary?.time),grams=parseFloat(String(data.summary?.weight??'').replace(',','.'));
+  const pct=v=>`${(100*v).toLocaleString('de-DE',{maximumFractionDigits:1,minimumFractionDigits:1})} %`;
+  const body=rows.filter(r=>r.timeShare>=0.0005||r.materialShare>=0.0005).map(r=>`<tr><td><i style="background:${esc(roleColour(r.role))}"></i>${esc(ROLE_NAMES[r.role]||r.role)}</td><td>${total?esc(shortDuration(total*r.timeShare)):''}<small>${pct(r.timeShare)}</small></td><td>${Number.isFinite(grams)&&grams>0?`${(grams*r.materialShare).toLocaleString('de-DE',{maximumFractionDigits:1})} g`:''}<small>${pct(r.materialShare)}</small></td></tr>`).join('');
+  return `<details class="feature-stats" open><summary>Nach Bahntyp</summary><table><thead><tr><th>Typ</th><th>Zeit</th><th>Material</th></tr></thead><tbody>${body}</tbody></table><p class="muted">Material genau aus den Bahnen; Zeit nach Länge und Geschwindigkeit auf die Gesamtzeit verteilt (Leerfahrten und Beschleunigung anteilig).</p></details>`;
+}
+function roleColour(role){return PREVIEW_ROLE_COLOURS[role]||'#c8c8c8';}
+
 function renderPreviewSidebar(data,{collapsed,modelCount,stale}){
   const meta=data.summary||{};
   const row=(label,value)=>`<div class="preview-summary-row"><span>${label}</span><b>${esc(value||'--')}</b></div>`;
-  return `<aside class="sidebar preview-sidebar ${collapsed?'collapsed':''}"><div class="left-group"><div class="left-title">Build-Zusammenfassung</div><div class="preview-summary">${row('Bauzeit',meta.time)}${row('Materiall\u00e4nge',meta.length)}${row('Materialvolumen',meta.volume)}${row('Materialgewicht',meta.weight)}${row('Schichtzahl',String(data.layers.length))}${row('Modelle',String(modelCount))}${stale?'<p class="bad">Vorschau ist veraltet. Bitte neu slicen.</p>':''}</div><button class="full" data-action="export-gcode" ${stale?'disabled':''}>G-Code speichern ...</button><button class="full" data-action="open-upload" ${stale?'disabled':''}>Zum Drucker hochladen ...</button><button class="full primary" data-action="model-view">Vorschaumodus verlassen</button><p class="muted">Hochladen startet keinen Druck.</p></div></aside>`;
+  return `<aside class="sidebar preview-sidebar ${collapsed?'collapsed':''}"><div class="left-group"><div class="left-title">Build-Zusammenfassung</div><div class="preview-summary">${row('Bauzeit',meta.time)}${row('Materiall\u00e4nge',meta.length)}${row('Materialvolumen',meta.volume)}${row('Materialgewicht',meta.weight)}${row('Schichtzahl',String(data.layers.length))}${row('Modelle',String(modelCount))}${renderFeatureStats(data)}${stale?'<p class="bad">Vorschau ist veraltet. Bitte neu slicen.</p>':''}</div><button class="full" data-action="export-gcode" ${stale?'disabled':''}>G-Code speichern ...</button><button class="full" data-action="open-upload" ${stale?'disabled':''}>Zum Drucker hochladen ...</button><button class="full" data-action="open-process">Prozesseinstellungen bearbeiten</button><button class="full primary" data-action="model-view">Vorschaumodus verlassen</button><p class="muted">Hochladen startet keinen Druck.</p></div></aside>`;
 }
 function metricTitle(){const [,name,unit]=PREVIEW_METRICS.find(m=>m[0]===previewView.metric)||['','',''];return unit?`${name} (${unit})`:name}
 function metricUnit(){return (PREVIEW_METRICS.find(m=>m[0]===previewView.metric)||['','',''])[2]}
@@ -1069,18 +1350,56 @@ function togglePlayback(){
     viewport?.setToolpath(preview,{...previewView});
   },33);
 }
+// Druckplattentextur und Bettmodell des Herstellers: nur Anzeige, die Dateien liest Rust aus der installierten Engine.
+const bedVisuals=new Map();
+function showBedDecor(values){
+  const printer=printerOf(mainProcess());
+  const pick=key=>String(values?.[key]??baseFlat?.[key]??'');
+  const request={enginePath:state.engine_path||'',names:[prusaEntry(printer,catalogEntriesSync)?.model,printer?.model,printer?.name,printer?.model&&printer?.manufacturer?`${printer.manufacturer} ${printer.model}`:''].filter(Boolean),customTexture:pick('bed_custom_texture'),customModel:pick('bed_custom_model')};
+  const key=JSON.stringify(request);
+  if(!bedVisuals.has(key)&&window.__TAURI__){
+    bedVisuals.set(key,null);
+    invoke('bed_visual',request).then(data=>{bedVisuals.set(key,data.texture||data.model?data:false);if(bedVisuals.get(key))render()}).catch(e=>{bedVisuals.set(key,false);console.warn('Bettgrafik',e)});
+  }
+  viewport.bedDecor.changed=()=>render();
+  viewport.bedDecor.set(bedVisuals.get(key)||null);
+  viewport.bedDecor.visible(state.ui.show_bed_texture!==false,state.ui.show_bed_model!==false);
+}
+/** Eigener Prusa-Drucker mit anderem Bett als beim Hersteller: Hinweis mit Übernahme, geändert wird nur auf Wunsch. */
+function bedMismatch(){
+  const printer=printerOf(mainProcess());
+  return printer?.settings?bedDifference(prusaEntry(printer,catalogEntriesSync),printer.settings):null;
+}
+async function adoptBed(){
+  const printer=printerOf(mainProcess()),size=bedMismatch();if(!size)return;
+  const now=size.now.filter(v=>v!==null).join(' × ');
+  if(!await confirmRemove(`Drucker „${printer.name}“: Bett von ${now} mm auf die Herstellermaße ${size.x} × ${size.y} × ${size.z} mm (${size.model}) ändern?\nDer bisherige Arbeitsbereich wird vorher gesichert.`,{title:'Druckbett übernehmen',ok:'Übernehmen'}))return;
+  if(window.__TAURI__)await invoke('backup_workspace').catch(()=>{});
+  applyBed(printer,size);modelsKey='';update();
+  setJobStatus(`Druckbett von „${printer.name}“: ${size.x} × ${size.y} × ${size.z} mm`);
+}
+function bedHint(){
+  const size=bedMismatch();
+  return size?`<button class="flat-btn bed-hint" data-action="adopt-bed" title="Das eingestellte Druckbett weicht vom Hersteller ab">Bett ${size.now[0]}×${size.now[1]} – Hersteller ${size.x}×${size.y} übernehmen</button>`:'';
+}
+function bedDecorButtons(){
+  const button=(shown,action,key,title,path)=>shown?`<button class="flat-btn icon-btn ${state.ui[key]!==false?'active':''}" data-action="${action}" title="${title}" aria-label="${title}" aria-pressed="${state.ui[key]!==false}"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="${path}" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>`:'';
+  return button(viewport?.bedDecor.parts.texture,'toggle-bed-texture','show_bed_texture','Druckplattentextur anzeigen','M3 5h18v14H3z M3 10h18 M9 5v14')+button(viewport?.bedDecor.parts.model,'toggle-bed-model','show_bed_model','Druckbettmodell anzeigen','M3 9l9-5 9 5-9 5z M3 9v5l9 5 9-5V9');
+}
 function showScene(values){
   const host=$('#model-view');
   if(!host?.prepend||!viewport)return;
   viewport.mount(host);
   const bed=effectiveBed(baseFlat,values,catalogByKey);
   viewport.setBed(bed);
+  showBedDecor(values);
   const onPlate=plateModels(state);
   const zoneBoxes=zonesOfSelected(onPlate);
-  const key=JSON.stringify([bed,state.ui.active_plate,state.ui.selected_model_id,onPlate,onPlate.map(m=>meshes.has(m.path)),zoneBoxes]);
+  const chosen=markedModels();
+  const key=JSON.stringify([bed,state.ui.active_plate,state.ui.selected_model_id,chosen,onPlate,onPlate.map(m=>meshes.has(m.path)),zoneBoxes]);
   if(key!==modelsKey){
     modelsKey=key;
-    viewWarnings=viewport.setModels(onPlate,meshes,state.ui.selected_model_id,zoneBoxes);
+    viewWarnings=viewport.setModels(onPlate,meshes,state.ui.selected_model_id,zoneBoxes,chosen);
   }
   const analysed=state.ui.dock_open&&!previewMode&&state.ui.tool==='supports'?selectedModel():null;
   const shape=analysed?supports.settings(analysed):null;
@@ -1116,7 +1435,14 @@ function showScene(values){
 
 
 // Wirksame Offsets des Prozesses je Parameter (Summe aller aktiven Regeln).
-function offsetMap(proc){const m=new Map();for(const o of P.activeOffsets(proc,offsetsOf(proc)))for(const it of P.offsetItems(o))m.set(it.key,(m.get(it.key)||0)+Number(it.delta));return m}
+catalogData().then(([c])=>{catalogEntriesSync=Array.isArray(c)?c:[];if(state)scheduleRender()});
+let nozzleDefaults={};
+const nozzleReady=Promise.resolve().then(()=>fetch('./nozzle-defaults.json')).then(r=>r.json()).then(d=>{nozzleDefaults=d;if(state)scheduleRender()}).catch(e=>console.warn('Düsenwerte',e));
+/** Grundwert der Engine-Konfiguration für Regeln auf Parameter, die nicht im Prozess stehen (nur bekannte Engine-Schlüssel). */
+const ruleDefault=key=>catalogByKey.has(key)?baseFlat?.[key]:undefined;
+function offsetMap(proc){const m=new Map();for(const [key,list] of P.effectiveRules(proc,offsetsOf(proc),proc.values||{},nozzleSizeOf)){const d=list.filter(r=>r.mode==='delta').reduce((s,r)=>s+Number(r.amount),0);if(d)m.set(key,d)}return m}
+/** Düsengröße einer Option der Auto-Konfiguration „Düsendurchmesser“ (auch eigene Optionen). */
+function nozzleSizeOf(optionId){return Number((state.presets||[]).find(p=>p.kind==='nozzle'&&p.id===optionId)?.values?.nozzle_diameter)}
 // Weitere Temperatur-Sollwerte pro Schicht (eigener Simpliy-Wert): {t0:[[Schicht,Temp]],…,bed:[…],chamber:[…]}.
 const tempsOf=proc=>structuredClone(proc?.values?.['simpliy.temps']&&typeof proc.values['simpliy.temps']==='object'?proc.values['simpliy.temps']:{});
 function editTemps(change){
@@ -1185,7 +1511,7 @@ function processContext(){
     tab:activeSettingTab,
     page:settingsPage[activeSettingTab]||0,
     extruder:toolListsActions.view.activeExtruder,fans:fansOf(proc),fan:toolListsActions.view.activeFan,temps:tempsOf(proc),
-    favs:state.favorites||[],favSearch:favorites.search(),zoneOn:!!(proc.zone&&(proc.zone.fromOn||proc.zone.toOn)),offsets:offsetsOf(proc),offsetView:offsets.viewOf(proc),offsetDefault:(cat,option,key)=>P.defaultOffset(cat,autoList(cat,proc),option,key),lang:getLanguage(),offsetOf:offsetMap(proc),colorOf:P.colorOffsetMap(activeColorOf(proc)),colorHex:activeColorOf(proc)?.colour||'',colorName:activeColorOf(proc)?.name||'',colors:colorsOf(proc),shift:P.shift,shiftClamped:P.shiftClamped,colorStyle:P.colorTextStyle,offsetCats:P.autoCategories(state).map(c=>({...c,options:autoList(c.id,proc)})),
+    favs:state.favorites||[],favSearch:favorites.search(),zoneOn:!!(proc.zone&&(proc.zone.fromOn||proc.zone.toOn)),offsets:offsetsOf(proc),offsetView:(offsets.force(activeSettingTab==='Düse'?'nozzle':''),offsets.viewOf(proc)),printerList:state.printers.map(p=>({id:p.id,name:p.name})),materialList:autoList('material',proc).map(m=>({id:m.id,name:m.name})),printerNozzles:(prusaEntry(printerOf(proc),catalogEntriesSync)?.nozzles||catalogEntriesSync.find(e=>e.id===printerOf(proc)?.catalog_id)?.nozzles||[]),nozzlePanel:activeSettingTab==='Düse'?nozzleValues.context(proc):null,minAutoTemp:state?nozzleValues.minTemp():185,nozzleOf:nozzleValues.effects(proc),offsetDefault:(cat,option,key)=>P.defaultOffset(cat,autoList(cat,proc),option,key),lang:getLanguage(),offsetOf:offsetMap(proc),colorOf:P.colorOffsetMap(activeColorOf(proc)),colorHex:activeColorOf(proc)?.colour||'',colorName:activeColorOf(proc)?.name||'',colors:colorsOf(proc),shift:P.shift,shiftClamped:P.shiftClamped,colorStyle:P.colorTextStyle,offsetCats:P.autoCategories(state).map(c=>({...c,options:autoList(c.id,proc)})),
     search:settingSearch,
     highlight:highlightKey,
     target:settingEditTarget,
@@ -1227,7 +1553,7 @@ function zonesOfSelected(models){
  * zusaetzlich in Rust gegen das tatsaechliche Schichtraster geprueft.
  */
 async function checkZoneSafety(list,wanted,main,job){
-  const valuesOf=p=>p.values?P.withOffsets(resolve(processProfile(p),p).values,p,offsetsOf(p),colorOptions(p)):resolve(processProfile(p),p).values;
+  const valuesOf=p=>p.values?nozzleValues.slicing(resolve(processProfile(p),p).values,p,offsetsOf(p),colorOptions(p),nozzleSizeOf,ruleDefault):resolve(processProfile(p),p).values;
   const reason=Z.zoneBlockReason({models:list.filter(m=>m.enabled!==false).length,tools:toolCount(),hasSupportPlate:!!job.supportPlate,mainValues:main.values,zoneValues:wanted.map(valuesOf)});
   if(reason){notify(reason,true);setJobStatus('Zonen gesperrt');return true}
   for(const zp of wanted){
@@ -1244,9 +1570,11 @@ function renderModal(){
   switch(modal){
     case'process':return renderProcessDialog(processContext());
     case'zones':return zones.renderDialog();
+    case'slice-select':return sliceSelect.renderDialog();
+    case'gcode-edit':return gcodeEditor.renderDialog();
     case'colors':{const ctx=processContext(),pr=ctx.proc;return renderColorDialog({...ctx,colors:colorsOf(pr),color:activeColorOf(pr),materialName:materialOf(pr)?.name||''})}
     case'auto-assign':return `<div class="assign-dialog">${shell('Einstellungen zuweisen','Welche Auto-Konfiguration steuert welche Einstellung',
-      renderAssign({rows:[...PLACE].map(([key,p])=>({key,label:p.label,tab:p.tab})),draft:autoConfigActions.view.assignDraft||{},filter:autoConfigActions.view.assignFilter,categories:P.autoCategories(state)}),
+      renderAssign({rows:[...PLACE].filter(([key])=>!SCRIPT_KEY_LIST.includes(key)).map(([key,p])=>({key,label:p.label,tab:p.tab})),draft:autoConfigActions.view.assignDraft||{},filter:autoConfigActions.view.assignFilter,categories:P.autoCategories(state)}),
       '<button data-action="assign-cancel">Abbrechen</button><button class="primary" data-action="assign-apply">OK</button>',false)}</div>`;
     case'process-models':return assignment.renderDialog();
     case'prusa-presets':return renderPrusaPresets();
@@ -1256,8 +1584,11 @@ function renderModal(){
     case'printers':return renderPrinterDialog();
     case'filaments':return renderFilamentDialog();
     case'engine':return renderEngineDialog();
-    case'serial':return shell('USB/COM – Maschinenmonitor','Unabhängig von der Prusa-Slicing-Engine',serialPanel.render());
-    case'calibration':return shell('Kalibrierung','Flow-Test für RepRapFirmware (Plugin „Kalibrierung“)',features.calibrationDialog());
+    case'serial':return shell('USB/COM – Monitor und Steuerung','Unabhängig von der Prusa-Slicing-Engine',serialPanel.render());
+    case'calibration':return shell('Kalibrierung','Flow und Pressure Advance für RepRapFirmware (Plugin „Kalibrierung“)',features.calibrationDialog());
+    case'plugins':return shell('Einstellungen → Erweiterungen','Plugins installieren, freigeben und verwenden',pluginPanel.render());
+    case'export':return shell('Exportieren','Aktive Platte als Datei speichern',renderExportDialog());
+    case'firmware':return shell('Firmware flashen','.hex und .bin für kompatible Boards',firmwarePanel.render());
     case'upload':return shell('Zum Drucker senden','G-Code im eigenen Netz übertragen',features.uploadDialog());
     default:return renderHelpDialog();
   }
@@ -1299,6 +1630,7 @@ async function closeProcess(keep){
   settingEditTarget='smart';
   modal=modalReturn='';
   update();
+  if(keep)await reconcileNozzles();
 }
 
 function renderPrusaPresets(){return renderPrusaPresetsDialog({state,prusaPrinters,prusaProfiles,materialsHtml:(sel,print)=>renderMaterials({tools:toolCount(),preset:sel,filaments:print?.filament_profiles||[],bundle:layersOf(state.ui.active_plate)[0].bundle,assigned:state.tool_materials,library:state.filaments})})}
@@ -1335,7 +1667,7 @@ function renderFilamentDialog(){
 function renderEngineDialog(){return renderEngine({state})}
 // ---- Hilfe: Ueber Simpliy, Lizenzen, Aktualisierungen, Slicing-Engine, Programmsymbol ----
 let legal=null,updateInfo=null,engineList=null,helpTab='about',busy='';
-function renderHelpDialog(){return renderHelp({state,legal,updateInfo,engineList,helpTab,busy})}
+function renderHelpDialog(){return renderHelp({state,legal,updateInfo,engineList,helpTab,busy,expertHtml:helpTab==='expert'?expertRules.render():''})}
 function applyBranding(){
   document.documentElement.style.setProperty('--brand-icon',`url("${state.ui.app_icon?`data:image/png;base64,${state.ui.app_icon}`:'assets/icon-64.png'}")`);
   if(window.__TAURI__&&state.ui.app_icon)invoke('set_app_icon',{pngBase64:state.ui.app_icon}).catch(e=>notify(String(e),true));
@@ -1435,11 +1767,13 @@ function usedAuto(proc){
   return out;
 }
 
+/** Exportierte Offsets: die aktiven Regeln plus alle düsenabhängigen Regeln (sie gelten je Düse und gehören zusammen). */
+function exportOffsets(proc){const all=offsetsOf(proc),active=P.activeOffsets(proc,all,proc.values||{},nozzleSizeOf);return [...active,...all.filter(o=>o.cat==='nozzle'&&!active.includes(o))]}
 /** Prozess, sein Drucker (ohne die Listen anderer Schichthöhen/Materialien), nur die verwendeten Auto-Konfigurationen und aktive Offsets. */
 function processBundle(proc,withOrigins=true){
   const printer=clone(printerOf(proc));
   if(printer){printer.qualities=[];printer.default_quality='';printer.materials=[];printer.default_material=''}
-  return P.configBundle({proc,printer,auto:usedAuto(proc),offsets:P.activeOffsets(proc,offsetsOf(proc)),color:(c=>c?{materialName:materialOf(proc)?.name||'',...clone(c)}:null)(activeColorOf(proc)),app:appVersion(),withOrigins});
+  return P.configBundle({proc,printer,auto:usedAuto(proc),offsets:exportOffsets(proc),color:(c=>c?{materialName:materialOf(proc)?.name||'',...clone(c)}:null)(activeColorOf(proc)),app:appVersion(),withOrigins});
 }
 
 function exportConfig(kind){
@@ -1503,7 +1837,7 @@ function adoptAuto(entry,proc,report){
 /** Farbe samt Farb-Offsets aus der Datei: gleiche vorhandene Farbe waehlen, sonst im Entwurf anlegen (Vorhandenes bleibt unveraendert). */
 function adoptColor(src,proc,report){
   if(!materialOf(proc)){report.push(`Farbe „${src.name}“: kein Material gewählt (Farb-Offsets nicht übernommen)`);return}
-  const strip=({name,colour,colour2,transparent,rainbow,offsets})=>({name,colour,colour2:colour2||'',transparent:!!transparent,rainbow:!!rainbow,offsets:offsets||{}});
+  const strip=({name,colour,colour2,transparent,rainbow,neon,glow,offsets})=>({name,colour,colour2:colour2||'',transparent:!!transparent,rainbow:!!rainbow,neon:!!neon,glow:!!glow,offsets:offsets||{}});
   const list=colorsOf(proc);
   const same=list.find(x=>P.sameValues(strip(x),strip(src)));
   if(same){proc.color_id=same.id;report.push(`Farbe: ${same.name} – vorhandene Farbe gewählt`);return}
@@ -1735,7 +2069,7 @@ function layersOf(plate){
   const procs=plateProcesses(plateModels(state,plate),visibleProcesses(state.processes),activeProcess());
   // Auto-Konfig-Offsets gelten beim Slicen; der eingestellte Wert bleibt unveraendert.
   const main=zones.mainId();if(main)procs.sort((a,b)=>(b.id===main)-(a.id===main));
-  return procs.map(process=>({process,bundle:processProfile(process),values:process.values?P.withOffsets(resolve(processProfile(process),process).values,process,offsetsOf(process),colorOptions(process)):resolve(processProfile(process),process).values}));
+  return procs.map(process=>({process,bundle:processProfile(process),values:process.values?nozzleValues.slicing(resolve(processProfile(process),process).values,process,offsetsOf(process),colorOptions(process),nozzleSizeOf,ruleDefault):resolve(processProfile(process),process).values}));
 }
 function plateValues(plate=state.ui.active_plate){return layersOf(plate)[0].values}
 
@@ -1773,9 +2107,18 @@ function materialValues(bundle, process=activeProcess()){
 // Auch Änderungen an einem reinen Zonen-Prozess machen den alten G-Code ungültig.
 function zoneLayersOf(plate){
   const wanted=new Set(plateModels(state,plate).filter(m=>m.enabled!==false).flatMap(m=>m.zone_processes||[]));
-  return visibleProcesses(state.processes).filter(p=>wanted.has(p.id)&&zoneActive(p)).map(process=>({process,bundle:processProfile(process),values:process.values?P.withOffsets(resolve(processProfile(process),process).values,process,offsetsOf(process),colorOptions(process)):resolve(processProfile(process),process).values}));
+  return visibleProcesses(state.processes).filter(p=>wanted.has(p.id)&&zoneActive(p)).map(process=>({process,bundle:processProfile(process),values:process.values?nozzleValues.slicing(resolve(processProfile(process),process).values,process,offsetsOf(process),colorOptions(process),nozzleSizeOf,ruleDefault):resolve(processProfile(process),process).values}));
 }
 const supportOptimizationRevision=new Map();
+/** Nur die Einstellungen der Platte (ohne Modelle und Stuetzen): Prozess-, Drucker- und Materialwerte, Zonen, Preset, Werkzeugmaterialien. */
+function settingsStamp(plate=state.ui.active_plate){
+  return JSON.stringify([
+    layersOf(plate).map(l=>[l.process.id,l.process.tool,l.values,printerOf(l.process)?.id,l.process.material_id]),
+    zoneLayersOf(plate).map(l=>[l.process.id,l.process.tool,l.process.zone,l.values,printerOf(l.process)?.id]),
+    state.ui.prusa_preset,
+    state.tool_materials,
+  ]);
+}
 function stampPlate(plate=state.ui.active_plate){
   return JSON.stringify([
     layersOf(plate).map(l=>[l.process.id,l.process.tool,l.values]),
@@ -1784,6 +2127,7 @@ function stampPlate(plate=state.ui.active_plate){
     state.tool_materials,
     supportOptimizationRevision.get(plate)||0,
     plateModels(state,plate).map(({name,...model})=>model),
+    state.ui.slice_choice?.[plate]||null,
   ]);
 }
 
@@ -1817,8 +2161,32 @@ async function addThumbnails(path,plate){
   }catch(e){globalThis.testLog?.push?.(`Vorschaubild: ${e}`)}
 }
 
+/**
+ * Vor dem Slicen: Gibt es mehrere Prozesse für den Drucker der Platte, wählt der Nutzer die zu verwendenden Prozesse und den Druckmodus
+ * (Fenster wie „Prozesse zur Vorbereitung auswählen“). Die Wahl gilt nur für diesen Auftrag und wird danach zurückgenommen.
+ */
 async function prepareJob(plate=state.ui.active_plate,opts={}){
-  const layers=layersOf(plate);
+  if(opts.quiet)return prepareJobInner(plate,opts);
+  const processes=visibleProcesses(state.processes),models=plateModels(state,plate),active=activeProcess();
+  const cands=candidatesOf(processes,printerOf(plateProcesses(models,processes,active)[0])?.id);
+  if(cands.length<2)return prepareJobInner(plate,opts);
+  const mainProc=plateProcesses(models,processes,active)[0],head=headOf(mainProc?P.effective(mainProc,printerOf(mainProc)).values:{});
+  const choice=await sliceSelect.ask({head,cands,choice:defaultChoice(cands,models,processes,active?.id,state.ui.slice_choice?.[plate],head),models,processes,activeId:active?.id});
+  if(!choice){setJobStatus('Abgebrochen: keine Prozessauswahl');return null}
+  (state.ui.slice_choice??={})[plate]=choice;markSave();
+  const stamp=stampPlate(plate); // Stand der Platte samt Wahl, vor der vorübergehenden Anwendung
+  const applied=applyChoice({models,processes,activeId:active?.id,choice});
+  if(applied.error){notify(applied.error,true);return null}
+  if(applied.excludedNames.length)notify(`Nicht gedruckt (Prozess nicht gewählt): ${applied.excludedNames.join(', ')}.`);
+  if(applied.droppedZones.length)notify(`Zonenprozesse ohne Auswahl entfallen für diesen Druck: ${applied.droppedZones.join(', ')}.`);
+  try{const prepared=await prepareJobInner(plate,opts);if(prepared)prepared.stamp=stamp;return prepared}
+  finally{applied.restore()}
+}
+async function prepareJobInner(plate=state.ui.active_plate,opts={}){
+  await nozzleReady;
+  if(window.__TAURI__&&!await fileWatch.ensureCurrent(watchedPaths(plateModels(state,plate).filter(m=>m.enabled!==false)))){notify('Nicht gestartet: Eine Modelldatei wurde geändert und nicht neu geladen.',true);return null}
+  await reconcileNozzles(); // geänderte Düse: Herstellerwerte des Druckers vor dem Auftrag anpassen
+  let layers=layersOf(plate);
   if(layers.some(l=>isDraft(l.bundle))){
     notify('Der MK3S-Teilport ist ein gesperrter Entwurf. Das Profil „MK3S RRF“ oder eine geprüfte Kopie verwenden.',true);
     return null;
@@ -1830,12 +2198,25 @@ async function prepareJob(plate=state.ui.active_plate,opts={}){
     notify('Bitte Drucker, Druckprofil, Werkzeug und Material auswählen.',true);
     return null;
   }
-  await loadBase();
+  // Wird das Basisprofil waehrend des Wartens neu angefordert (Preset geaendert), endet der alte Ladevorgang ohne Ergebnis: auf den neuen warten.
+  for(let pending=loadBase();pending;pending=baseLoading){
+    await pending;
+    if(baseConfig||baseError||pending===baseLoading)break;
+  }
   if(!baseConfig){
     notify(baseError||'Das Basisprofil ist noch nicht geladen.',true);
     return null;
   }
+  // Genau dieses Basisprofil gilt fuer den ganzen Auftrag; wird es waehrend der Vorbereitung gewechselt, nicht mischen, sondern abbrechen.
+  // Ebenso die Einstellungen: nach dem Warten frisch lesen und bis zum fertigen Auftrag festhalten (kein Mischen alter und neuer Werte).
+  layers=layersOf(plate);
+  if(layers.some(l=>isDraft(l.bundle))){notify('Der MK3S-Teilport ist ein gesperrter Entwurf. Das Profil „MK3S RRF“ oder eine geprüfte Kopie verwenden.',true);return null}
+  const base=baseConfig,flat=baseFlat,loadedKey=baseKey,settingsAt=settingsStamp(plate);
+  const baseChanged=()=>{if(baseKey===loadedKey&&baseConfig===base&&settingsStamp(plate)===settingsAt)return false;notify('Drucker, Düse, Material oder Prozess wurden während der Vorbereitung gewechselt. Bitte erneut slicen.',true);setJobStatus('Abgebrochen: Einstellungen gewechselt');return true};
   // Eine Platte wird auf einem Drucker gedruckt: Alle Prozesse darauf muessen ihn verwenden.
+  // Prozess ohne vorhandenen Drucker: nicht still auf den aktiven Drucker ausweichen, sondern manuelle Zuordnung verlangen.
+  const orphan=layers.find(l=>l.process.values&&!state.printers.some(p=>p.id===l.process.printer_id));
+  if(orphan){notify(`Der Prozess „${orphan.process.name}“ hat keinen Drucker. Bitte im Prozessdialog unter „Drucker“ einen Drucker zuordnen.`,true);return null}
   const plateprinters=new Set(layers.filter(l=>l.process.values).map(l=>printerOf(l.process)?.id));
   if(plateprinters.size>1){notify('Die Prozesse dieser Platte verwenden verschiedene Drucker. Bitte einen Drucker für alle wählen.',true);return null}
   const list=plateModels(state,plate);
@@ -1844,10 +2225,10 @@ async function prepareJob(plate=state.ui.active_plate,opts={}){
   for(const model of list)if(model.enabled!==false)await loadMesh(model.path);
 
   const {materials,problems}=materialValues(layers[0].bundle,layers[0].process);
-  const plan=planPlate({base:baseFlat,layers,byKey:catalogByKey,materials});
+  const plan=planPlate({base:flat,layers,byKey:catalogByKey,materials});
   problems.push(...plan.errors);
   await supports.settled();
-  const adjusted=await adjustSupports(plate,effectiveBed(baseFlat,plan.values,catalogByKey),problems);
+  const adjusted=await adjustSupports(plate,effectiveBed(flat,plan.values,catalogByKey),problems);
   const prepared=list.map(model=>{
     const proc=visibleProcesses(state.processes).find(p=>p.id===model.process)||activeProcess();
     const settings={...plan.objects.get(proc.id),...model.settings};
@@ -1860,11 +2241,14 @@ async function prepareJob(plate=state.ui.active_plate,opts={}){
   // Material je Werkzeug für Orca-Skriptvariablen (Verglasungstemperatur, Zusatzlüfter): Werkzeug 1 = Material des Prozesses, weitere nach Zuordnung
   const mainMaterial=autoList('material',layers[0].process).find(f=>f.id===layers[0].process.material_id);
   const orcaMaterials=Array.from({length:toolCount()},(_,i)=>{const chosen=state.tool_materials?.[i+1];return (chosen?.startsWith('lib:')&&autoList('material',layers[0].process).find(f=>f.id===chosen.slice(4)))||mainMaterial||{}});
-  const built=buildJob({base:baseConfig,values:plan.values,byKey:catalogByKey,models:prepared,meshes,supportKeys:supports.schema().keys,orca:{materials:orcaMaterials}});
+  await catalogDefaults(printerOf(layers[0].process));
+  const rules=activeRules(state),plateName=printerOf(layers[0].process)?.bed_type||'';
+  const built=buildJob({base:base,values:withPlateBedTemperature(plan.values,layers[0].process.origins,{rules,plate:plateName,materials:orcaMaterials}),byKey:catalogByKey,models:prepared,meshes,supportKeys:supports.schema().keys,orca:{materials:orcaMaterials,plate:plateName},exclude:printerOf(layers[0].process)?.exclude_areas||[],rules,firstLayer:firstLayerFields(printerOf(layers[0].process))});
+  if(baseChanged())return null;
   problems.push(...built.problems);
   if(built.job){built.job.summary=settingsSummary(layers,list,plan.values);
    {const main=layers[0].process;built.job.restore=P.gcodeConfigLines(processBundle(main,false))}
-Object.assign(built.job,fansAndTemps(plan.values,toolCount()))}
+Object.assign(built.job,fansAndTemps(plan.values,toolCount()));built.job.coasting=P.coastingOf(plan.values)}
   // Native Prozesszonen werden vor dem Stützen-Preflight in den temporären Auftrag geschrieben.
   // Das bisherige Verfahren bleibt als ausdrücklich gewählte, eingeschränkte Sonderlösung.
   const zoneLayers=opts.quiet?[]:zoneLayersOf(plate);
@@ -1873,8 +2257,8 @@ Object.assign(built.job,fansAndTemps(plan.values,toolCount()))}
   if(!opts.quiet&&built.job&&list.some(m=>m.enabled!==false&&m.zone_processes?.length)){
     const zoneModels=prepared.map(m=>({...m,mainProcessId:(visibleProcesses(state.processes).find(p=>p.id===m.process)||activeProcess()).id}));
     for(const zl of zoneLayers) if(isDraft(zl.bundle)) problems.push(`${zl.process.name}: gesperrtes Entwurfsprofil in einer Zone.`);
-    const jobBed=effectiveBed(baseFlat,plan.values,catalogByKey);
-    nativeZones=planNativeZones({base:baseConfig,byKey:catalogByKey,models:zoneModels,layers,zones:zoneLayers,tools:toolCount(),
+    const jobBed=effectiveBed(flat,plan.values,catalogByKey);
+    nativeZones=planNativeZones({base:base,byKey:catalogByKey,models:zoneModels,layers,zones:zoneLayers,tools:toolCount(),
       printerOf:p=>printerOf(p)?.id,
       heightOf:m=>placement(m,meshes.get(m.path),jobBed).max[2]});
     problems.push(...nativeZones.problems);
@@ -1888,8 +2272,9 @@ Object.assign(built.job,fansAndTemps(plan.values,toolCount()))}
     }catch(error){problems.push(String(error.message||error))}
   }
   if(problems.length){
-    notify(problems.slice(0,8).join('\n'),true);
-    setJobStatus(problems[0]);
+    const named=problems.map(text=>namedProblem(text,key=>PLACE.get(key)?.label));
+    notify(named.slice(0,8).join('\n'),true);
+    setJobStatus(named[0]);
     return null;
   }
 
@@ -1904,7 +2289,7 @@ Object.assign(built.job,fansAndTemps(plan.values,toolCount()))}
   const reviewLayers=[...layers,...zoneLayers];
   for(const bundle of opts.quiet?[]:new Set(reviewLayers.map(l=>l.bundle))){
     if(!needsReview(bundle))continue;
-    const own=baseValues(compileConfig(baseConfig,reviewLayers.find(l=>l.bundle===bundle).values,catalogByKey).config);
+    const own=baseValues(compileConfig(base,reviewLayers.find(l=>l.bundle===bundle).values,catalogByKey).config);
     const facts=`Düse ${display(own.nozzle_diameter)} mm, ${display(own.temperature,{box:'filament'})} °C, Bett ${display(own.bed_temperature,{box:'filament'})} °C, Firmware ${own.gcode_flavor}`;
     if(!await confirmRemove(`„${bundle.profile.name}“ ist noch nicht auf deinem Drucker erprobt.\n\n${facts}\n\nHast du Werte, Start- und End-Skript geprüft?`))return null;
     bundle.manifest.source.reviewed=true;
@@ -1920,7 +2305,7 @@ Object.assign(built.job,fansAndTemps(plan.values,toolCount()))}
       notify(message+'\nBitte diese Werte im Hauptprozess angleichen.',true);setJobStatus('Zonen: nicht unterstützte Werte');return null;
     }
     const effectiveMain=baseValues(built.job.config);
-    const effectiveZones=zoneLayers.map(l=>baseValues(compileConfig(baseConfig,l.values,catalogByKey).config));
+    const effectiveZones=zoneLayers.map(l=>baseValues(compileConfig(base,l.values,catalogByKey).config));
     const reason=Z.zoneBlockReason({models:list.filter(m=>m.enabled!==false).length,tools:toolCount(),hasSupportPlate:!!built.job.supportPlate,mainValues:effectiveMain,zoneValues:effectiveZones});
     if(reason){notify(message+'\n'+reason,true);setJobStatus('Zonen: Sonderlösung nicht zulässig');return null;}
     for(let i=0;i<effectiveZones.length;i++){
@@ -1938,7 +2323,31 @@ Object.assign(built.job,fansAndTemps(plan.values,toolCount()))}
     }
     notes.push('Zonen: ausdrücklich gewählte bisherige G-Code-Zusammenführung; kein natives gemeinsames Slicing.');
   }
-  return {...built,supportNotes:[...adjusted,...notes],stamp:stampPlate(plate),binary:built.job.config.configuration.printer_settings.binary_gcode===true};
+  // Auto-Konfigurationsregeln ohne Wirkung: melden; bei Sicherheitsgrenzen nicht slicen.
+  const ruleNotes=[];
+  for(const l of [...layers,...zoneLayers]){
+    if(!l.process?.values)continue;
+    const bad=P.unappliedRules(resolve(processProfile(l.process),l.process).values,l.process,offsetsOf(l.process),nozzleSizeOf,ruleDefault);
+    if(!bad.length)continue;
+    const text=P.unappliedText(bad,l.process.name);
+    if(bad.some(x=>x.safety)){notify(text,true);setJobStatus('Regel ohne Wirkung: gesperrt');return null}
+    ruleNotes.push(text);
+  }
+  if(baseChanged())return null;
+  const hints=opts.quiet?[]:[...ruleNotes,...jobHints(layers,list,plan.values)];
+  return {...built,warned:hints.length>0,supportNotes:[...hints,...adjusted,...notes],stamp:stampPlate(plate),binary:built.job.config.configuration.printer_settings.binary_gcode===true};
+}
+
+/** Hinweise vor dem Druck; sie halten das Slicen nicht auf. */
+function jobHints(layers,list,values){
+  const main=layers[0].process,printer=printerOf(main);
+  const materials=[...P.materialsFor(printer,state.filaments),...(printer?.material_profiles||[])];
+  const hints=[materialWarning({process:main,printer,materials,values:{...baseFlat,...values}}),...profileHints({material:materials.find(m=>m.id===main.material_id)||null,values:{...baseFlat,...values}})];
+  if(values.support_material!=='everywhere'){
+    const bed=effectiveBed(baseFlat,values,catalogByKey);
+    hints.push(overhangWarning(list.filter(m=>{const mesh=meshes.get(m.path);if(m.enabled===false||!mesh||supportCount(m)||Object.keys(m.paint?.supports||{}).length)return false;const box=placement(m,mesh,bed);return overhangArea(mesh,box.rows,box.offset)>OVERHANG_AREA}).map(m=>m.name)));
+  }
+  return hints.filter(Boolean);
 }
 
 const safeName=text=>text.replace(/[\\/:*?"<>|]/g,'_').trim()||'Druck';
@@ -1961,28 +2370,32 @@ async function runEngine(prepared,plate,label=''){
   let engineBusy=false,engineDone=false;
   jobPolling=true;
   try{
-    // The preview uses ASCII. If a binary export is requested, create it separately from the same job.
+    // Rust slict und prüft als Text und wandelt für binäre Ausgabe genau diesen Stand um.
     const job=structuredClone(prepared.job),binary=job.config.configuration.printer_settings.binary_gcode===true;
-    job.config.configuration.printer_settings.binary_gcode=false;
-    if(binary)job.disableWeakRetry=true;
     setProgress(1);const started=invoke('slice_preview',{enginePath:state.engine_path,job});
     setTimeout(()=>{engineBusy=jobPolling&&!engineDone},150);
-    const ascii=await started;engineDone=true;engineBusy=false;setProgress(84);
-    if(!binary)await addThumbnails(ascii.output,plate);
+    const result=await started;const ascii={...result,output:result.preview||result.output};engineDone=true;engineBusy=false;setProgress(84);
+    await addThumbnails(ascii.output,plate);
     const supportInfo=ascii.supportInfo||null;
-    let result=ascii;
     if(cancelAll)throw Error('Slicing abgebrochen.');
-    if(binary){setJobStatus(label+'Binaeren G-Code vorbereiten');result=await invoke('slice_preview',{enginePath:state.engine_path,job:prepared.job});await addThumbnails(result.output,plate)}
+    if(binary)await addThumbnails(result.output,plate);
     const first=plateModels(state,plate).find(m=>m.enabled!==false);
     const name=`${safeName(first?.name?.replace(/\.[^.]+$/,'')||'Druck')}_${timeStamp()}.${binary?'bgcode':'gcode'}`;
     setProgress(90);
-    features.outputs.set(plate,{path:result.output,previewPath:ascii.output,stamp:prepared.stamp,name,supportInfo,partBottom:Number(ascii.partBottom)||0});
+    features.outputs.set(plate,{path:result.output,previewPath:ascii.output,stamp:prepared.stamp,name,supportInfo,partBottom:Number(ascii.partBottom)||0,printOrder:ascii.printOrder||[],notes:ascii.notes||[],gapNote:(ascii.notes||[]).some(n=>n.startsWith('Hinweis: Die Engine hat etwa'))});
+    if(ascii.notes?.length)notify(ascii.notes.join('\n'));
+    if(ascii.printOrder?.length>1)notify(`Druckreihenfolge (sequentiell): ${ascii.printOrder.join(' → ')}`);
+    keepOutputFiles();
 
     previews.delete(plate);
     if(state.ui.active_plate===plate){preview=null;previewMode=false;previewPath='';previewStamp=''}
     return result;
   }finally{clearInterval(poll);jobPolling=false}
 }
+// Dateien aller gesliceten Platten vor dem Aufraeumen alter Vorschauen schuetzen (sonst fehlt der G-Code beim Senden/Anzeigen)
+/** Sequentieller Druck: tatsächliche Druckreihenfolge aus dem G-Code der Engine (Anzeige neben dem Dateinamen). */
+function orderNote(out){return (out?.printOrder?.length>1?' · Druckreihenfolge: '+out.printOrder.join(' → '):'')+(out?.gapNote?' · Hinweis: Schichten ohne druckbaren Inhalt ausgelassen (Wände zu dünn?)':'')}
+function keepOutputFiles(){const paths=[...features.outputs.values()].flatMap(o=>[o.path,o.previewPath]).filter(Boolean);return invoke('keep_previews',{paths}).catch(()=>{})}
 async function loadPreview(plate){
   const out=features.outputs.get(plate);if(!out)return false;
   let cached=previews.get(plate);
@@ -2000,8 +2413,43 @@ async function loadPreview(plate){
     if(previews.size>3)previews.delete(previews.keys().next().value);
   }
   if(state.ui.active_plate!==plate)return false;
-  preview=cached.data;previewPath=out.savedPath?'Export: '+out.savedPath:(out.name||'Druck')+' - nur Vorschau, noch nicht exportiert';previewStamp=cached.stamp;
+  previewExternal=false;preview=cached.data;previewPath=out.savedPath?'Export: '+out.savedPath:(out.name||'Druck')+' - nur Vorschau, noch nicht exportiert'+orderNote(out);previewStamp=cached.stamp;
   stopPlayback();Object.assign(previewView,{layer:preview.layers.length-1,minLayer:0,role:'all',move:null});previewMode=true;return true;
+}
+/**
+ * G-Code öffnen: nur ansehen und analysieren. Die Datei wird gelesen (.gcode, unkomprimiertes .bgcode) und in der G-Code-Ansicht gezeigt;
+ * sie wird nicht verändert, nicht als Ergebnis der Platte geführt und nicht exportiert oder gesendet.
+ */
+/** Editor → 3D: die Bahn, die zu einer Zeile des G-Codes gehört, in der Vorschau zeigen (Schicht und Weg innerhalb der Schicht). */
+function showPathAtLine(line){
+  const lines=preview?.data?.line;
+  if(!lines?.length){notify('Die Vorschau enthält keine Zeilenzuordnung. Bitte den G-Code neu analysieren.',true);return}
+  let lo=0,hi=lines.length;while(lo<hi){const mid=(lo+hi)>>1;if(lines[mid]<line-1)lo=mid+1;else hi=mid}
+  if(lo>=lines.length){notify(`Ab Zeile ${line} gibt es keine druckende Bahn.`,true);return}
+  let layer=0;while(layer<preview.layers.length-1&&preview.layers[layer].end<=lo)layer++;
+  const first=layer?preview.layers[layer-1].end:0;
+  stopPlayback();Object.assign(previewView,{layer,minLayer:layer,role:'all',move:lo-first+1});previewMode=true;
+  setJobStatus(`Zeile ${lines[lo]+1}: Schicht ${layer+1}, Weg ${lo-first+1} (die Anzeige reicht bis zu diesem Weg)`);render();
+}
+/** 3D → Editor: Bahn angeklickt (Strg+Klick: Editor an dieser Zeile öffnen). */
+function pathPicked(index,edit){
+  const lines=preview?.data?.line;if(!lines||index==null||lines[index]===undefined)return;
+  pickedGcodeLine=lines[index]+1;
+  let layer=0;while(layer<preview.layers.length-1&&preview.layers[layer].end<=index)layer++;
+  setJobStatus(`Bahn: G-Code-Zeile ${pickedGcodeLine}, Schicht ${layer+1}, ${preview.roles?.[preview.data.role[index]]||'Weg'} (Strg+Klick öffnet den Editor an dieser Zeile)`);
+  if(edit){gcodeEditor.openAtLine(pickedGcodeLine);pickedGcodeLine=0}
+  render();
+}
+async function openGcodeFile(){
+  if(jobRunning)return notify('Während des Slicens kann keine Datei geöffnet werden.',true);
+  try{
+    const path=await invoke('choose_gcode',{title:'G-Code öffnen'});if(!path)return;
+    setJobStatus('G-Code wird gelesen');
+    const data=readPreview(readPacket(await invoke('read_preview',{path})));
+    preview=data;previewExternal=true;previewPath='Geöffnet (nur lesen): '+path.split(/[\\/]/).pop();previewStamp='';externalGcodePath=path;
+    stopPlayback();Object.assign(previewView,{layer:preview.layers.length-1,minLayer:0,role:'all',move:null});previewMode=true;
+    setJobStatus('G-Code geöffnet: '+preview.layers.length+' Schichten');render();
+  }catch(e){setJobStatus('G-Code konnte nicht geöffnet werden');notify(String(e),true)}
 }
 async function sliceNow(){
   if(jobRunning)return;jobRunning=true;cancelAll=false;
@@ -2009,8 +2457,9 @@ async function sliceNow(){
     beginProgress();setJobStatus('Slicing wird vorbereitet');render();await runEngine(prepared,plate);
     setJobStatus('Vorschau wird geladen');const shown=await loadPreview(plate);setProgress(100);
     const supports=features.outputs.get(plate)?.supportInfo;
-    const messages=[...(prepared.supportNotes||[]),...(supports?.warning?[supports.warning]:[])];
-    if(messages.length)notify(messages.join('\n'),!!supports?.warning);
+    // Die Hinweise der Vorschau stehen vorn, damit diese Meldung sie nicht verdrängt.
+    const messages=[...(features.outputs.get(plate)?.notes||[]),...(prepared.supportNotes||[]),...(supports?.warning?[supports.warning]:[])];
+    if(messages.length)notify(messages.join('\n'),!!supports?.warning||prepared.warned);
     setJobStatus(`${shown?'Vorschau bereit: '+preview.layers.length+' Schichten':'Platte vorbereitet'}${supports?' · '+supports.text:''}${skippedNote(prepared.ignored)}`);
   }catch(e){setJobStatus(String(e).split('\n').slice(0,2).join(' '));notify(String(e),true)}finally{jobRunning=false;endProgress();render()}
 }
@@ -2025,8 +2474,8 @@ async function sliceAllPlates(){
       const warning=features.outputs.get(plate.id)?.supportInfo?.warning;
       return warning?[`${plate.name}: ${warning}`]:[];
     });
-    const messages=[...jobs.flatMap(j=>j.prepared.supportNotes||[]),...warnings];
-    if(messages.length)notify(messages.join('\n'),warnings.length>0);
+    const messages=[...(features.outputs.get(state.ui.active_plate)?.notes||[]),...jobs.flatMap(j=>j.prepared.supportNotes||[]),...warnings];
+    if(messages.length)notify(messages.join('\n'),warnings.length>0||jobs.some(j=>j.prepared.warned));
     setJobStatus(cancelAll?`Abgebrochen, ${done} von ${jobs.length} Platten vorbereitet`:`${done} Platten vorbereitet; noch nicht exportiert`);
   }catch(e){setJobStatus(`${done} von ${plates.length} Platten fertig. ${String(e).split('\n')[0]}`);notify(String(e),true)}finally{jobRunning=false;endProgress();render()}
 }
@@ -2034,10 +2483,31 @@ async function exportGcode(){
   const plate=state.ui.active_plate,out=features.outputs.get(plate);
   if(!out)return notify('Bitte zuerst diese Platte slicen.',true);
   if(out.stamp!==stampPlate(plate))return notify('Die Vorschau ist veraltet. Bitte vor dem Export neu slicen.',true);
-  if(out.supportInfo?.warning&&!await confirmRemove(`${out.supportInfo.warning}\n\nG-Code trotzdem speichern?`))return;
+  const info=out.supportInfo;
+  if(info?.blocking?.length)return notify(`Export gesperrt: ${info.blocking.join(', ')}.\n${info.warning}\n${BLOCK_ADVICE}`,true);
+  if(info?.warning&&!await confirmRemove(`${info.warning}\n\nG-Code trotzdem speichern?`))return;
   try{const extension=out.name?.toLowerCase().endsWith('.bgcode')?'bgcode':'gcode';const name=(out.name||'Druck.gcode').replace(/\.(?:bgcode|gcode)$/i,'');const path=await invoke('choose_output',{name,extension});if(!path)return;
     await invoke('export_preview',{source:out.path,output:path});out.savedPath=path;if(previewMode)previewPath='Export: '+path;setJobStatus(`G-Code gespeichert: ${path}`);render();
   }catch(e){notify(String(e),true)}
+}
+
+function renderExportDialog(){
+  const row=(format,title,text)=>`<button class="full export-choice" data-action="export-as" data-format="${format}"><strong>${title}</strong><span>${text}</span></button>`;
+  return `<div class="export-dialog">${row('3mf','3MF','Projekt mit Einstellungen, Bemalung und Stützen')}${row('stl','STL','Nur die Geometrie der Modelle in Bettlage')}${row('obj','OBJ','Nur die Geometrie, je Modell ein benanntes Objekt')}</div>`;
+}
+async function exportMeshes(format){
+  try{
+    const plate=state.ui.active_plate;
+    const prepared=await prepareJob(plate,{quiet:true});
+    if(!prepared)return;
+    const output=await outputPath(format,plate);
+    if(!output)return;
+    const notes=await invoke('export_mesh',{enginePath:state.engine_path,job:prepared.job,output});
+    if(notes.length)notify(notes.join('\n'));
+    setJobStatus(`${format.toUpperCase()} gespeichert: ${output}`);
+  }catch(e){
+    notify(String(e),true);
+  }
 }
 
 async function exportProject(){
@@ -2090,25 +2560,18 @@ function bindViewport(){
   if(!window.__TAURI__)return;
   try{
     viewport=new Viewport({
-      select(key){state.ui.selected_model_id=key;update()},
+      select(key,mods){selectModel(key,mods)},
+      menu:modelMenu,
       move(key,position){models.moveTo(key,position);update()},
-      gizmo(key,name,values,placement){
-        const model=state.models.find(m=>m.id===key); if(!model)return;
-        models.remember();
-        if(name==='rotate') {model.rotation=values;if(placement){model.position=placement.slice(0,2);model.bedZ=placement[2];delete model.sink;}}
-        else if(name==='scale') model.scale=values;
-        else {model.position=values.slice(0,2);model.bedZ=Math.max(0,values[2]);delete model.sink;}
-        update();
-      },
-      rotate(key,rotation){
-        const model=state.models.find(m=>m.id===key); if(!model)return;
-        models.remember(); model.rotation=rotation.map(v=>Math.round(v*1e6)/1e6); update();
-      },
+      gizmo(key,name,values){if(models.gizmo(key,name,values))update()},
+      rotate(key,rotation){if(models.gizmo(key,'rotate',rotation))update()},
       face(key,normal){models.layOnFace(key,normal);update()},
       pick(tool,hit){features.pick(tool,hit)},
       paint:paintAt,
       strokeEnd(){strokeActive=false;strokeApplied=false;update()},
       supportPoint(point){onSupportPick(point)},
+      pathPick(index){pathPicked(index,false)},
+      pathEdit(index){pathPicked(index,true)},
       supportWipe(points){onSupportWipe(points)},
       supportPreview(point){return supportPreview(point)},
       sectionPoint(point){const index={X:0,Y:1,Z:2}[sectionState.orientation[1]];sectionState.position=clampSectionPosition(point[index],currentBed(),sectionState.orientation);sectionState.pickPoint=false;scheduleRender()},
@@ -2132,15 +2595,19 @@ function workbenchAction(action,el){
   switch(action){
     case'undo':changed=models.undo();break;
     case'redo':changed=models.redo();break;
-    case'duplicate-model':changed=models.duplicate();break;
+    case'duplicate-model':if(markedModels().length>1){duplicateModels();return true}changed=models.duplicate();break;
     case'delete-model':
+      if(markedModels().length>1){removeModels();return true}
       if(model&&!meshes.has(model.path)){
         models.remember();
         state.models=state.models.filter(m=>m!==model);
         state.ui.selected_model_id=plateModels(state).at(-1)?.id||'';
       }else changed=models.remove();
       break;
+    case'open-gcode':openGcodeFile();return true;
     case'arrange-models':changed=models.arrangeAll();break;
+    case'model-order-up':changed=models.moveInOrder(-1);break;
+    case'model-order-down':changed=models.moveInOrder(1);break;
     case'auto-orient':changed=models.autoOrient();break;
     case'center-model':changed=models.center();break;
     case'mirror-model':changed=models.mirror(Number(d.axis));break;
@@ -2149,6 +2616,7 @@ function workbenchAction(action,el){
     case'reset-rotation':changed=models.resetRotation();break;
     case'add-volume':changed=models.addVolume(d.kind);break;
     case'remove-volume':changed=models.removeVolume(Number(d.index));break;
+    case'restore-volume':{const back=model&&models.restoreType(model.id,Number(d.index));if(back)loadMesh(back.path);changed=!!back;break}
     case'add-range':changed=models.addRange();break;
     case'remove-range':changed=models.removeRange(Number(d.index));break;
     case'remove-extra':changed=models.setExtra(d.owner,Number(d.index),d.key,undefined);break;
@@ -2160,6 +2628,9 @@ function workbenchAction(action,el){
       break;
     }
     case'toggle-triangles':state.ui.show_triangles=!state.ui.show_triangles;break;
+    case'adopt-bed':adoptBed();return true;
+    case'toggle-bed-texture':state.ui.show_bed_texture=state.ui.show_bed_texture===false;break;
+    case'toggle-bed-model':state.ui.show_bed_model=state.ui.show_bed_model===false;break;
     case'paint-kind':toolOptions.kind=d.kind;toolOptions.state=1;render();return true;
     case'paint-state':{
       const value=Number(d.value);
@@ -2276,6 +2747,14 @@ function workbenchChange(el){
 async function handleAction(action,el){
  if(action==='dlg-ok'){okAppDialog();return}
  if(action==='dlg-cancel'){cancelAppDialog();return}
+ if(action==='delete-process'&&state&&await deleteProcesses())return;
+ if(action==='duplicate-process'&&state&&duplicateProcesses())return;
+ if(action==='open-export'){openModal('export');render();return;}
+ if(action==='export-as'){closeModal();await (el.dataset.format==='3mf'?exportProject():exportMeshes(el.dataset.format));return;}
+ if(action==='plugins-open'){openModal('plugins');render();await pluginPanel.open();return;}
+ if(action.startsWith('plugin-')){await pluginPanel.action(action,el);return;}
+ if(action==='flash-open'){openModal('firmware');render();await firmwarePanel.open();return;}
+ if(action.startsWith('flash-')){await firmwarePanel.action(action);return;}
  if(action==='serial-open'){openModal('serial');render();await serialPanel.open();return;}
  if(action.startsWith('serial-')){await serialPanel.action(action,el);return;}
  if(action!=='auto-menu')autoConfigActions.view.autoMenu='';if(workbenchAction(action,el))return;const handled=features.action(action,el);if(handled){await handled;return}const proc=activeProcess(),bundle=currentProfile(),p=bundle.profile;const run=actionTable[action];if(run){await run({proc,el,bundle,p,action});return}
@@ -2288,6 +2767,8 @@ app.addEventListener('click',e=>{
   if(e.target.closest('[data-model-enabled]'))return;
   const el=e.target.closest('[data-action]');
   if(!el||(el.dataset.action==='click-backdrop'&&e.target!==el))return;
+  if(el.dataset.action==='pick-model')return selectModel(el.dataset.id,{ctrl:e.ctrlKey||e.metaKey,shift:e.shiftKey});
+  if(el.dataset.action==='pick-process')return selectProcess(el.dataset.id,{ctrl:e.ctrlKey||e.metaKey,shift:e.shiftKey});
   handleAction(el.dataset.action,el);
 });
 function renamePlate(plate){
@@ -2300,11 +2781,18 @@ app.addEventListener('dblclick',e=>{
   // Der erste Klick hat neu gezeichnet: den aktuellen Reiter nehmen.
   if(tab)setTimeout(()=>renamePlate(tab.dataset.id),30);
 });
+// Das Browsermenü nur in Textfeldern zulassen (Ausschneiden, Kopieren, Einfügen).
+document.addEventListener('contextmenu',e=>{if(!typing(e.target))e.preventDefault()});
+document.addEventListener('pointerdown',e=>{if(menuOpen()&&!menuContains(e.target))closeMenu()},true);
+// Letzter Schritt fürs Absturzprotokoll: nur der Name der angeklickten Aktion, keine Inhalte.
+document.addEventListener('click',e=>{const step=e.target?.closest?.('[data-action]')?.dataset?.action;if(step&&window.__TAURI__)invoke('ui_step',{step}).catch(()=>{})},true);
+globalThis.addEventListener?.('blur',closeMenu);
 app.addEventListener('contextmenu',e=>{
   const tab=e.target.closest('.plate-tab');
-  if(!tab)return;
-  e.preventDefault();
-  renamePlate(tab.dataset.id);
+  if(tab){e.preventDefault();return renamePlate(tab.dataset.id)}
+  const row=e.target.closest('[data-action="pick-model"],[data-action="pick-process"]');
+  if(row)return (row.dataset.action==='pick-model'?modelMenu:processMenu)(row.dataset.id,e.clientX,e.clientY);
+  if(e.target.closest('[data-keep-scroll="models"]'))modelMenu('',e.clientX,e.clientY);
 });
 app.addEventListener('input',e=>{
   const live=e.target.dataset.live;
@@ -2338,6 +2826,7 @@ app.addEventListener('input',e=>{
 });
 app.addEventListener('input',e=>{const field=e.target.dataset.filterSelect;if(!field)return;const select=app.querySelector(`select[data-field="${field}"]`);if(!select)return;const query=e.target.value.trim().toLocaleLowerCase();for(const option of select.options){if(option.value)option.hidden=!option.textContent.toLocaleLowerCase().includes(query)}});
 app.addEventListener('change',async e=>{const el=e.target,field=el.dataset.field;
+  if(el.id==='serial-control-enable'||el.id==='serial-jog-step'){await serialPanel.action(el.id==='serial-control-enable'?'serial-control-toggle':'serial-jog-step',el);return;}
  if(el.dataset.live)return;
  for(const handle of earlyChange)if(handle(el))return;
  if(el.dataset.section){const key=el.dataset.section;if(key==='orientation'){
@@ -2350,7 +2839,7 @@ app.addEventListener('change',async e=>{const el=e.target,field=el.dataset.field
   return;
  }
  if(el.dataset.preview){const key=el.dataset.preview;previewView[key]=['layer','minLayer'].includes(key)?Number(el.value):el.type==='checkbox'?el.checked:el.value;if(key==='layer')previewView.minLayer=Math.min(previewView.minLayer||0,previewView.layer);if(key==='minLayer')previewView.minLayer=Math.min(previewView.minLayer,previewView.layer);scheduleRender();return}
- if(workbenchChange(el)||features.change(el)||wizard.change(el)||cr3d.change(el))return;
+ if(workbenchChange(el)||nozzleValues.change(el)||features.change(el)||wizard.change(el)||cr3d.change(el))return;
  const bundle=currentProfile(),proc=activeProcess();
  if(el.dataset.field==='update-repo'){state.ui.update_repo=el.value.trim();update();return}
  for(const handle of lateChange)if(handle(el,proc))return;
@@ -2369,7 +2858,7 @@ app.addEventListener('change',async e=>{const el=e.target,field=el.dataset.field
   const parts=el.dataset.all.split(';').map(s=>s.trim()),slot=Number(el.dataset.slot);
   parts[slot]=el.dataset.type==='bool'?String(el.checked):el.value.trim();
   writeSetting(el.dataset.setting,parts.map(v=>parseValue(v,el.dataset.type==='bool'?'bool':'')),proc,processProfile(proc));return}
- if(el.dataset.setting){highlightKey='';writeSetting(el.dataset.setting,el.dataset.type==='bool'?el.checked:parseValue(el.value,el.dataset.type),proc,processProfile(proc));return}
+ if(el.dataset.setting){highlightKey='';const entered=el.value,key=el.dataset.setting;writeSetting(key,el.dataset.type==='bool'?el.checked:parseValue(el.value,el.dataset.type),proc,processProfile(proc));const wrong=settingProblem(key,entered,printerOf(proc)?.settings?.nozzle_diameter??proc?.values?.nozzle_diameter);if(wrong)notify(wrong,true);return}
  if(el.dataset.assignmentKey){const o=option();if(o)o.assignments[el.dataset.assignmentKey]=parseValue(el.value,catalogByKey.get(el.dataset.assignmentKey)?.type);update();return}
  if(el.dataset.baseKey){bundle.profile.base_parameters[el.dataset.baseKey]=parseValue(el.value,catalogByKey.get(el.dataset.baseKey)?.type);update();return}
  if(el.dataset.assignKey){if(autoConfigActions.view.assignDraft)autoConfigActions.view.assignDraft[el.dataset.assignKey]=el.value;return}
@@ -2387,7 +2876,10 @@ app.addEventListener('change',async e=>{const el=e.target,field=el.dataset.field
  if(el.hasAttribute('data-printer-material-sort')){printerMaterialSort=el.value==='manufacturer'?'manufacturer':'type';render();return}
  if(el.dataset.printerMaterial){const pr=state.printers.find(x=>x.id===libraryActions.view.printerEdit);if(!pr)return;const m=el.dataset.printerMaterial;const disabled=new Set(pr.disabled_materials||[]);el.checked?disabled.delete(m):disabled.add(m);pr.disabled_materials=[...disabled];if(!el.checked&&pr.default_material===m)pr.default_material='';update();return}
  if(el.dataset.materialAppearance){const f=state.filaments.find(p=>p.id===libraryActions.view.filamentEdit);if(f)setAppearance(f,el.dataset.materialAppearance,el.type==='checkbox'?el.checked:el.value);update();return}
+ if(el.dataset.filamentVar){const pool=[...state.filaments,...state.printers.flatMap(p=>p.material_profiles||[])];const f=pool.find(p=>p.id===libraryActions.view.filamentEdit);if(f){(f.vars??={})[el.dataset.filamentVar]=el.value===''?'':Number(el.value)}update();return}
  if(el.dataset.filamentField){const f=state.filaments.find(p=>p.id===libraryActions.view.filamentEdit);if(f)f[el.dataset.filamentField]=el.type==='checkbox'?el.checked:el.type==='number'?(el.value===''?'':Number(el.value)):el.value;update();return}
+ if(expertRules.change(el))return;
+ if(el.dataset.printerList){const p=state.printers.find(p=>p.id===libraryActions.view.printerEdit);if(p){const v=el.dataset.printerList==='plates'?parsePlates(el.value):parseAreas(el.value);if(Array.isArray(v)){p.plates=v;if(!v.includes(p.bed_type))p.bed_type=''}else{if(v.errors.length)notify(v.errors.join(' · '),true);else p.exclude_areas=v.areas}}update();return}
  if(el.dataset.printerField){const p=state.printers.find(p=>p.id===libraryActions.view.printerEdit);if(p)p[el.dataset.printerField]=el.type==='checkbox'?el.checked:el.type==='number'?Number(el.value):el.value;update();return}
  if(!field)return;
  const handleField=fieldTable[field];
@@ -2395,14 +2887,20 @@ app.addEventListener('change',async e=>{const el=e.target,field=el.dataset.field
  update();
 });
 $('#profile-upload').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';await importFile(f)});
+document.addEventListener('change',e=>{if(e.target?.dataset?.pluginSetting)pluginPanel.change(e.target)});
+document.addEventListener('change',e=>{if(e.target?.dataset?.flash)firmwarePanel.change(e.target)});
 document.addEventListener('input',e=>{if(appDialog&&e.target?.id==='dlg-input')appDialog.value=e.target.value});
-document.addEventListener('input',e=>zones.input(e.target));
+document.addEventListener('input',e=>{zones.input(e.target);sliceSelect.input(e.target);gcodeEditor.input(e.target)});
 document.addEventListener('keydown',e=>{
   if(appDialog){
     if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();cancelAppDialog()}
     else if(e.key==='Enter'&&e.target?.tagName!=='BUTTON'){e.preventDefault();e.stopImmediatePropagation();okAppDialog()}
     return;
   }
+  // Neu laden und Drucken der Oberfläche gehören nicht zum Programm.
+  if(e.key==='F5'||((e.ctrlKey||e.metaKey)&&['r','p'].includes(e.key.toLowerCase()))){e.preventDefault();return}
+  if(e.key==='Escape'&&menuOpen()){closeMenu();return}
+  if(selectionKey(e))return;
   if(e.key==='F2'&&!modal&&state){e.preventDefault();renamePlate(state.ui.active_plate);return;}
   if(e.key==='Escape'&&sectionState.pickPoint){sectionState.pickPoint=false;scheduleRender();return;}
   if(e.key==='Escape'&&modal){
@@ -2432,6 +2930,7 @@ async function refreshLanguageCatalog() {
   const original=rawLanguageCatalog.map(c=>({...c,options:(c.options||[]).map(o=>({...o}))}));
   catalog=applyEngineTexts(original,texts,lang)
     .map(c=>({...c,label:lang==='de'?(PLACE.get(c.key)?.label||c.label):c.label}));
+  for(const spec of [...P.AUTO_WIDTH_SPECS,...P.COASTING_SPECS])if(!catalog.some(c=>c.key===spec.key))catalog.push({...spec,tab:'Extruder',group:'',options:[]});
   catalogByKey=new Map(catalog.map(c=>[c.key,c]));
 }
 document.addEventListener('change',async event=>{
@@ -2492,6 +2991,8 @@ async function boot(){
     }
     if(needsFirstRun(state))wizard.start({first:true,view:'hub'});
     window.__TAURI__?.event?.listen('simpliy-close-requested',()=>closeRequested());
+    if(window.__TAURI__)watchOriginals().catch(e=>console.error('Dateiprüfung:',e));
+    if(window.__TAURI__)setInterval(()=>fileWatch.check(watchedPaths(state.models)).catch(e=>console.error('Dateiprüfung:',e)),1500);
     reportUnsaved();
     // Neueste Prusa-Engine holen (im Hintergrund, nicht beim Start blockierend).
     setTimeout(()=>engineUpdate.check(),4000);
@@ -2501,4 +3002,17 @@ async function boot(){
 }
 applyTheme();
 watchSystemTheme();
+// Parameterhilfe beim Überfahren einer Einstellung (nur Anzeige; liest Werte, schreibt nie zurück).
+mountSimpliyTooltips(document.body,{
+  settingState,
+  getProcessContext:()=>{
+    if(!state)return {};
+    try{return {...processContext(),optionLabel:(key,value)=>catalogByKey?.get(key)?.options?.find(o=>o.value===value)?.label};}
+    catch{return {};}
+  },
+  getSupportContext:()=>{const model=state&&selectedModel();return model?{settings:supports.settings(model)}:{};},
+  getLanguage,
+  getTheme:()=>resolvedTheme()==='light'?'light':'dark',
+  delay:500,
+});
 boot();

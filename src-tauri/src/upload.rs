@@ -134,13 +134,33 @@ impl Client {
             }
         }
         // Ein Server darf vor dem Ende antworten (z. B. 401); diese Antwort ist aussagekraeftiger.
+        // Gelesen wird bis zum Ende der Antwort (Content-Length oder letzter Chunk), nicht bis der Server die Verbindung schliesst:
+        // Manche Geraete halten sie trotz „Connection: close“ offen, und ein sofortiges Schliessen des Servers kann die Antwort unter Windows verwerfen.
+        // Ohne Laengenangabe gilt weiter das Ende der Verbindung.
         let mut raw = Vec::new();
-        let read = stream.take(MAX_RESPONSE).read_to_end(&mut raw);
+        let mut read_error = None;
+        let mut buffer = [0u8; 8192];
+        while (raw.len() as u64) < MAX_RESPONSE {
+            match stream.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(count) => {
+                    raw.extend_from_slice(&buffer[..count]);
+                    if framed_complete(&raw) {
+                        break;
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => {
+                    read_error = Some(error);
+                    break;
+                }
+            }
+        }
         match parse_response(&raw) {
             Some(response) if write_error.is_none() || !response.success() => Ok(response),
             _ => {
                 let reason = write_error
-                    .or(read.err())
+                    .or(read_error)
                     .map_or("unvollständige Antwort".to_owned(), |e| e.to_string());
                 Err(format!("Verbindung zum Drucker abgebrochen: {reason}"))
             }
@@ -150,6 +170,14 @@ impl Client {
     fn get(&self, path: &str, headers: &[(&str, &str)]) -> Result<Response, String> {
         self.request("GET", path, headers, &[], &|_, _| {})
     }
+}
+
+/// Ist die Antwort durch Content-Length oder den letzten Chunk als vollstaendig erkennbar? (Ohne Laengenangabe: nein.)
+fn framed_complete(raw: &[u8]) -> bool {
+    let Some(split) = raw.windows(4).position(|w| w == b"\r\n\r\n") else { return false };
+    let head = String::from_utf8_lossy(&raw[..split]).to_ascii_lowercase();
+    let framed = head.contains("transfer-encoding: chunked") || head.lines().any(|l| l.starts_with("content-length:"));
+    framed && parse_response(raw).is_some()
 }
 
 fn parse_response(raw: &[u8]) -> Option<Response> {
@@ -259,13 +287,18 @@ pub fn test(target: &Target) -> Result<String, String> {
     }
 }
 
-pub fn send(target: &Target, file: &Path, name: &str, start: bool, progress: &dyn Fn(usize, usize)) -> Result<String, String> {
+/// `allow_unchecked`: Der Benutzer hat ausdrücklich bestätigt, eine nicht von Simpliy geprüfte Datei zu senden.
+pub fn send(target: &Target, file: &Path, name: &str, start: bool, allow_unchecked: bool, progress: &dyn Fn(usize, usize)) -> Result<String, String> {
     let name = remote_name(name)?;
     let extension = file.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     if !["gcode", "bgcode"].contains(&extension.as_str()) {
         return Err("Nur G-Code kann gesendet werden.".into());
     }
-    let data = std::fs::read(file).map_err(|e| format!("G-Code nicht lesbar: {e}"))?;
+    // Gesendet werden genau die Bytes, die die Ausgabefreigabe geprüft hat.
+    let (data, status) = crate::release::permitted(file)?;
+    if status == crate::release::Status::Unchecked && !allow_unchecked {
+        return Err(format!("{}Diese Datei wurde nicht von Simpliy geprüft (fremde oder nachträglich veränderte Datei ohne Prüfstand).", crate::release::UNCHECKED));
+    }
     let client = Client::new(&target.address)?;
     let binary = ("Content-Type", "application/octet-stream");
 
@@ -405,7 +438,7 @@ mod tests {
     fn upload_with(kind: Kind, answers: Vec<&'static str>, start: bool) -> (Result<String, String>, Vec<String>) {
         let (address, requests) = server(answers);
         let path = gcode();
-        let result = send(&Target { kind, address, secret: "geheim".into() }, &path, "Teil 1.gcode", start, &|_, _| {});
+        let result = send(&Target { kind, address, secret: "geheim".into() }, &path, "Teil 1.gcode", start, true, &|_, _| {});
         let _ = std::fs::remove_file(path);
         (result, requests.iter().map(|r| String::from_utf8_lossy(&r.borrow()).into_owned()).collect())
     }
@@ -459,6 +492,16 @@ mod tests {
     }
 
     #[test]
+    fn framing_detects_the_end_of_an_answer_without_waiting_for_the_connection_to_close() {
+        assert!(framed_complete(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"));
+        assert!(!framed_complete(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n{}"), "Rest fehlt noch");
+        assert!(framed_complete(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n"));
+        assert!(!framed_complete(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n"));
+        assert!(!framed_complete(b"HTTP/1.1 200 OK\r\n\r\nohne Laenge"), "ohne Laengenangabe gilt das Ende der Verbindung");
+        assert!(!framed_complete(b"HTTP/1.1 200 OK\r\nContent-Len"));
+    }
+
+    #[test]
     fn helpers() {
         assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
         assert!(remote_name("x.exe").is_err());
@@ -495,8 +538,10 @@ mod tests {
                 let status = if request_line.starts_with("PUT") { "201 Created" } else { "200 OK" };
                 let mut out = stream;
                 out.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").as_bytes()).unwrap();
-                // sauber beenden (erst fertig senden, dann Rest lesen), sonst meldet Windows „Verbindung zurückgesetzt“
-                let _ = out.shutdown(std::net::Shutdown::Write);
+                // Wie ein HTTP/1.1-Server mit Content-Length: Antwort senden und warten, bis der Client die Verbindung schliesst. Wer zuerst schliesst
+                // (FIN direkt nach dem Senden), kann die Antwort unter Windows durch ein Zuruecksetzen verlieren.
+                // Der Client liest nach Content-Length und schliesst dann; unter Windows geht das FIN auf Loopback sporadisch verloren, deshalb nicht endlos warten.
+                let _ = reader.get_ref().set_read_timeout(Some(std::time::Duration::from_secs(2))); // auf dem Handle, der liest (Optionen gelten unter Windows nicht fuer Klone)
                 let mut rest = Vec::new();
                 let _ = reader.read_to_end(&mut rest);
                 seen.push((request_line.trim().to_owned(), length, key));
@@ -507,7 +552,7 @@ mod tests {
         assert_eq!(test(&target).unwrap(), "PrusaLink erreichbar");
         let file = std::env::temp_dir().join(crate::uid("simpliy-upload")).with_extension("gcode");
         std::fs::write(&file, vec![b'G'; 150_000]).unwrap();
-        send(&target, &file, "Wuerfel.gcode", false, &|_, _| {}).unwrap();
+        send(&target, &file, "Wuerfel.gcode", false, true, &|_, _| {}).unwrap();
         let seen = server.join().unwrap();
         assert!(seen[0].0.starts_with("GET /api/v1/status "), "{:?}", seen[0]);
         assert!(seen[1].0.starts_with("PUT /api/v1/files/usb/Wuerfel.gcode "), "{:?}", seen[1]);

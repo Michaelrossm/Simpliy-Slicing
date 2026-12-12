@@ -12,6 +12,16 @@ pub const FALLBACK_WIDTH: f64 = 2.4;
 
 /// Pfeiler und Mini, die auf dem Teil stehen, baut das Programm als gerade Saeule.
 /// Prusa legt deren unterste Lage auf gekruemmte Flaechen, eine Bahn haengt dann in der Luft.
+/// Vom Benutzer gesperrt: keine automatische Änderung, kein Ersatz beim Slicen, kein Neuerzeugen.
+pub fn is_locked(support: &Support) -> bool {
+    support.extra.get("locked") == Some(&Value::Bool(true))
+}
+
+/// Gesperrt im gespeicherten Auftrag (JSON-Zeile).
+pub fn row_locked(row: &serde_json::Map<String, Value>) -> bool {
+    row.get("locked") == Some(&Value::Bool(true))
+}
+
 pub fn is_column(support: &Support) -> bool {
     matches!(support.style(), Some("pillar" | "mini")) && support.bottom_z > 1e-6 && support.extra.get("__internal_retry_native") != Some(&Value::Bool(true))
 }
@@ -37,7 +47,7 @@ pub struct Shape {
 /// Name, Vorgabe, kleinster, groesster Wert.
 pub const SHAPE: [(&str, f64, f64, f64); 9] = [
     ("bodyWidth", 3.0, 1.2, 20.0),    // Durchmesser eines einzelnen Astes
-    ("tipWidth", 1.8, 0.8, 10.0),     // Durchmesser des Halses
+    ("tipWidth", 2.4, 0.8, 10.0),     // Durchmesser des Halses (6 Linienbreiten bei 0,4 mm)
     ("contactWidth", 4.0, 1.2, 12.0), // Kontaktflaeche wie ein Prusa-Pfeiler
     ("tipHeight", 1.5, 0.3, 10.0),
     ("baseWidth", 7.0, 1.2, 40.0),   // Fuss auf dem Bett
@@ -120,6 +130,9 @@ pub struct Support {
     /// Kante oder tiefster Punkt statt Flaeche.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placed: Option<String>,
+    /// Von „Gemischt“ als Knotenblech oder Faecher gewaehlt: Gelingt die Form nicht, waechst die Stuetze normal im Baum mit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mixed: Option<bool>,
     /// Zweiter Versuch mit schlankem Ast, nur waehrend der Planung.
     #[serde(skip)]
     pub slim: bool,
@@ -170,12 +183,24 @@ pub struct Settings {
     pub detect_edges: bool,
     #[serde(deserialize_with = "only_true")]
     pub detect_minima: bool,
+    /// Nach dem Slicen nachgewiesen schwebende Stellen örtlich reparieren (Stützblock, andere Form) und neu prüfen.
+    #[serde(deserialize_with = "only_true")]
+    pub repair_floating: bool,
     pub min_area: f64,
     pub mini_width: f64,
     /// Regel: niedrigere Stuetzen werden Mini.
     pub mini_below: f64,
     /// Regel: groessere Flaechen ueber dem Bett bekommen Pfeiler.
     pub pillar_area: f64,
+    /// Regel für „Gemischt“: Knotenblech, wenn eine Wand höchstens so weit entfernt ist (mm, 0 = aus).
+    /// Jede so gewählte Form muss sich in `candidates` gegen Baum und Säule behaupten.
+    /// Standard 0 (aus), bis die Freigabeprüfung an den Testmodellen ohne Befund besteht.
+    pub gusset_reach: f64,
+    /// Regel für „Gemischt“: Fächer unter Flächen bis zu dieser Größe (mm², 0 = aus).
+    pub fan_area: f64,
+    /// Automatische Optimierung der automatischen Stützen: „off“ (Standard, wie bisher), „balanced“, „stability“,
+    /// „material“, „time“ oder „removal“. Bemisst Äste nach Höhe, Bahnbreite und Material und gewichtet die Kandidaten.
+    pub optimize_goal: String,
     #[serde(deserialize_with = "only_true")]
     pub heatmap: bool,
     pub body_width: f64,
@@ -258,10 +283,14 @@ impl Default for Settings {
             detect_surfaces: true,
             detect_edges: false,
             detect_minima: false,
+            repair_floating: true,
             min_area: 0.0,
             mini_width: 2.0,
             mini_below: 5.0,
             pillar_area: 400.0,
+            gusset_reach: 0.0,
+            fan_area: 0.0,
+            optimize_goal: "off".into(),
             heatmap: false,
             body_width: shape.body_width,
             tip_width: shape.tip_width,
@@ -378,8 +407,8 @@ impl Settings {
                 "honeycomb" => ("honeycomb", 1.5),
                 _ => ("rectilinear", 1.0),
             };
-            let layer = plain(get("layer_height")).unwrap_or(0.2).max(0.02);
-            let width = absolute(get("support_material_extrusion_width"), layer).max(plain(get("nozzle_diameter")).unwrap_or(0.4));
+            let nozzle = plain(get("nozzle_diameter")).unwrap_or(0.4);
+            let width = absolute(get("support_material_extrusion_width"), nozzle).max(nozzle);
             if let Some(spacing) = plain(get("support_material_spacing")).filter(|v| *v > 0.0) {
                 s.body_infill = (width / spacing * factor * 100.0).clamp(5.0, 100.0).round();
                 s.body_pattern = name.into();
@@ -410,6 +439,7 @@ impl Settings {
         choice("contactPattern", &self.contact_pattern, &["process", "rectilinear", "grid", "concentric"])?;
         choice("contactLoops", &self.contact_loops, &["process", "on", "off"])?;
         choice("bodyPattern", &self.body_pattern, &BODY_PATTERNS)?;
+        choice("optimizeGoal", &self.optimize_goal, &super::adaptive::GOALS)?;
         for (name, value) in [
             ("spacing", self.spacing),
             ("shaftDiameter", self.shaft_diameter),
@@ -450,6 +480,8 @@ impl Settings {
         range("minArea", self.min_area, 0.0, 100_000.0)?;
         range("miniBelow", self.mini_below, 0.0, 100.0)?;
         range("pillarArea", self.pillar_area, 1.0, 1_000_000.0)?;
+        range("gussetReach", self.gusset_reach, 0.0, 40.0)?;
+        range("fanArea", self.fan_area, 0.0, 100_000.0)?;
         for ((name, _, low, high), value) in SHAPE.iter().zip(self.shape().values()) {
             range(name, value, *low, *high)?;
         }
@@ -531,7 +563,9 @@ impl Data {
 
 /// Was die Oberflaeche zum Zeichnen des Werkzeugfensters braucht.
 /// Nur diese Prozesswerte braucht die Planung, mehr schickt die Oberflaeche nicht.
-const PROCESS_KEYS: [&str; 36] = [
+const PROCESS_KEYS: [&str; 37] = [
+    // Material: weiche Filamente (TPU/Flex) bekommen bei der adaptiven Dimensionierung kräftigere Äste.
+    "filament_type",
     "layer_height", "first_layer_height", "nozzle_diameter", "extrusion_width", "external_perimeter_extrusion_width",
     "raft_layers", "support_material", "support_material_style", "support_material_speed", "support_material_extruder",
     "support_material_angle", "support_material_extrusion_width", "support_material_xy_spacing",

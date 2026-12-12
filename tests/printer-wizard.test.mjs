@@ -482,10 +482,40 @@ test('Farbe: zweifarbig und transparent', async () => {
 
 test('Auto-Konfiguration „Material“ und „Schichthöhe“ gehören fest dazu und kommen zurück, wenn sie fehlen', () => {
   const full = P.autoCategories({}).map(c => c.id);
-  assert.deepEqual(full.slice(0, 2), ['material', 'quality']);
+  assert.deepEqual(full.slice(0, 3), ['nozzle', 'material', 'quality']);
   const hidden = P.autoCategories({auto_categories: [{id: 'quality'}, {id: 'extras'}]}).map(c => c.id);
-  assert.deepEqual(hidden, ['material', 'quality', 'extras'], 'Material wieder an erster Stelle');
+  assert.deepEqual(hidden, ['nozzle', 'material', 'quality', 'extras'], 'Düse und Material wieder vorn');
   const custom = P.autoCategories({auto_categories: [{id: 'extras'}, {id: 'cat-1', name: 'Meine'}]});
   assert.ok(custom.some(c => c.id === 'material') && custom.some(c => c.id === 'quality'));
   assert.equal(custom.find(c => c.id === 'cat-1').name, 'Meine');
+});
+
+test('Assistent: Startseite und Auswahlliste nennen dieselbe Katalogzahl', () => {
+  const html = renderWizard({view: 'hub', first: true, catalog: CATALOG, printerCount: 0, answers: initialAnswers()});
+  assert.ok(html.includes(`(${CATALOG.length} Modelle)`), html.slice(0, 400));
+});
+
+test('Assistent: Zusammenfassung widerspricht nicht dem Materialschritt und nicht den übernommenen Skripten', () => {
+  const entry = CATALOG.find(c => c.id === 'prusa30-prusa-mk3s-mk3s' || /MK3S & MK3S\+$/.test(c.model));
+  assert.ok(entry?.scripts?.start_gcode, 'Katalogeintrag mit Startcode');
+  const model = {view: 'wizard', step: STEPS.length - 1, first: false, catalog: CATALOG, error: '', answers: initialAnswers(entry)};
+  const html = renderWizard(model);
+  assert.match(html, /Materialien<\/th><td>keine/);
+  assert.doesNotMatch(html, /Start- und Endcode des Herstellers sind nicht enthalten/);
+  const without = renderWizard({...model, answers: {...model.answers, scripts: {}}});
+  assert.match(without, /Start- und Endcode des Herstellers sind nicht enthalten/);
+});
+
+test('Assistent: ohne Engine-Grundlage wird neu geladen und die Meldung der Engine genannt', async () => {
+  let retries = 0, shown = '';
+  const env = {state: {ui: {}, printers: []}, catalogByKey: byKey, baseFlat: null, render() {}, openModal() {}, closeModal() {}, update() {}, notify() {},
+    fetchJson: async () => CATALOG, features: {}, shell: (a, b, body) => { shown = body; },
+    retryBase: async () => { retries++; return 'PrusaSlicer meldet:\nError: Copying the system presets failed'; }};
+  const wizard = createWizardActions(env);
+  await wizard.start({});
+  await wizard.actions['wizard-pick']({el: {dataset: {id: CATALOG[0].id}}});
+  await wizard.actions['wizard-finish']({el: {dataset: {}}});
+  wizard.render();
+  assert.equal(retries, 1);
+  assert.match(shown, /Copying the system presets failed/);
 });

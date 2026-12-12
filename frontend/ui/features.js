@@ -33,6 +33,8 @@ export function createFeatures(env) {
     processValues: () => env.processValues?.() || {},
     printers: () => env.printers?.() || [],
     printerValues: id => env.printerValues?.(id) || {},
+    activePrinterId: () => env.activePrinterId?.() || '',
+    printerFlavor: id => env.printerFlavor?.(id) || '',
     invoke: (...a) => env.invoke(...a),
     render: () => env.render(),
     openModal: name => env.openModal(name),
@@ -163,12 +165,21 @@ export function createFeatures(env) {
     env.update();
   }
 
+  // Ein laufender Slicing-Auftrag liefert sein Ergebnis in das offene Projekt: solange bleibt es stehen.
+  const projectLocked = () => env.busy() && (env.notify('Während des Slicens kann das Projekt nicht gewechselt werden. Bitte abwarten oder abbrechen.', true), true);
+
+  // Jeder Ausstieg wird protokolliert (Konsole): Ein Abbruch ohne Meldung war sonst von außen nicht zu unterscheiden.
+  const projectLog = text => console.info(`[Projekt öffnen] ${text}`);
   async function openProject() {
+    if (projectLocked()) return projectLog('abgelehnt: Slicen läuft');
     const path = await env.invoke('choose_project', {save: false, name: ''});
-    if (!path) return;
-    if (state().models.length && !await env.confirm('Aktuelle Platten durch das Projekt ersetzen? Der Arbeitsbereich wird vorher gesichert.')) return;
+    if (!path) return projectLog('Dialog ohne Auswahl geschlossen');
+    projectLog(`gewählt: ${path}`);
+    if (state().models.length && !await env.confirm('Aktuelle Platten durch das Projekt ersetzen? Der Arbeitsbereich wird vorher gesichert.')) return projectLog('Ersetzen nicht bestätigt');
     env.setStatus('Projekt wird geöffnet');
-    const doc = await env.invoke('open_project', {path});
+    if (projectLocked()) return projectLog('abgelehnt: Slicen läuft');
+    let doc;
+    try { doc = await env.invoke('open_project', {path}); } catch (e) { projectLog(`Lesen fehlgeschlagen: ${e}`); throw e; }
     const next = structuredClone(state());
     applyProject(next, doc, env.id);
     await replaceWorkspace(() => {
@@ -176,11 +187,14 @@ export function createFeatures(env) {
       state().ui.project_path = path;
       state().ui.selected_model_id = plateModels(state())[0]?.id || '';
     });
+    projectLog(`geöffnet: ${plateModels(state()).length} Modelle auf der aktuellen Platte`);
     env.setStatus(`Projekt geöffnet: ${fileName(path)}`);
   }
 
   async function newProject() {
+    if (projectLocked()) return;
     if (state().models.length && !await env.confirm('Alle Platten leeren? Der Arbeitsbereich wird vorher gesichert.')) return;
+    if (projectLocked()) return;
     await replaceWorkspace(() => {
       const s = state();
       s.models = [];
@@ -273,6 +287,13 @@ export function createFeatures(env) {
     env.render();
   }
 
+  /** Stand der Originaldatei, damit eine spätere Änderung bemerkt wird. */
+  async function originalStamp(model, source) {
+    if (model.original_path) return model.original_stamp;
+    const found = await env.invoke('file_stamps', {paths: [source]}).catch(() => null);
+    return Array.isArray(found) ? found[0] || undefined : undefined;
+  }
+
   async function applyRepair() {
     const model = env.selected();
     const mesh = model && env.meshes().get(model.path);
@@ -297,8 +318,12 @@ export function createFeatures(env) {
     const {report: result, path} = answer;
     await env.loadMesh(path);
     if (!state().models.includes(model) || model.path !== source) return;
+    const stamp = await originalStamp(model, source);
     env.history.remember();
     model.original_path ??= source;
+    model.original_stamp = stamp;
+    model.derived = 'repair';
+    model.repair_tolerance = Number(tolerance);
     model.path = path;
     delete model.paint;
     delete model.signature;
@@ -337,7 +362,9 @@ export function createFeatures(env) {
     await env.loadMesh(answer.path);
     if (!state().models.includes(model) || model.path !== source) return;
     env.history.remember();
+    model.original_stamp = await originalStamp(model, source);
     model.original_path ??= source;
+    model.derived = 'holes';
     model.path = answer.path;
     delete model.paint;
     delete model.signature;
@@ -351,7 +378,7 @@ export function createFeatures(env) {
     if (!model?.original_path) return;
     env.history.remember();
     model.path = model.original_path;
-    for (const key of ['original_path', 'paint', 'signature']) delete model[key];
+    for (const key of ['original_path', 'original_stamp', 'derived', 'repair_tolerance', 'paint', 'signature']) delete model[key];
     env.update();
   }
 
@@ -366,7 +393,7 @@ export function createFeatures(env) {
     if (upload.file) return {path: upload.file, stale: false};
     const plate = state().ui.active_plate;
     const last = outputs.get(plate);
-    return last ? {path: last.path, name: last.name, warning: last.supportInfo?.warning, stale: last.stamp !== env.stamp(plate)} : null;
+    return last ? {path: last.path, name: last.name, warning: last.supportInfo?.warning, blocked: last.supportInfo?.blocking?.length ? last.supportInfo.blocking.join(', ') : '', stale: last.stamp !== env.stamp(plate)} : null;
   }
 
   async function runUpload(send, start = false) {
@@ -382,6 +409,7 @@ export function createFeatures(env) {
     const file = uploadFile();
     if (send && !file) return;
     if (send && file.stale && !await env.confirm('Seit dem Slicen wurde etwas geändert. Den alten G-Code trotzdem senden?')) return;
+    if (send && file.blocked) return env.notify(`Senden gesperrt: ${file.blocked}. Bitte die Stützen ändern und neu slicen.`, true);
     if (send && file.warning && !await env.confirm(`${file.warning}\n\nG-Code trotzdem senden?`)) return;
     if (start && !await env.confirm(`Der Druck startet sofort auf „${printer.name}“.\n\nIst das Druckbett leer, das Filament eingelegt und der Drucker bereit?`, {title: 'Druck jetzt starten?', ok: 'Hochladen und drucken', cancel: 'Abbrechen'})) return;
     Object.assign(upload, {busy: true, text: send ? (start ? 'Wird gesendet, Druck startet …' : 'Wird gesendet …') : 'Verbindung wird geprüft …', error: false});
@@ -391,12 +419,22 @@ export function createFeatures(env) {
       const label = document.querySelector('#upload-message');
       if (upload.busy && label && status.startsWith('Upload')) label.textContent = status;
     }, 400);
+    const sendFile = allowUnchecked => env.invoke('printer_upload', {target, path: file.path, name: file.name || fileName(file.path), start, allowUnchecked});
     try {
+      let stored;
+      if (send) {
+        try { stored = await sendFile(false); } catch (e) {
+          // Nicht von Simpliy geprüfte Datei: nur nach ausdrücklicher Bestätigung, deutlich als ungeprüft benannt
+          if (!String(e).startsWith('UNGEPRÜFT: ')) throw e;
+          if (!await env.confirm(`${String(e).slice(11)}\n\nSimpliy hat diesen G-Code nicht geprüft (keine Stützen-, Bauraum- oder Temperaturprüfung). Trotzdem ungeprüft senden?`, {title: 'Ungeprüfter G-Code', ok: 'Ungeprüft senden', cancel: 'Abbrechen'})) throw Error('Nicht gesendet: ungeprüfter G-Code.');
+          stored = await sendFile(true);
+        }
+      }
       upload.text = send
-        ? `Auf dem Drucker gespeichert: ${await env.invoke('printer_upload', {target, path: file.path, name: file.name || fileName(file.path), start})}. ${start ? 'Druck wurde gestartet.' : 'Druck nicht gestartet.'}`
+        ? `Auf dem Drucker gespeichert: ${stored}. ${start ? 'Druck wurde gestartet.' : 'Druck nicht gestartet.'}`
         : await env.invoke('printer_test', {target});
     } catch (e) {
-      Object.assign(upload, {text: String(e), error: true});
+      Object.assign(upload, {text: String(e).replace(/^Error: /, ''), error: true});
     }
     if (poll) clearInterval(poll);
     upload.busy = false;
@@ -471,6 +509,7 @@ export function createFeatures(env) {
   }
 
   return {
+    applyCalibrationTemplate: template => calibration.applyTemplate(template),
     outputs,
     projectName,
     isRenaming: () => renaming,

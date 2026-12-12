@@ -17,6 +17,18 @@ const MERGE_LEVELS: usize = 3; // hoechstens drei Vereinigungen uebereinander
 const MERGE_SAVING: f64 = 6.0; // mm, die eine Vereinigung mindestens spart
 const BODY_LIMIT: f64 = 2.5; // groesster Stamm = Vielfaches der Astbreite
 const GROWTH: f64 = 0.12; // mm Radius je mm Hoehe
+const TRUNK_ROOM_FACTOR: f64 = 2.0; // Vielfache der Stützlinienbreite: kleinster Stammradius, unter dem die Nachbarbegrenzung der Stämme entfällt
+const TRUNK_OVERLAP_FACTOR: f64 = 1.75; // Vielfache der Stützlinienbreite, um die Nachbarstämme einander durchdringen dürfen
+/// Gewünschter Stammradius nach der Nachbarbegrenzung. `room`: halbe lichte Weite zum nächsten Fuß, `first`: Radius am Stammkopf.
+/// Ab `room − 0,1 ≥ 2 Linienbreiten` darf der Stamm höchstens `room − 0,1 + 1,75 Linienbreiten` erreichen, nie weniger als `first`.
+/// Die Schwelle trägt eine Toleranz: Auf dem 4-mm-Raster ist `room − 0,1` rechnerisch 1,7999999 (Fließkomma).
+pub(super) fn limited_trunk(wanted: f64, first: f64, room: f64, line_width: f64) -> f64 {
+    if room - 0.1 >= TRUNK_ROOM_FACTOR * line_width - 1e-6 {
+        wanted.min((room - 0.1 + TRUNK_OVERLAP_FACTOR * line_width).max(first))
+    } else {
+        wanted
+    }
+}
 const ASIDE: [f64; 4] = [0.6, 1.0, 1.4, 1.8]; // mm, die eine Spitze hoechstens vom Punkt wegrueckt
 
 struct Tip {
@@ -34,11 +46,15 @@ struct Tip {
     as_tree: bool,
     done: bool,
     floor: f64,
+    /// Ziel-Schlankheit der adaptiven Optimierung (freie Länge je Durchmesser), sonst None.
+    slender: Option<f64>,
 }
 
 pub struct Route {
     /// Stelle in `contacts`.
     pub support: usize,
+    /// Anteil mit Kontakt um den gesetzten Punkt.
+    pub reached: f64,
     pub ok: bool,
     pub as_tree: bool,
     pub tip: f64,
@@ -141,11 +157,14 @@ pub fn route_supports(ctx: &Context, contacts: &[Support], cache: &RouteCache) -
                 as_tree: false,
                 done: false,
                 floor: 0.0,
+                slender: support.extra.get("adaptive").and_then(serde_json::Value::as_str)
+                    .map(|goal| super::adaptive::Goal::of(goal).slender_target()).filter(|t| t.is_finite()),
             }),
             None => failed.push(index),
         }
     }
 
+    limit_necks_by_neighbours(ctx, &mut tips);
     crate::supports::plan::profile(&format!("  koepfe {} von {}: {} ms", tips.len(), contacts.len(), clock.elapsed().as_millis()));
     let mut out = Output { branches: Vec::new(), feet: Vec::new(), groups: Vec::new(), segment_contacts: Vec::new() };
     let of_style = |tips: &[Tip], style: &str| -> Vec<usize> {
@@ -170,7 +189,8 @@ pub fn route_supports(ctx: &Context, contacts: &[Support], cache: &RouteCache) -
         }
     }
     for &index in &tree_tips {
-        tips[index].as_tree = !matches!(tips[index].style.as_str(), "tree" | "pillar" | "mini");
+        let free = contacts[tips[index].support].mixed == Some(true);
+        tips[index].as_tree = !free && !matches!(tips[index].style.as_str(), "tree" | "pillar" | "mini");
     }
     crate::supports::plan::profile(&format!("  vor Baeumen {} ms", clock.elapsed().as_millis()));
     trees(ctx, &mut tips, &tree_tips, &mut out, cache);
@@ -195,10 +215,45 @@ pub fn route_supports(ctx: &Context, contacts: &[Support], cache: &RouteCache) -
     }
     let mut routes: Vec<Route> = tips
         .into_iter()
-        .map(|tip| Route { support: tip.support, ok: tip.done, as_tree: tip.as_tree, tip: tip.top, floor: tip.floor, samples: tip.head.samples })
+        .map(|tip| Route { support: tip.support, reached: tip.head.reached, ok: tip.done, as_tree: tip.as_tree, tip: tip.top, floor: tip.floor, samples: tip.head.samples })
         .collect();
-    routes.extend(failed.into_iter().map(|support| Route { support, ok: false, as_tree: false, tip: 0.0, floor: 0.0, samples: Vec::new() }));
+    routes.extend(failed.into_iter().map(|support| Route { support, reached: 0.0, ok: false, as_tree: false, tip: 0.0, floor: 0.0, samples: Vec::new() }));
     Routed { groups: out.groups, segment_contacts: out.segment_contacts, heads, branches: out.branches, routes, dense, feet, strips, solids }
+}
+
+/// Hälse dicht stehender Spitzen dürfen einander nicht berühren: Sonst verschmelzen sie, und zwischen je vier Hälsen
+/// bleibt ein kleiner geschlossener Zwickel, dessen Wandschleife dort beginnt, wo darunter nur der ungefüllte Innenraum
+/// der verschmolzenen Hälse liegt (schwebend). Gemessen 2026-12-09 an ueberhang-tisch ×1,6, Kontaktabstand 2 mm:
+/// Halsradius 1,3–1,5 mm bei 2,0 mm Achsabstand, rund 4900 schwebende Stellen vor der Reparatur. Wie beim Fuß
+/// (`nearest_standing`): höchstens die halbe lichte Weite zum nächsten Nachbarhals, nie unter dem kleinsten druckbaren Radius.
+fn limit_necks_by_neighbours(ctx: &Context, tips: &mut [Tip]) {
+    let mut order: Vec<usize> = (0..tips.len()).filter(|&i| tips[i].points.len() > 1).collect();
+    order.sort_unstable_by(|&a, &b| tips[a].x.total_cmp(&tips[b].x));
+    let overlap = |a: &Tip, b: &Tip| {
+        let low = |t: &Tip| t.points[t.points.len() - 1][2];
+        a.top >= low(b) - 0.5 && b.top >= low(a) - 0.5
+    };
+    let mut caps = vec![f64::INFINITY; tips.len()];
+    for (k, &i) in order.iter().enumerate() {
+        let mut best = f64::INFINITY;
+        for &j in order[..k].iter().rev() {
+            if tips[i].x - tips[j].x > best { break; }
+            if overlap(&tips[i], &tips[j]) { best = best.min((tips[i].x - tips[j].x).hypot(tips[i].y - tips[j].y)); }
+        }
+        for &j in &order[k + 1..] {
+            if tips[j].x - tips[i].x > best { break; }
+            if overlap(&tips[i], &tips[j]) { best = best.min((tips[i].x - tips[j].x).hypot(tips[i].y - tips[j].y)); }
+        }
+        caps[i] = (best - 0.2) / 2.0;
+    }
+    for &i in &order {
+        // Kleinster druckbarer Halsradius: 1,5 Linienbreiten (Wand plus Reserve). Die eingestellte Halsbreite wird nur dort verkleinert,
+        // wo der Nachbar keinen Platz lässt (gemessen: Standardhals 2,4 mm bei 2 mm Kontaktabstand wäre verschmolzen).
+        let cap = caps[i].max(1.5 * ctx.env.line_width);
+        for point in tips[i].points.iter_mut() {
+            point[3] = point[3].min(cap);
+        }
+    }
 }
 
 type Made = ([f64; 2], TipStart, Vec<Point>, Head);
@@ -492,7 +547,7 @@ fn straight_route(ctx: &Context, at: Point, tan: f64, incoming: &[[f64; 2]], sea
 }
 
 /// Stamm unterhalb einer Vereinigung allmaehlich dicker, soweit Platz ist.
-fn thickened(ctx: &Context, points: &[Point], wanted: f64, landed: bool) -> Vec<Point> {
+pub(super) fn thickened(ctx: &Context, points: &[Point], wanted: f64, landed: bool) -> Vec<Point> {
     let mut r = points[0][3];
     if wanted <= r + 0.01 {
         return points.to_vec();
@@ -518,8 +573,36 @@ fn thickened(ctx: &Context, points: &[Point], wanted: f64, landed: bool) -> Vec<
                 continue;
             }
         }
-        a = [b[0], b[1], b[2], r.min(if i <= last { r } else { b[3] })];
-        out.push(a);
+        // Der weitergetragene (dickere) Radius ist für dieses Stück noch nicht geprüft: Der Weg wurde nur mit dem ursprünglichen
+        // Radius gesucht. Gemessen 2026-12-08 an organisch-figur (Ziel ausgewogen): Stamm r 0,70 → 1,32 mm am Knick verdickt,
+        // das senkrechte Stück zum Bett streifte mit 1,32 mm das Bauteil (~500 verschmolzene und ~500 zu nahe Bahnen).
+        let carried = [b[0], b[1], b[2], r.min(if i <= last { r } else { b[3] })];
+        let unchanged = a == points[i - 1] && carried == b;
+        if unchanged || ctx.clear(a, carried) {
+            a = carried;
+            out.push(a);
+            continue;
+        }
+        // Verjüngen auf den ursprünglichen Radius: dick bis p, Übergang mit der Wachstumsneigung bis q, dann wie geprüft bis b.
+        // Gesucht wird der tiefste freie Übergang (die Prüfung eines Stücks gilt für seinen größten Radius).
+        if b[3] < carried[3] && a[2] > b[2] {
+            let lerp = |s: f64, radius: f64| [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s, radius];
+            let taper = ((carried[3] - b[3]) / GROWTH / (a[2] - b[2])).min(1.0);
+            let found = (0..=20).rev().map(|k| f64::from(k) / 20.0 * (1.0 - taper)).find_map(|s| {
+                let (p, q) = (lerp(s, carried[3]), lerp(s + taper, b[3]));
+                (ctx.clear(a, p) && ctx.clear(p, q) && ctx.clear(q, b)).then_some((p, q))
+            });
+            if let Some((p, q)) = found {
+                for point in [p, q, b] {
+                    if out.last() != Some(&point) { out.push(point); }
+                }
+                a = b;
+                r = b[3];
+                continue;
+            }
+        }
+        // Sonst bleibt der geprüfte Weg ohne Verdickung.
+        return points.to_vec();
     }
     out
 }
@@ -601,12 +684,39 @@ fn trees(ctx: &Context, tips: &mut [Tip], members: &[usize], out: &mut Output, c
         .filter_map(|(i, node)| node.route.as_ref().filter(|route| route.pad.is_none()).map(|route| (i, route.points[route.points.len() - 1])))
         .collect();
     standing.sort_unstable_by(|a, b| a.1[0].total_cmp(&b.1[0]));
+    // Stammradius je Knoten. Adaptiv: nach der tatsächlichen freien Länge (Vereinigung bis Fuß bzw. bis zur Strebe),
+    // nicht nach der Gesamthöhe; höchstens bis zur üblichen Stammgrenze.
+    let plain: Vec<f64> = nodes.iter().map(|node| {
+        let body = node.shape.body_width / 2.0;
+        (body * BODY_LIMIT).min(body * (1.0 + node.shape.thicken / 100.0 * (node.tips.len() - 1) as f64).sqrt())
+    }).collect();
+    let targets: Vec<Option<f64>> = nodes.iter().map(|node| node.tips.iter().filter_map(|&t| tips[t].slender).reduce(f64::min)).collect();
+    let braces = brace_pairs(ctx, &nodes, &plain, &targets);
+    if !braces.is_empty() { crate::supports::plan::profile(&format!("    Querverstrebungen: {} Paare", braces.len())); }
+    let mut braced = vec![false; nodes.len()];
+    for brace in &braces { braced[brace.a] = true; braced[brace.b] = true; }
     for (i, node) in nodes.iter().enumerate() {
         // Ohne vernuenftigen Weg druckt Prusa dort einen geraden Pfeiler.
         let Some(route) = &node.route else { continue };
         let from = (out.branches.len(), out.feet.len());
         let body = node.shape.body_width / 2.0;
-        let wanted = (body * BODY_LIMIT).min(body * (1.0 + node.shape.thicken / 100.0 * (node.tips.len() - 1) as f64).sqrt());
+        let mut wanted = plain[i];
+        if let Some(target) = targets[i] {
+            let free: f64 = route.points.windows(2).map(|pair| length(&pair[0], &pair[1])).sum();
+            // Eine Querverstrebung in halber Höhe halbiert die freie Knicklänge.
+            let free = if braced[i] { free / 2.0 } else { free };
+            wanted = wanted.max((free / target / 2.0).min(body * BODY_LIMIT));
+        }
+        // Dicht stehende, verdickte Stämme schließen hohle Zwickel ein, deren Wände dort beginnen, wo darunter nur der ungefüllte
+        // Stamminnenraum liegt (gemessen 2026-12-09 an ueberhang-tisch ×1,6, Abstand 2 mm: r 2,64 und 2,37 bei 4,47 mm Achsabstand).
+        // Getrennte Pfosten (Radiussumme = Abstand − 0,2) beseitigen das, kosten aber 13 % Druckzeit (Fahrwege, 15 h 02 → 17 h 03).
+        // Gemessen: Eine Durchdringung bis 1,0 mm (1,75 Linienbreiten je Seite über der lichten Weite) beseitigt die Zwickel ebenso, bei +0,3 % Druckzeit.
+        let own = route.points[route.points.len() - 1];
+        let room = if route.pad.is_none() { nearest_standing(&standing, &own, i) } else { f64::INFINITY };
+        // Unter dem Mindestradius (2 Linienbreiten) bleibt es bei den dicht verschmolzenen Stämmen. Gemessen 2026-12-09 (ueberhang-tisch ×2,
+        // Kontaktabstand 1,4 mm, 8275 Stützen): mit Begrenzung ab 2 Linienbreiten 1 statt 112 Befunde (+12 % Druckzeit, +22 % Filament),
+        // ohne Durchdringung und mit 1,8 mm Schwelle dagegen +28 % Filament, G-Code über 250 MB (nicht prüfbar), Engine 13,6 GB.
+        wanted = limited_trunk(wanted, route.points[0][3], room, ctx.env.line_width);
         let points = thickened(ctx, &route.points, wanted, route.pad.is_some());
         for (part, owners) in node.parts.iter().filter(|(part, _)| part.len() > 1) {
             out.push(part.clone(), owners.iter().map(|&t| tips[t].id.clone()));
@@ -635,6 +745,100 @@ fn trees(ctx: &Context, tips: &mut [Tip], members: &[usize], out: &mut Output, c
         }
         out.group(node.tips.iter().map(|&i| &tips[i].id), from);
     }
+    // Querverstrebungen als eigene Gruppe beider Stämme: Wird einer der Stämme gelöscht, fällt die Strebe mit weg.
+    for brace in braces {
+        let from = (out.branches.len(), out.feet.len());
+        let ids: Vec<String> = nodes[brace.a].tips.iter().chain(&nodes[brace.b].tips).map(|&t| tips[t].id.clone()).collect();
+        for diagonal in brace.diagonals {
+            out.push(diagonal.to_vec(), ids.iter().cloned());
+        }
+        out.group(ids.iter(), from);
+    }
+}
+
+/// Größte Neigung einer Strebe gegen die Senkrechte (Grad): steiler als jeder übliche Überhang, damit jede Schicht auf
+/// der vorigen liegt.
+const BRACE_ANGLE: f64 = 40.0;
+const BRACE_MIN_GAP: f64 = 2.0; // mm zwischen den Stammachsen
+const BRACE_MAX_GAP: f64 = 12.0;
+
+struct Brace {
+    a: usize,
+    b: usize,
+    diagonals: Vec<[Point; 2]>,
+}
+
+/// Lage einer Stammachse auf Höhe `z` (Punkte von oben nach unten).
+fn axis_at(points: &[Point], z: f64) -> Option<Point> {
+    points.windows(2).find_map(|pair| {
+        let (hi, lo) = (pair[0], pair[1]);
+        if z > hi[2] + 1e-9 || z < lo[2] - 1e-9 { return None; }
+        let f = if (hi[2] - lo[2]).abs() < 1e-9 { 0.0 } else { (hi[2] - z) / (hi[2] - lo[2]) };
+        Some([hi[0] + (lo[0] - hi[0]) * f, hi[1] + (lo[1] - hi[1]) * f, z, hi[3] + (lo[3] - hi[3]) * f])
+    })
+}
+
+/// Paare hoher, frei stehender Stämme, bei denen ein X-Kreuz in halber Höhe weniger Material kostet als die
+/// Verdickung, die die Ziel-Schlankheit sonst verlangt. Nur mit adaptivem Ziel; ohne Ziel bleibt alles wie bisher.
+fn brace_pairs(ctx: &Context, nodes: &[Node], plain: &[f64], targets: &[Option<f64>]) -> Vec<Brace> {
+    // Kandidaten: auf dem Bett stehend (kein Fuß auf dem Teil), mit Ziel und mit nötiger Verdickung.
+    struct Trunk { index: usize, top: f64, foot: f64, free: f64, target: f64, plain: f64, base: f64, at: Point }
+    let mut trunks: Vec<Trunk> = Vec::new();
+    for (index, node) in nodes.iter().enumerate() {
+        let (Some(route), Some(target)) = (&node.route, targets[index]) else { continue };
+        if route.pad.is_some() || route.points.len() < 2 { continue; }
+        let free: f64 = route.points.windows(2).map(|pair| length(&pair[0], &pair[1])).sum();
+        let need = free / target / 2.0;
+        if need <= plain[index] * 1.05 { continue; }
+        let top = route.points[0][2];
+        let foot = route.points[route.points.len() - 1][2];
+        let at = route.points[route.points.len() - 1];
+        trunks.push(Trunk { index, top, foot, free, target, plain: plain[index], base: node.shape.base_height, at });
+    }
+    trunks.sort_unstable_by(|a, b| a.at[0].total_cmp(&b.at[0]));
+    let tan = (BRACE_ANGLE * PI / 180.0).tan();
+    let radius = (1.5 * ctx.env.line_width).max(0.6);
+    let mut used = vec![false; trunks.len()];
+    let mut out = Vec::new();
+    for i in 0..trunks.len() {
+        if used[i] { continue; }
+        let mut best: Option<(f64, usize, Vec<[Point; 2]>)> = None;
+        for j in (i + 1)..trunks.len() {
+            if trunks[j].at[0] - trunks[i].at[0] > BRACE_MAX_GAP { break; }
+            if used[j] { continue; }
+            let (a, b) = (&trunks[i], &trunks[j]);
+            let low = a.foot.max(b.foot) + 2.0 * a.base.max(b.base) + 1.0;
+            let high = a.top.min(b.top) - 1.0;
+            let mid = (a.foot.max(b.foot) + a.top.min(b.top)) / 2.0;
+            let (Some(pa), Some(pb)) = (axis_at(&nodes[a.index].route.as_ref().unwrap().points, mid), axis_at(&nodes[b.index].route.as_ref().unwrap().points, mid)) else { continue };
+            let gap = (pa[0] - pb[0]).hypot(pa[1] - pb[1]);
+            if !(BRACE_MIN_GAP..=BRACE_MAX_GAP).contains(&gap) { continue; }
+            let rise = gap / tan;
+            let (z0, z1) = (mid - rise / 2.0, mid + rise / 2.0);
+            if z0 < low || z1 > high { continue; }
+            let ends = [axis_at(&nodes[a.index].route.as_ref().unwrap().points, z0), axis_at(&nodes[a.index].route.as_ref().unwrap().points, z1),
+                axis_at(&nodes[b.index].route.as_ref().unwrap().points, z0), axis_at(&nodes[b.index].route.as_ref().unwrap().points, z1)];
+            let [Some(a0), Some(a1), Some(b0), Some(b1)] = ends else { continue };
+            let with = |p: Point| [p[0], p[1], p[2], radius];
+            let diagonals = vec![[with(a1), with(b0)], [with(b1), with(a0)]];
+            // Oben beginnt jede Diagonale im Stamm; Wegprüfung gegen das Bauteil wie bei Ästen.
+            if !diagonals.iter().all(|d| ctx.clear(d[0], d[1])) { continue; }
+            // Material: Verdickung beider Stämme gegen Strebe plus halbierte Verdickung.
+            let thick = |t: &Trunk, free: f64| { let r = (free / t.target / 2.0).max(t.plain); PI * (r * r - t.plain * t.plain) * t.free };
+            let without = thick(a, a.free) + thick(b, b.free);
+            let brace_volume: f64 = diagonals.iter().map(|d| PI * radius * radius * length(&d[0], &d[1])).sum();
+            let with_brace = thick(a, a.free / 2.0) + thick(b, b.free / 2.0) + brace_volume;
+            if with_brace >= without { continue; }
+            let saving = without - with_brace;
+            if best.as_ref().is_none_or(|(s, _, _)| saving > *s) { best = Some((saving, j, diagonals)); }
+        }
+        if let Some((_, j, diagonals)) = best {
+            used[i] = true;
+            used[j] = true;
+            out.push(Brace { a: trunks[i].index, b: trunks[j].index, diagonals });
+        }
+    }
+    out
 }
 
 struct Merge {
@@ -931,7 +1135,14 @@ fn gusset(ctx: &Context, tip: &mut Tip, towards: Option<[f64; 2]>, out: &mut Out
             if near > 0.05 {
                 points.push(along(near, r));
             }
-            points.push(along(wall, foot));
+            // Der Ast endet tangential vor der Wand; den Kontakt macht der Wandschuh (`anchor`).
+            if wall - foot <= near + 0.05 {
+                break;
+            }
+            points.push(along(wall - foot, foot));
+            if !super::anchor::Shoe::of(&points, ctx.env).is_some_and(|shoe| shoe.fits(ctx.field, ctx.env)) {
+                break;
+            }
             best = Some(Anchor { score: wall + penalty, points, direction: [ux, uy], floor: z - wall / tan });
             break;
         }

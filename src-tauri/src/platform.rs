@@ -117,8 +117,6 @@ pub fn engine_candidates() -> Vec<PathBuf> {
                 }
             }
         }
-        // Entwicklungsrechner: mitgelieferte portable Engine
-        list.push(PathBuf::from(r"T:\Simply slicer\PrusaSlicer-3.0.0-alpha15\PrusaSlicer.exe"));
     } else {
         for dir in env::var_os("PATH").iter().flat_map(env::split_paths) {
             for name in ["prusa-slicer", "PrusaSlicer"] {

@@ -1,6 +1,9 @@
 // Alles, was ein Modell im Arbeitsbereich veraendert, mit Rueckgaengig.
 import {bestOrientation} from './orientation.js';
 import {placement, arrange, rotationToBed, overlapping, insideBed} from './geometry.js';
+import {transformParts} from './part-transform.js';
+import {withGroups} from './selection.js';
+import {asVolume} from './model-type.js';
 
 const copy = value => structuredClone(value);
 const numberOr = (value, fallback) => {
@@ -9,7 +12,7 @@ const numberOr = (value, fallback) => {
 };
 
 /**
- * @param env {state, selected, mesh, meshes, bed, id, notify}: Zugriffe auf den aktuellen Zustand
+ * @param env {state, selected, mesh, meshes, bed, id, notify, marked?}: Zugriffe auf den aktuellen Zustand
  */
 export function createModelActions(env) {
   const history = [];
@@ -71,6 +74,38 @@ export function createModelActions(env) {
     }
   }
 
+  /** Alle Teile, die eine Änderung an diesem Teil mitmachen: die Markierung (falls es dazugehört) samt Gruppen. */
+  function targetsOf(model) {
+    const marked = env.marked?.() || [];
+    const here = env.state().models.filter(m => m.plate === model.plate);
+    const ids = withGroups(marked.includes(model.id) ? marked : [model.id], here);
+    return here.filter(m => m === model || ids.includes(m.id));
+  }
+
+  /** Vor dem Verschieben eines Teils: die mitbetroffenen Teile um denselben Weg mitnehmen. */
+  function shiftGroup(model, target, rise = 0) {
+    const others = targetsOf(model).filter(m => m !== model);
+    const box = others.length && boxOf(model);
+    if (!box) return;
+    const delta = [0, 1].map(a => target[a] - box.offset[a]);
+    for (const other of others) {
+      const at = boxOf(other);
+      if (!at) continue;
+      other.position = [0, 1].map(a => Math.round((at.offset[a] + delta[a]) * 100) / 100);
+      if (rise) {
+        other.bedZ = Math.max(0, at.min[2] + rise);
+        delete other.sink;
+      }
+    }
+  }
+
+  const reshape = (model, change) => transformParts(targetsOf(model), model, boxOf, change);
+  const turned = (model, axis, value) => {
+    const rotation = [...(model.rotation || [0, 0, 0])];
+    rotation[axis] = value(rotation[axis]);
+    return rotation;
+  };
+
   return {
     remember,
     placeFree,
@@ -96,17 +131,21 @@ export function createModelActions(env) {
 
     transform: withModel((model, name, axis, raw, uniform) => {
       if (name === 'position' && axis === 2) {
-        // S3D uses the build plate as the origin.  Z is therefore the absolute
+        // The build plate is the origin.  Z is therefore the absolute
         // bottom height, not the model-local sink value.
-        const z = numberOr(raw, Number(model.bedZ) || 0);
-        model.bedZ = Math.max(0, z);
+        const old = boxOf(model)?.min[2] ?? (Number(model.bedZ) || 0);
+        const z = Math.max(0, numberOr(raw, Number(model.bedZ) || 0));
+        const box = boxOf(model);
+        if (box) shiftGroup(model, box.offset, z - old);
+        model.bedZ = z;
         delete model.sink;
       } else if (name === 'position') {
-        model.position = [...boxOf(model).offset.slice(0, 2)];
-        model.position[axis] = numberOr(raw, model.position[axis]);
+        const target = [...boxOf(model).offset.slice(0, 2)];
+        target[axis] = numberOr(raw, target[axis]);
+        shiftGroup(model, target);
+        model.position = target;
       } else if (name === 'rotation') {
-        model.rotation = [...(model.rotation || [0, 0, 0])];
-        model.rotation[axis] = numberOr(raw, model.rotation[axis]);
+        reshape(model, {rotation: turned(model, axis, old => numberOr(raw, old))});
       } else {
         const scale = [...(model.scale || [100, 100, 100])];
         const old = Math.abs(scale[axis]);
@@ -115,7 +154,7 @@ export function createModelActions(env) {
         if (!(wanted > 0) || !(current > 0)) return;
         const factor = wanted / current;
         for (let a = 0; a < 3; a++) if (uniform || a === axis) scale[a] *= factor;
-        model.scale = scale;
+        reshape(model, {scale});
       }
     }),
 
@@ -123,14 +162,127 @@ export function createModelActions(env) {
       const model = env.state().models.find(m => m.id === id);
       if (!model) return;
       remember();
-      model.position = position.map(v => Math.round(v * 100) / 100);
+      const target = position.map(v => Math.round(v * 100) / 100);
+      shiftGroup(model, target);
+      model.position = target;
+    },
+
+    shiftGroup,
+
+    /** Anfasser im 3D-Fenster: values sind die neuen Werte des angezeigten Teils. */
+    gizmo(id, name, values) {
+      const model = env.state().models.find(m => m.id === id);
+      if (!model) return false;
+      remember();
+      if (name === 'rotate') reshape(model, {rotation: values.map(v => Math.round(v * 1e6) / 1e6)});
+      else if (name === 'scale') reshape(model, {scale: [...values]});
+      else {
+        const box = boxOf(model);
+        const z = Math.max(0, values[2]);
+        shiftGroup(model, values.slice(0, 2), box ? z - box.min[2] : 0);
+        model.position = values.slice(0, 2);
+        model.bedZ = z;
+        delete model.sink;
+      }
+      return true;
+    },
+
+    /** Modell wird Zusatzkörper eines anderen Teils (oder zusätzliches Teil davon). */
+    changeType(id, targetId, kind) {
+      const state = env.state();
+      const model = state.models.find(m => m.id === id);
+      const target = state.models.find(m => m.id === targetId);
+      const mesh = model && env.meshes().get(model.path);
+      if (!mesh || !target || target === model || !boxOf(target)) return false;
+      const volume = asVolume(model, mesh, boxOf(model), boxOf(target), kind);
+      if (typeof volume === 'string') {
+        env.notify(volume, true);
+        return false;
+      }
+      remember();
+      (target.volumes ??= []).push(volume);
+      state.models = state.models.filter(m => m !== model);
+      state.ui.selected_model_id = target.id;
+      return true;
+    },
+
+    /** Rückweg: der Zusatzkörper wird wieder das eigene Modell, das er war. */
+    restoreType(targetId, index) {
+      const state = env.state();
+      const target = state.models.find(m => m.id === targetId);
+      const source = target?.volumes?.[index]?.source;
+      if (!source) return null;
+      remember();
+      target.volumes.splice(index, 1);
+      const model = {...copy(source), id: state.models.some(m => m.id === source.id) ? env.id('model') : source.id, plate: target.plate};
+      state.models.push(model);
+      state.ui.selected_model_id = model.id;
+      return model;
+    },
+
+    removeMany(ids) {
+      const state = env.state();
+      const gone = state.models.filter(m => ids.includes(m.id));
+      if (!gone.length) return false;
+      remember();
+      state.models = state.models.filter(m => !ids.includes(m.id));
+      state.ui.selected_model_id = state.models.filter(m => m.plate === gone[0].plate).at(-1)?.id || '';
+      return true;
+    },
+
+    /** Kopien auf der aktuellen Platte ablegen; Gruppen bleiben als neue, eigene Gruppen erhalten. Liefert die neuen Kennungen. */
+    insert(sources) {
+      if (!sources.length) return [];
+      remember();
+      const state = env.state();
+      const groups = new Map();
+      const made = sources.map(source => {
+        const twin = {...copy(source), id: env.id('model'), plate: state.ui.active_plate};
+        if (twin.group) {
+          if (!groups.has(twin.group)) groups.set(twin.group, env.id('group'));
+          twin.group = groups.get(twin.group);
+        }
+        state.models.push(twin);
+        if (env.meshes().has(twin.path)) placeFree(twin);
+        return twin.id;
+      });
+      state.ui.selected_model_id = made.at(-1);
+      return made;
+    },
+
+    group(ids) {
+      const chosen = env.state().models.filter(m => ids.includes(m.id));
+      if (chosen.length < 2) {
+        env.notify('Zum Gruppieren mindestens zwei Modelle markieren (Strg+Klick).', true);
+        return false;
+      }
+      remember();
+      const name = env.id('group');
+      for (const m of chosen) m.group = name;
+      return true;
+    },
+
+    ungroup(ids) {
+      const chosen = env.state().models.filter(m => ids.includes(m.id) && m.group);
+      if (!chosen.length) return false;
+      remember();
+      for (const m of chosen) delete m.group;
+      return true;
+    },
+
+    rename(id, name) {
+      const model = env.state().models.find(m => m.id === id);
+      if (!model || !name || name === model.name) return false;
+      remember();
+      model.name = name;
+      return true;
     },
 
     layOnFace(id, normal) {
       const model = env.state().models.find(m => m.id === id);
       if (!model) return;
       remember();
-      model.rotation = rotationToBed(normal, model.scale);
+      reshape(model, {rotation: rotationToBed(normal, model.scale)});
     },
 
     /** Beste Lage: die Fläche mit der geringsten Überhangfläche kommt aufs Bett (Näherung, Stützen werden nicht geplant). */
@@ -150,18 +302,16 @@ export function createModelActions(env) {
       return true;
     },
 
-    turn: withModel((model, axis, degrees) => {
-      model.rotation = [...(model.rotation || [0, 0, 0])];
-      model.rotation[axis] = ((model.rotation[axis] + degrees + 540) % 360) - 180;
-    }),
+    turn: withModel((model, axis, degrees) => reshape(model, {rotation: turned(model, axis, old => ((old + degrees + 540) % 360) - 180)})),
 
     mirror: withModel((model, axis) => {
-      model.scale = [...(model.scale || [100, 100, 100])];
-      model.scale[axis] *= -1;
+      const scale = [...(model.scale || [100, 100, 100])];
+      scale[axis] *= -1;
+      reshape(model, {scale});
     }),
 
-    resetScale: withModel(model => delete model.scale),
-    resetRotation: withModel(model => delete model.rotation),
+    resetScale: withModel(model => reshape(model, {reset: 'scale'})),
+    resetRotation: withModel(model => reshape(model, {reset: 'rotation'})),
     center: withModel(model => delete model.position),
 
     duplicate: withModel(model => {
@@ -177,17 +327,52 @@ export function createModelActions(env) {
       state.ui.selected_model_id = state.models.filter(m => m.plate === model.plate).at(-1)?.id || '';
     }),
 
+    /**
+     * Druckreihenfolge: das gewählte Bauteil in der Reihenfolge der Platte um einen Schritt nach vorn (-1) oder hinten (+1).
+     * Gemessen mit der unveränderten Engine: Beim sequentiellen Druck gilt die Reihenfolge der Bauteile im Auftrag, unabhängig von Lage und Größe.
+     */
+    moveInOrder(step) {
+      const state = env.state();
+      const model = env.selected();
+      if (!model) {
+        env.notify('Bitte zuerst ein Modell auswählen.', true);
+        return false;
+      }
+      const same = state.models.filter(m => m.plate === model.plate);
+      const other = same[same.indexOf(model) + step];
+      if (!other) return false;
+      remember();
+      const a = state.models.indexOf(model), b = state.models.indexOf(other);
+      [state.models[a], state.models[b]] = [state.models[b], state.models[a]];
+      return true;
+    },
+
     arrangeAll() {
       const state = env.state();
       const models = state.models.filter(m => m.plate === state.ui.active_plate && m.enabled !== false && env.meshes().has(m.path));
       if (!models.length) return false;
-      const centres = arrange(models.map(boxOf), env.bed());
+      // Eine Gruppe wird als ein Block angeordnet, die Lage ihrer Teile zueinander bleibt.
+      const byGroup = new Map();
+      for (const m of models) byGroup.set(m.group || m.id, [...(byGroup.get(m.group || m.id) || []), m]);
+      const units = [...byGroup.values()];
+      const boxes = units.map(unit => {
+        const parts = unit.map(boxOf);
+        if (parts.length === 1) return parts[0];
+        const min = [0, 1, 2].map(a => Math.min(...parts.map(b => b.min[a])));
+        const max = [0, 1, 2].map(a => Math.max(...parts.map(b => b.max[a])));
+        return {min, max, size: max.map((v, a) => v - min[a]), offset: [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, 0]};
+      });
+      const centres = arrange(boxes, env.bed());
       if (!centres) {
         env.notify('Die Modelle passen nicht gemeinsam auf das Druckbett.', true);
         return false;
       }
       remember();
-      models.forEach((model, i) => (model.position = centres[i]));
+      units.forEach((unit, i) => {
+        if (unit.length === 1) return void (unit[0].position = centres[i]);
+        const delta = [0, 1].map(a => centres[i][a] - boxes[i].offset[a]);
+        for (const model of unit) model.position = [0, 1].map(a => boxOf(model).offset[a] + delta[a]);
+      });
       return true;
     },
 
@@ -212,7 +397,10 @@ export function createModelActions(env) {
     editVolume: withModel((model, index, key, axis, value) => {
       const volume = model.volumes?.[index];
       if (!volume) return;
-      if (key === 'shape') volume.shape = value;
+      if (key === 'kind') {
+        volume.kind = value;
+        volume.settings = value === 'ParameterModifier' ? {perimeters: 4} : {};
+      } else if (key === 'shape') volume.shape = value;
       else volume[key][axis] = numberOr(value, volume[key][axis]);
     }),
 

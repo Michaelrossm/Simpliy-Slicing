@@ -17,3 +17,17 @@
 .serial-log { display:block; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; min-height:110px; max-height:240px; padding:10px; background:var(--well); color:var(--text); border:1px solid var(--line); font:11px/1.5 Consolas,monospace; }
 .serial-monitor .muted { line-height:1.4; }
 @media(max-width:800px){.serial-summary{grid-template-columns:repeat(2,minmax(0,1fr));}.serial-monitor{min-width:0;}}
+.serial-control{border:1px solid var(--edge,#555);border-radius:6px;padding:8px 10px;margin:8px 0}
+.serial-control legend{font-weight:600;padding:0 4px}
+.serial-control .serial-enable{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.serial-control-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.serial-control .row{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:4px}
+.serial-control input[type=number]{width:64px}
+.serial-jog{display:grid;grid-template-columns:repeat(3,44px) 12px 44px;grid-template-rows:repeat(3,auto);gap:3px;margin-top:4px}
+.serial-jog [data-axis=Y][data-sign="+"]{grid-area:1/2}
+.serial-jog [data-axis=X][data-sign="-"]{grid-area:2/1}
+.serial-jog [data-axis=X][data-sign="+"]{grid-area:2/3}
+.serial-jog [data-axis=Y][data-sign="-"]{grid-area:3/2}
+.serial-jog [data-axis=Z][data-sign="+"]{grid-area:1/5}
+.serial-jog [data-axis=Z][data-sign="-"]{grid-area:3/5}
+.serial-control button.danger{background:#b3261e;color:#fff;border-color:#b3261e;font-weight:700}

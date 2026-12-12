@@ -118,6 +118,18 @@ impl ZonePost {
         zone.map_or_else(|| self.base.clone(), |zone| zone.values.over(&self.base))
     }
 
+    /// Eigene Stützkörper haben keine Zonen; über Bett, Lüfter und Pressure Advance entscheiden die Bauteile.
+    fn is_own_support(&self, object: usize) -> bool {
+        self.objects.iter().any(|o| o.index == object && o.name.starts_with("Simpliy-Stuetze"))
+    }
+
+    /// Kontakttempo, das eine Zone des Bauteils in dieser Höhe ausdrücklich anders setzt als sein Hauptprozess.
+    /// Außerhalb bleibt die Geschwindigkeit der Engine (sie enthält auch die Einstellung je Stütze).
+    fn zone_contact_speed(&self, object: usize, z: f64) -> Option<f64> {
+        let zone = self.objects.iter().find(|o| o.index == object)?.zones.iter().rev().find(|zone| z > zone.from + 1e-6 && z <= zone.to + 1e-6)?;
+        zone.values.support_interface_speed.filter(|v| *v > 0.0 && self.base.support_interface_speed.is_none_or(|base| (base - v).abs() > 1e-9))
+    }
+
     fn base_temperature(&self, tool: usize) -> Option<f64> {
         self.base_temperatures.get(tool).copied().or(self.base.temperature)
     }
@@ -306,7 +318,10 @@ fn plan(post: &ZonePost, layer: &Layer) -> Result<Plan, String> {
     let mut first = true;
     let mut who = String::new();
     let label = |id: usize| post.objects.iter().find(|o| o.index == id).map_or_else(|| format!("Objekt {id}"), |o| o.name.clone());
-    for (id, tool) in &layer.present {
+    let mut present = layer.present.clone();
+    present.sort_by_key(|(id, _)| post.is_own_support(*id));
+    for (id, tool) in &present {
+        let support = !first && post.is_own_support(*id);
         let name = label(*id);
         let v = post.effective(*id, layer.model_z);
         let same = |a: Option<f64>, b: Option<f64>| match (a, b) { (Some(a), Some(b)) => (a - b).abs() < 1e-6, (None, None) => true, _ => false };
@@ -316,6 +331,8 @@ fn plan(post: &ZonePost, layer: &Layer) -> Result<Plan, String> {
             found.pressure = v.pressure_advance;
             who = name.clone();
             first = false;
+        } else if support {
+            // Stützkörper widersprechen nicht; ein nur von ihnen genutztes Werkzeug behält seine Basistemperatur.
         } else if !same(v.bed_temperature, found.bed) {
             return Err(format!("Schicht Z={}: Bauteile „{who}“ und „{name}“ brauchen verschiedene Betttemperaturen ({:?} / {:?} °C). Das Bett kann nur einen Wert haben.", fmt(layer.z), found.bed, v.bed_temperature));
         } else if !same(v.pressure_advance, found.pressure) {
@@ -325,6 +342,7 @@ fn plan(post: &ZonePost, layer: &Layer) -> Result<Plan, String> {
         }
         if let Some(t) = v.temperature.or_else(|| post.base_temperature(*tool)) {
             match found.temperature.get(tool) {
+                Some(_) if support => {}
                 Some(have) if (have - t).abs() > 1e-6 => {
                     return Err(format!("Schicht Z={}: Bauteile mit Werkzeug T{tool} brauchen verschiedene Düsentemperaturen ({} / {} °C). Ein Werkzeug hat nur eine Temperatur; bitte anderes Werkzeug zuweisen oder die Zonen angleichen.", fmt(layer.z), fmt(*have), fmt(t)));
                 }
@@ -344,6 +362,11 @@ pub fn part_bottom(text: &str) -> f64 {
 
 /// Wendet die Zonenwerte auf den G-Code an. Ohne Zonen bleibt der Text unveraendert.
 pub fn apply(text: &str, post: &ZonePost) -> Result<String, String> {
+    apply_marked(text, post, &crate::contact_roles::Marks::default())
+}
+
+/// `marks`: Bahnen eigener Stützkörper (siehe `contact_roles`). Für sie zählt die Zugehörigkeit, nicht die Engine-Rolle.
+pub fn apply_marked(text: &str, post: &ZonePost, marks: &crate::contact_roles::Marks) -> Result<String, String> {
     if post.is_empty() {
         return Ok(text.to_owned());
     }
@@ -368,7 +391,7 @@ pub fn apply(text: &str, post: &ZonePost) -> Result<String, String> {
     let (mut orig_e, mut out_e) = (0.0f64, 0.0f64);
     let mut last_temp: BTreeMap<usize, f64> = BTreeMap::new();
     let mut pending_temps: Vec<String> = Vec::new();
-    for line in &lines {
+    for (number_of_line, line) in lines.iter().enumerate() {
         let trimmed = line.trim_end();
         let mut emit = |s: &str| { out.push_str(s); out.push('\n'); };
         if trimmed.starts_with(";LAYER_CHANGE") {
@@ -397,7 +420,7 @@ pub fn apply(text: &str, post: &ZonePost) -> Result<String, String> {
             }
             if let Some(p) = plans.get(layer_at) {
                 if let Some(pa) = p.pressure {
-                    if last_pa.map_or(true, |l| (l - pa).abs() > 1e-9) {
+                    if last_pa.is_none_or(|l| (l - pa).abs() > 1e-9) {
                         emit(&format!("{} ; Zone: Pressure Advance", pressure_command(&post.flavor, pa)?));
                     }
                     last_pa = Some(pa);
@@ -419,7 +442,7 @@ pub fn apply(text: &str, post: &ZonePost) -> Result<String, String> {
                     let values = post.effective(id, layers.get(layer_at).map_or(0.0, |l| l.model_z));
                     if let Some(mut a) = accel_for(&kind, &values) {
                         if let Some(max) = post.limits.max_accel.filter(|m| *m > 0.0) { a = a.min(max); }
-                        if last_accel.map_or(true, |l| (l - a).abs() > 1e-6) {
+                        if last_accel.is_none_or(|l| (l - a).abs() > 1e-6) {
                             after = Some(format!("{} ; Zone: Beschleunigung ({kind})", accel_command(&post.flavor, a)?));
                             last_accel = Some(a);
                         }
@@ -449,7 +472,7 @@ pub fn apply(text: &str, post: &ZonePost) -> Result<String, String> {
                 }
             }
         }
-        if trimmed.starts_with("G1") || trimmed.starts_with("G0") {
+        if ["G0 ", "G1 ", "G2 ", "G3 "].iter().any(|c| trimmed.starts_with(c)) {
             let (x, y, z, e, f) = (word(trimmed, 'X'), word(trimmed, 'Y'), word(trimmed, 'Z'), word(trimmed, 'E'), word(trimmed, 'F'));
             if let Some(f) = f { orig_feed = f; }
             // Außerhalb eines Bauteilblocks (Leerfahrt zum Bauteil): Werte des ersten Bauteils der Schicht
@@ -457,6 +480,8 @@ pub fn apply(text: &str, post: &ZonePost) -> Result<String, String> {
             let layer_z = layers.get(layer_at).map_or(0.0, |l| l.model_z);
             let own = object.filter(|_| in_layer).map(|id| post.effective(id, layer_z));
             let values = own.as_ref().or(plans.get(layer_at).filter(|_| in_layer).map(|p| &p.fan)).unwrap_or(&post.base);
+            // Tempo nur ersetzen, wo eine Zone es anders will als der Hauptprozess; sonst gilt die Engine (z. B. langsame erste Schicht).
+            let changed = |wanted: Option<f64>, base: Option<f64>| wanted.filter(|v| base.is_none_or(|b| (b - v).abs() > 1e-9));
             let moves_xy = x.is_some() || y.is_some();
             let mut text_line = trimmed.to_owned();
             let mut rewritten = false;
@@ -486,16 +511,19 @@ pub fn apply(text: &str, post: &ZonePost) -> Result<String, String> {
             if let Some(e_value) = e {
                 let delta = if relative { e_value } else { e_value - e_now };
                 if !relative { e_now = e_value; }
-                if !moves_xy && z.is_none() {
+                if let Some(mark) = marks.get(number_of_line) {
+                    // Eigene Stützbahn: nur die Kontaktlage bekommt das Zonentempo des gestützten Bauteils, alles andere bleibt.
+                    if mark.contact { wanted = post.zone_contact_speed(mark.owner, layers.get(layer_at).map_or(0.0, |l| l.model_z)).map(|v| v * 60.0); }
+                } else if !moves_xy && z.is_none() {
                     // reine Extruderbewegung: Retract oder Rueckfuehrung
-                    wanted = if delta < 0.0 { values.retract_speed } else if delta > 0.0 { values.deretract_speed } else { None }.map(|v| v * 60.0);
+                    wanted = if delta < 0.0 { changed(values.retract_speed, post.base.retract_speed) } else if delta > 0.0 { changed(values.deretract_speed, post.base.deretract_speed) } else { None }.map(|v| v * 60.0);
                 } else if kind.starts_with("Support material interface") {
-                    wanted = values.support_interface_speed.map(|v| v * 60.0);
+                    wanted = changed(values.support_interface_speed, post.base.support_interface_speed).map(|v| v * 60.0);
                 } else if kind.starts_with("Support material") {
-                    wanted = values.support_speed.map(|v| v * 60.0);
+                    wanted = changed(values.support_speed, post.base.support_speed).map(|v| v * 60.0);
                 }
             } else if moves_xy {
-                wanted = values.travel_speed.map(|v| v * 60.0);
+                wanted = changed(values.travel_speed, post.base.travel_speed).map(|v| v * 60.0);
             }
             // Grenzen der Engine bleiben bestehen: Maschinenlimit, Volumenstrom, Kühl-Verlangsamung
             let mut capped = wanted;
@@ -540,6 +568,25 @@ pub fn apply(text: &str, post: &ZonePost) -> Result<String, String> {
 mod tests {
     use super::*;
 
+    fn two_objects(second: &str) -> ZonePost {
+        let zone = Zone { name: "Z".into(), from: 0.0, to: 10.0, values: Values { bed_temperature: Some(80.0), ..Values::default() } };
+        ZonePost { base: Values { bed_temperature: Some(60.0), support_interface_speed: Some(30.0), travel_speed: Some(150.0), ..Values::default() }, objects: vec![Object { index: 0, name: "Teil".into(), zones: vec![zone] }, Object { index: 1, name: second.into(), zones: Vec::new() }], ..ZonePost::default() }
+    }
+    const SHARED: &str = ";LAYER_CHANGE\n;Z:0.2\n;HEIGHT:0.2\n; printing object s id:1 copy 0\n;TYPE:Support material interface\nG1 X0 Y0 F900\nG1 X5 Y0 E1\n; stop printing object s id:1 copy 0\n; printing object t id:0 copy 0\n;TYPE:Perimeter\nG1 X9 Y0 E1\n; stop printing object t id:0 copy 0\n";
+
+    #[test]
+    fn own_support_bodies_do_not_conflict_with_zone_bed_temperature() {
+        let out = apply(SHARED, &two_objects("Simpliy-Stuetze m")).unwrap();
+        assert!(out.contains("M140 S80"), "{out}");
+        assert!(apply(SHARED, &two_objects("Anderes Teil")).unwrap_err().contains("Betttemperaturen"));
+    }
+
+    #[test]
+    fn engine_speeds_stay_where_no_zone_changes_them() {
+        let out = apply(SHARED, &two_objects("Simpliy-Stuetze m")).unwrap();
+        assert!(out.contains("G1 X0 Y0 F900") && !out.contains("F1800") && !out.contains("F9000"), "{out}");
+    }
+
     fn post() -> ZonePost {
         ZonePost {
             limits: Limits::default(),
@@ -577,6 +624,38 @@ mod tests {
         assert!(out.contains("G1 E0.8 F1500"), "{out}");
         // Schicht 1 (außerhalb): unverändert
         assert!(out.contains("G1 X10 Y10 E0.5 F1800"));
+    }
+
+    #[test]
+    fn sequential_printing_restarts_z_per_object_and_zone_values_follow_the_object() {
+        // Objekt a (Zone 0,4..0,8 endet mit dem Objekt in der Zone) wird komplett vor Objekt b gedruckt; Z beginnt bei b neu.
+        let layer = |z: &str, name: &str, id: usize| format!(";LAYER_CHANGE
+;Z:{z}
+;HEIGHT:0.2
+; printing object {name} id:{id} copy 0
+;TYPE:Perimeter
+G1 X10 Y10 E0.5 F1800
+; stop printing object {name} id:{id} copy 0
+");
+        let mut p = post();
+        p.objects.push(Object { index: 1, name: "b".into(), zones: vec![] });
+        let text = format!("M83
+T0
+{}{}{}{}", layer("0.2", "a", 0), layer("0.6", "a", 0), layer("0.2", "b", 1), layer("0.6", "b", 1));
+        let out = apply(&text, &p).unwrap();
+        let lines: Vec<&str> = out.lines().collect();
+        let at = |needle: &str, from: usize| lines.iter().enumerate().skip(from).find(|(_, l)| l.contains(needle)).map(|(i, _)| i).unwrap_or_else(|| panic!("fehlt: {needle}
+{out}"));
+        let (a_zone, b_first, b_zone) = (at(";Z:0.6", 0), at("; printing object b", 0), lines.len());
+        let hot = at("M109 S235 T0", 0);
+        assert!(hot > a_zone, "Zonentemperatur gehört in Schicht 0,6 von a:
+{out}");
+        let back = at("M104 S210 T0", hot);
+        assert!(back < b_first + 3, "Vor dem Beginn von b zurück auf die Basis (Z springt von 0,6 auf 0,2):
+{out}");
+        assert_eq!(out.matches("M109 S235").count(), 1, "b hat keine Zone, die Temperatur darf dort nicht erneut steigen:
+{out}");
+        let _ = b_zone;
     }
 
     #[test]

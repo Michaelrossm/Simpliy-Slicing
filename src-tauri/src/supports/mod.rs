@@ -1,4 +1,7 @@
 //! Eigene Stuetzen. Alles Rechnende liegt hier, die Oberflaeche zeichnet nur.
+pub mod adaptive;
+mod anchor;
+mod candidates;
 mod contact;
 mod contact_lines;
 mod context;
@@ -20,6 +23,8 @@ mod job_tests;
 mod shapes_tests;
 #[cfg(test)]
 mod performance_tests;
+#[cfg(test)]
+mod adaptive_compare_tests;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod types;

@@ -19,9 +19,11 @@ pub async fn add_thumbnails(path: String, images: Vec<Thumbnail>) -> Result<usiz
         };
         Ok(match made {
             Some(out) => {
+                let record = crate::release::record_of(&bytes);
                 let temp = format!("{path}.thumb");
                 fs::write(&temp, out).map_err(|e| e.to_string())?;
                 fs::rename(&temp, &path).map_err(|e| e.to_string())?;
+                if let Some(record) = record { crate::release::register(std::path::Path::new(&path), &record)?; }
                 images.len()
             }
             None => 0,

@@ -31,13 +31,13 @@ pub fn validate(document: &Value) -> Result<(), String> {
     let plates = document["plates"].as_array().filter(|p| !p.is_empty() && p.len() <= 100).ok_or("Platten fehlen")?;
     let models = document["models"].as_array().filter(|m| m.len() <= 2000).ok_or("Modelle fehlen")?;
     for field in ["processes", "profiles"] {
-        if !document[field].as_array().map_or(false, |a| !a.is_empty() && a.len() <= 500) {
+        if !document[field].as_array().is_some_and(|a| !a.is_empty() && a.len() <= 500) {
             return Err(format!("Projekt unvollständig: {field}"));
         }
     }
     // Kennungen landen in der Oberflaeche in Attributen.
     let plain = |value: &Value| {
-        value.as_str().map_or(false, |s| {
+        value.as_str().is_some_and(|s| {
             !s.is_empty() && s.len() < 100 && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
         })
     };
@@ -54,7 +54,7 @@ pub fn validate(document: &Value) -> Result<(), String> {
 }
 
 pub fn save(mut document: Value, target: &Path) -> Result<(), String> {
-    if !target.extension().and_then(|e| e.to_str()).map_or(false, |e| e.eq_ignore_ascii_case(EXTENSION)) {
+    if !target.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION)) {
         return Err(format!("Projektdateien enden auf .{EXTENSION}"));
     }
     validate(&document)?;

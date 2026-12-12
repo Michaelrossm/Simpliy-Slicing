@@ -57,7 +57,7 @@ export function createNavigationActions(env) {
     env.printerView = false;
     try {
       if (env.preview) env.previewMode = true;
-      else await env.loadPreview(env.state.ui.active_plate);
+      else if (!await env.loadPreview(env.state.ui.active_plate)) return env.openGcodeFile();
       env.render();
     } catch (e) {
       env.notify(String(e), true);

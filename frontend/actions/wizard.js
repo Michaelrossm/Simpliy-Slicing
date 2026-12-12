@@ -1,8 +1,9 @@
 // Einrichtungsassistent für Drucker (Ersteinrichtung und „+ Drucker“). Abhängigkeiten kommen über `env`.
 import * as P from '../core/profiles.js';
-import {FIRMWARES, STEPS, initialAnswers, validateStep, printerFromAnswers, limitedProblem} from '../core/printer-setup.js';
+import {FIRMWARES, STEPS, initialAnswers, validateStep, printerFromAnswers, limitedProblem, applyNozzle} from '../core/printer-setup.js';
 import {manufacturerFromName, materialType} from '../core/material-list.js';
 import {renderWizard, wizardFoot} from '../ui/printer-wizard.js';
+import {temperatureCheck, starterMaterials} from '../core/material-check.js';
 
 /** Beim ersten Start: noch kein eigener Drucker und die Einrichtung nie abgeschlossen oder übersprungen. */
 export function needsFirstRun(state) {
@@ -10,7 +11,7 @@ export function needsFirstRun(state) {
 }
 
 /**
- * env: state, catalogByKey, baseFlat, enginePreset(), id, notify, render, update, openModal, closeModal, shell,
+ * env: state, catalogByKey, baseFlat, retryBase(), enginePreset(), id, notify, render, update, openModal, closeModal, shell,
  *      invoke, features {setPrinterSecret}, activatePrinter(id)
  */
 export function createWizardActions(env) {
@@ -26,7 +27,7 @@ export function createWizardActions(env) {
   }
 
   async function start({first = false, view = 'wizard'} = {}) {
-    Object.assign(model, {matQuery: '', matMaker: '', view, step: 0, answers: initialAnswers(), first, error: '', test: null, busy: false, query: '', maker: ''});
+    Object.assign(model, {matStarted: false, matQuery: '', matMaker: '', view, step: 0, answers: initialAnswers(), first, error: '', test: null, busy: false, query: '', maker: ''});
     env.openModal('wizard');
     env.render();
     await loadCatalog();
@@ -42,17 +43,40 @@ export function createWizardActions(env) {
     env.update();
   }
 
+  const selectedOwn = () => (model.answers.materials || []).map(id => (env.state.filaments || []).find(m => m.id === id)).filter(Boolean);
+
+  /** Standardmaterial der Auswahl: die Wahl des Nutzers, sonst das erste gewählte. */
+  const defaultMaterial = () => {
+    const picked = model.answers.materials || [];
+    return picked.includes(model.answers.defaultMaterial) ? model.answers.defaultMaterial : picked[0] || '';
+  };
+
+  function materialProblem() {
+    const bad = selectedOwn().map(temperatureCheck).find(c => c.errors.length);
+    return bad ? `Material „${bad.name}“: ${bad.errors.join(', ')}. Bitte im Material berichtigen oder abwählen.` : '';
+  }
+
+  /** Beim ersten Start sind PLA und PETG vorgewählt; erst hier, weil die Materialien mit der Engine entstehen. */
+  function startMaterials() {
+    if (!model.first || model.matStarted) return;
+    const ids = starterMaterials(env.state.filaments);
+    if (!ids.length) return;
+    model.matStarted = true;
+    if (!(model.answers.materials || []).length) Object.assign(model.answers, {materials: ids, defaultMaterial: ids[0]});
+  }
+
   function next() {
-    const error = validateStep(model.step, model.answers);
+    const error = validateStep(model.step, model.answers) || (model.step === 3 ? materialProblem() : '');
     model.error = error;
     if (!error && model.step < STEPS.length - 1) model.step++;
+    if (model.step === 3) startMaterials();
     env.render();
     if (model.step === 3) loadDatabase();
   }
 
   function pick({el}) {
     const entry = model.catalog.find(c => c.id === el.dataset.id);
-    const keep = {connect: model.answers.connect, address: model.answers.address, secret: model.answers.secret};
+    const keep = {connect: model.answers.connect, address: model.answers.address, secret: model.answers.secret, materials: model.answers.materials, defaultMaterial: model.answers.defaultMaterial};
     const fresh = initialAnswers(entry || null);
     model.answers = {...fresh, ...keep, name: entry ? fresh.name : model.answers.name};
     model.error = '';
@@ -68,6 +92,12 @@ export function createWizardActions(env) {
         return env.render();
       }
     }
+    const temperatures = materialProblem();
+    if (temperatures) {
+      model.step = 3;
+      model.error = temperatures;
+      return env.render();
+    }
     const limited = limitedProblem(model.answers);
     if (limited) {
       model.step = STEPS.length - 1;
@@ -75,8 +105,12 @@ export function createWizardActions(env) {
       return env.render();
     }
     if (!env.baseFlat) {
-      model.error = 'Die Engine ist noch nicht bereit. Bitte kurz warten und noch einmal versuchen.';
-      return env.render();
+      // Ein fehlgeschlagenes Laden wiederholt sich nicht von selbst: hier neu versuchen und die Ursache nennen.
+      const cause = await env.retryBase?.();
+      if (!env.baseFlat) {
+        model.error = cause ? `Die Engine meldet einen Fehler: ${String(cause).split(String.fromCharCode(10)).filter(Boolean).slice(0, 2).join(' ').slice(0, 400)}` : 'Die Engine ist noch nicht bereit. Bitte kurz warten und noch einmal versuchen.';
+        return env.render();
+      }
     }
     const printer = printerFromAnswers(model.answers, {
       makePrinter: P.makePrinter, base: env.baseFlat, byKey: env.catalogByKey, taken: env.state.printers.map(p => p.id),
@@ -92,11 +126,26 @@ export function createWizardActions(env) {
     if (toLoad.length) {
       try { await env.loadDatabaseMaterials(toLoad, [printer.id]); } catch (err) { env.notify(`Datenbankmaterialien konnten nicht geladen werden: ${err}`, true); }
     }
+    const standard = defaultMaterial();
+    printer.default_material = printer.materials.includes(standard) || (printer.material_profiles || []).some(m => m.id === standard) ? standard : '';
     if (model.answers.connect && model.answers.secret) env.features.setPrinterSecret(printer.id, model.answers.secret);
     leave(true);
     await env.activatePrinter(printer.id);
     if (printer.process_defaults) env.applyProcessDefaults?.(printer.process_defaults, printer.name);
-    env.notify(`Drucker „${printer.name}“ ist angelegt und aktiv.`);
+    // Das gewählte Standardmaterial gilt sofort im aktiven Prozess, sonst bliebe dort das bisherige stehen.
+    const available = P.materialsFor(printer, env.state.filaments);
+    const material = available.find(m => m.id === printer.default_material) || available[0];
+    const process = env.mainProcess?.();
+    let hint = '';
+    if (material && process?.values) {
+      P.applyMaterial(process, material, env.catalogByKey);
+      env.invalidateBase?.();
+      env.update();
+      const check = temperatureCheck(material);
+      hint = ` Material „${material.name}“: Düse ${check.firstNozzle} °C, Heizbett ${check.firstBed} °C (erste Schicht).`;
+      if (check.errors.length || check.warnings.length) hint += ` Bitte prüfen: ${[...check.errors, ...check.warnings].join(', ')}.`;
+    } else if (!material) hint = ' Es ist kein Material hinterlegt; Slicen ist möglich, die Temperaturen bitte vor dem Druck prüfen.';
+    env.notify(`Drucker „${printer.name}“ ist angelegt und aktiv.${hint}`);
   }
 
   async function testConnection() {
@@ -122,7 +171,7 @@ export function createWizardActions(env) {
     'wizard-close': () => leave(false),
     'wizard-pick': pick,
     'wizard-maker': ({el}) => { model.maker = el.dataset.maker; env.render(); },
-    'wizard-nozzle': ({el}) => { model.answers.nozzle = Number(el.dataset.size); env.render(); },
+    'wizard-nozzle': ({el}) => { applyNozzle(model.answers, Number(el.dataset.size)); env.render(); },
     'wizard-next': next,
     'wizard-back': () => { model.error = ''; model.step = Math.max(0, model.step - 1); env.render(); },
     'wizard-finish': finish,
@@ -176,12 +225,13 @@ export function createWizardActions(env) {
     a[key] = el.type === 'checkbox' ? el.checked : ['x', 'y', 'z', 'nozzle', 'tools'].includes(key) ? (el.value === '' ? '' : Number(String(el.value).replace(',', '.'))) : el.value;
     if (a.bedKind === 'round' && ['x', 'bedKind'].includes(key)) a.y = a.x; // rund: Breite = Tiefe = Durchmesser
     if (key === 'fw') a.host = FIRMWARES.find(f => f.id === a.fw)?.host || a.host;
+    if (key === 'nozzle' && Number.isFinite(a.nozzle) && a.nozzle > 0 && Object.keys(a.nozzleVariants || {}).length) applyNozzle(a, a.nozzle); // eingetippte Düse mit Herstellerprofil
     model.error = '';
     env.render();
     return true;
   }
 
-  const render = () => env.shell(model.first ? 'Willkommen: Drucker einrichten' : 'Neuer Drucker', 'Geführte Einrichtung in wenigen Schritten', renderWizard({...model, materialItems: materialItems(), engine: env.engineView?.(), printerCount: env.state.printers.filter(p => p.id !== 'demo-printer').length}), wizardFoot(model), false);
+  const render = () => env.shell(model.first ? 'Willkommen: Drucker einrichten' : 'Neuer Drucker', 'Geführte Einrichtung in wenigen Schritten', renderWizard({...model, materialItems: materialItems(), checks: selectedOwn().map(m => ({id: m.id, ...temperatureCheck(m)})), standard: defaultMaterial(), engine: env.engineView?.(), printerCount: env.state.printers.filter(p => p.id !== 'demo-printer').length}), wizardFoot(model), false);
 
   return {actions, change, start, render, model};
 }

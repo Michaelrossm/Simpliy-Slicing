@@ -56,6 +56,8 @@ export function renderColorDialog(ctx) {
           ${c.colour2 && !c.rainbow ? `<label>Zweite Farbe</label><input type="color" data-field="color-hex2" value="${esc(/^#[0-9a-f]{6}$/i.test(c.colour2) ? c.colour2 : '#1e88e5')}">` : ''}
           <label class="check"><input type="checkbox" data-field="color-rainbow" ${c.rainbow ? 'checked' : ''}> Regenbogen</label>
           <label class="check"><input type="checkbox" data-field="color-transparent" ${c.transparent ? 'checked' : ''}> Transparent</label>
+          <label class="check"><input type="checkbox" data-field="color-neon" ${c.neon ? 'checked' : ''}> Neon</label>
+          <label class="check"><input type="checkbox" data-field="color-glow" ${c.glow ? 'checked' : ''}> Leuchtet im Dunkeln</label>
         </div>` : `<div class="pd-line"><span class="hint">Keine Farbe gewählt: Es werden keine Farb-Offsets angewendet, alle Farbkorrekturen sind 0. Gespeicherte Farben bleiben erhalten.</span></div>`}
       </div>
       <div class="pd-main single"><div class="pd-content" data-keep-scroll="colors">

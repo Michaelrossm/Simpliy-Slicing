@@ -19,19 +19,27 @@ export const ORCA_COMMON = {vitrification: 100, fan: 0};
 export const ORCA_RANGE_HIGH = {PLA: 240, ABS: 280, ASA: 280, PA: 300, PC: 290, PET: 260, PETG: 260, PVA: 240, TPU: 250, HIPS: 270, PP: 250, 'PPA-CF': 320, PPA: 320, SBS: 250, PHA: 240, BVOH: 240, COPE: 240, PE: 240};
 
 /** Höchste Düsentemperatur: eigener Wert des Materials, sonst Materialart; sonst undefined (wird gemeldet, nie geraten). */
-export function orcaRangeHigh(material) {
+/** Tabellen der Herstellerregeln (Familien, Standard, Höchsttemperaturen); ohne Angabe die Originaltabellen. */
+export const ORCA_TABLES = {families: ORCA_FAMILIES, common: ORCA_COMMON, rangeHigh: ORCA_RANGE_HIGH};
+
+export function orcaRangeHigh(material, tables = ORCA_TABLES) {
+  // einstellbarer Herstellerwert (vars) hat Vorrang vor der Materialart
+  const raw = material?.vars?.nozzle_temperature_range_high;
+  if (raw !== '' && raw != null && Number.isFinite(Number(raw)) && !(material?.nozzle_temperature_range_high > 0)) return Number(raw);
   const own = Number(material?.nozzle_temperature_range_high);
   if (Number.isFinite(own) && material?.nozzle_temperature_range_high !== '' && material?.nozzle_temperature_range_high != null) return own;
-  return ORCA_RANGE_HIGH[String(material?.type || material?.settings?.filament_type || '').trim().toUpperCase().split(/[\s;,]/)[0]];
+  return tables.rangeHigh[String(material?.type || material?.settings?.filament_type || '').trim().toUpperCase().split(/[\s;,]/)[0]];
 }
 
 /** Orca-Werte eines Materials: eigener Wert (Feld des Materials), sonst die Familie nach Materialart, sonst Orca-Standard. */
-export function orcaMaterialData(material) {
-  const family = ORCA_FAMILIES[String(material?.type || material?.settings?.filament_type || '').trim().toUpperCase().split(/[\s;,]/)[0]] || {};
+export function orcaMaterialData(material, tables = ORCA_TABLES) {
+  const family = tables.families[String(material?.type || material?.settings?.filament_type || '').trim().toUpperCase().split(/[\s;,]/)[0]] || {};
   const own = key => (Number.isFinite(Number(material?.[key])) && material?.[key] !== '' && material?.[key] != null ? Number(material[key]) : undefined);
+  // Herstellerwert aus den einstellbaren Materialwerten (vars); ein eigener Wert im Feld der Materialbibliothek hat Vorrang
+  const original = key => { const v = material?.vars?.[key]; return v !== '' && v != null && Number.isFinite(Number(v)) ? Number(v) : undefined; };
   return {
-    vitrification: own('temperature_vitrification') ?? family.vitrification ?? ORCA_COMMON.vitrification,
-    fan: own('additional_cooling_fan_speed') ?? family.fan ?? ORCA_COMMON.fan,
+    vitrification: own('temperature_vitrification') ?? original('temperature_vitrification') ?? family.vitrification ?? tables.common.vitrification,
+    fan: own('additional_cooling_fan_speed') ?? original('additional_cooling_fan_speed') ?? family.fan ?? tables.common.fan,
   };
 }
 
@@ -78,7 +86,8 @@ const closing = (text, open) => {
  */
 export function resolveOrcaTokens(text, data) {
   const problems = [];
-  const tools = data.materials?.length ? data.materials.map(orcaMaterialData) : [];
+  const tables = data.rules?.orca || ORCA_TABLES;
+  const tools = data.materials?.length ? data.materials.map(m => orcaMaterialData(m, tables)) : [];
   const need = what => { if (!tools.length) { problems.push(`${what}: Es ist kein Material zugeordnet.`); return false; } return true; };
   let out = '', rest = String(text || '');
   for (let at; (at = rest.indexOf('@orca:')) >= 0; ) {
@@ -96,7 +105,7 @@ export function resolveOrcaTokens(text, data) {
     let value = '';
     if (name === 'temperature_vitrification' && expression !== null && need('Verglasungstemperatur')) value = perTool(expression, tools.map(t => t.vitrification));
     else if (name === 'nozzle_temperature_range_high' && expression !== null && need('Höchsttemperatur')) {
-      const highs = data.materials.map(orcaRangeHigh);
+      const highs = data.materials.map(m => orcaRangeHigh(m, tables));
       const missing = highs.findIndex(v => v === undefined);
       if (missing >= 0) problems.push(`Höchsttemperatur: Für das Material von Werkzeug ${missing + 1} ist keine Materialart mit bekannter Höchsttemperatur gesetzt. Feld „nozzle_temperature_range_high“ am Material ausfüllen.`);
       else value = perTool(expression, highs);

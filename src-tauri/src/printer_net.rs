@@ -7,10 +7,10 @@ pub async fn printer_test(target: upload::Target) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub async fn printer_upload(target: upload::Target, path: String, name: String, start: Option<bool>) -> Result<String, String> {
+pub async fn printer_upload(target: upload::Target, path: String, name: String, start: Option<bool>, allow_unchecked: Option<bool>) -> Result<String, String> {
     blocking(move || {
         set_job_status("Upload beginnt");
-        upload::send(&target, Path::new(&path), &name, start.unwrap_or(false), &|sent, total| {
+        upload::send(&target, Path::new(&path), &name, start.unwrap_or(false), allow_unchecked.unwrap_or(false), &|sent, total| {
             set_job_status(&format!("Upload {} %", sent * 100 / total.max(1)));
         })
     })

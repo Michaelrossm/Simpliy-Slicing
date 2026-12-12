@@ -1,15 +1,21 @@
 name: Publish third-party MPL source archives
 on:
-  push:
-    paths:
-      - ".github/workflows/publish-oss-sources.yml"
+  # Nur bewusst von Hand: Veröffentlicht in ein bestehendes GitHub-Release. Kein Push-Auslöser.
   workflow_dispatch:
+    inputs:
+      bestaetigung:
+        description: 'Zum Hochladen genau "mpl-hochladen" eingeben'
+        required: true
+        type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   publish-mpl-sources:
+    if: ${{ github.event.inputs.bestaetigung == 'mpl-hochladen' }}
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

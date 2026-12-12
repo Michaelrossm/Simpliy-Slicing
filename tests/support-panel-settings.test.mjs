@@ -44,7 +44,7 @@ test('Stützen-Panel: druckbarer Zusatzwinkel, Fasen- und Bohrungsregeln sind ei
   const html = renderSupportPanel(place);
   assert.match(html, /data-support-setting="printableExtra"/);
   assert.match(html, /data-support-setting="printableAuto"/);
-  assert.match(html, /ab 32° gestützt/); // 45 − 5 − 8
+  assert.match(html, /Gestützt ab<\/span><b>32°/); // 45 − 5 − 8
   const rules = base('body'); rules.tabs.place = 'rules';
   const r = renderSupportPanel(rules);
   for (const k of ['boreMax', 'chamferMax', 'chamferTol']) assert.ok(r.includes(`data-support-setting="${k}"`), k);

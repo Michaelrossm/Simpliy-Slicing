@@ -7,6 +7,9 @@ const OVERLAY_CSS = `
   #video-cursor{position:fixed;left:0;top:0;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:rgba(255,210,60,.55);
     border:2px solid #ffd23c;z-index:2147483640;pointer-events:none;transition:left .6s ease-in-out,top .6s ease-in-out,transform .15s}
   #video-cursor.down{transform:scale(.7)}
+  /* Dauerbewegung: Ohne Änderung im Bild liefert der Screencast keine neuen Bilder, stehende Dialoge erschienen dann verspätet. */
+  #video-takt{position:fixed;left:0;bottom:0;width:6px;height:2px;background:#3d5573;z-index:2147483647;pointer-events:none;animation:video-takt .4s linear infinite alternate}
+  @keyframes video-takt{from{transform:translateX(0)}to{transform:translateX(24px)}}
   #video-caption{position:fixed;left:50%;bottom:48px;transform:translateX(-50%);max-width:80%;padding:10px 20px;background:rgba(15,20,28,.88);
     color:#fff;font:600 22px/1.35 system-ui,sans-serif;border-radius:10px;z-index:2147483641;pointer-events:none;opacity:0;transition:opacity .3s;text-align:center}
   #video-caption.show{opacity:1}
@@ -25,12 +28,12 @@ export async function installiereOverlay(page) {
   await page.evaluate(css => {
     if (document.getElementById('video-cursor')) return;
     document.head.append(Object.assign(document.createElement('style'), {id: 'video-style', textContent: css}));
-    document.body.append(Object.assign(document.createElement('div'), {id: 'video-cursor'}), Object.assign(document.createElement('div'), {id: 'video-caption'}));
+    document.body.append(Object.assign(document.createElement('div'), {id: 'video-cursor'}), Object.assign(document.createElement('div'), {id: 'video-caption'}), Object.assign(document.createElement('div'), {id: 'video-takt'}));
   }, OVERLAY_CSS);
 }
 
 export async function entferneOverlay(page) {
-  await page.evaluate(() => ['video-cursor', 'video-caption', 'video-style', 'video-card', 'video-thumb'].forEach(id => document.getElementById(id)?.remove())).catch(() => {});
+  await page.evaluate(() => ['video-cursor', 'video-caption', 'video-takt', 'video-style', 'video-card', 'video-thumb'].forEach(id => document.getElementById(id)?.remove())).catch(() => {});
 }
 
 /** Hülle um window.__TAURI__ (core.invoke ist schreibgeschützt, window.__TAURI__ selbst nicht): feste Antworten und Mitschnitt von Aufrufen. */

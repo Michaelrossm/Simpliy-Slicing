@@ -4,9 +4,9 @@
 
 **Prepare models, design supports, and inspect toolpaths — in one Windows application.** Simpliy Slicing combines its own user interface with the separately installed PrusaSlicer slicing engine. This project is at an early alpha stage.
 
-[**Download Windows alpha**](../../releases/tag/v0.0.0-alpha.1) · [English release notes](RELEASE_NOTES_EN.md) · [All releases](../../releases) · [User guide](ANLEITUNG_EN.md) · [Illustrated first-time setup](ersteinrichtung/README_EN.md) · [Report an issue](../../issues)
+[**Download Windows alpha**](../../releases/tag/v0.0.2-alpha.1) · [Release notes](docs/RELEASE-0.0.2-alpha.1_EN.md) · [All releases](../../releases) · [User guide](ANLEITUNG_EN.md) · [Illustrated first-time setup](ersteinrichtung/README_EN.md) · [Report an issue](../../issues)
 
-**Alpha 1 source code:** [Download Simpliy sources](../../releases/download/v0.0.0-alpha.1/Simpliy-Slicing-0.0.0-alpha.1-Source.zip) · [Browse the Alpha 1 source snapshot](../../tree/alpha1-source-snapshot/alpha1-source). [MPL-2.0 dependency sources](../../releases/download/v0.0.0-alpha.1/Simpliy-Slicing-0.0.0-alpha.1-MPL-Sources.zip) · [Licensing notes](OPEN-SOURCE-QUELLCODE_EN.md). Publishing the source does not automatically grant unrestricted open-source redistribution rights for proprietary Simpliy components.
+**Source code:** This repository contains the complete source code (AGPL-3.0-or-later, see [LICENSE](LICENSE) and [legal/](legal/)). Build guide: [docs/BAUEN.md](docs/BAUEN.md). Every release comes with a source archive and checksum.
 
 ![G-code preview with model and supports](bilder/vorschau.png)
 
@@ -57,12 +57,12 @@ After preparing the project, you explicitly save the G-code or upload it to a co
 ## Download and getting started
 
 1. Download the [Windows ZIP from Releases](../../releases) and extract it completely.
-2. Ensure **Microsoft Edge WebView2 Runtime** and a compatible PrusaSlicer version are installed. The tested engine version is **3.0.0-alpha14**. PrusaSlicer is **not bundled** and is available from the [official project](https://github.com/prusa3d/PrusaSlicer/releases).
+2. Ensure **Microsoft Edge WebView2 Runtime** and a compatible PrusaSlicer version are installed. The tested engine version is **3.0.0-alpha15** (published Alpha 1: alpha14). PrusaSlicer is **not bundled** and is available from the [official project](https://github.com/prusa3d/PrusaSlicer/releases).
 3. Launch `simpliy-slicing.exe`. Select the installed engine's path if necessary.
 4. Verify printer and material profiles, import a model, configure supports, and slice.
 5. Inspect layers, contact regions, and print settings, then save or upload the G-code.
 
-**Note about the interface:** The screenshots and the released alpha.1 application currently show German UI labels. The [English guide](ANLEITUNG_EN.md) also mentions the original German button labels so you can follow along.
+**Note about the interface:** The application currently shows German UI labels. The [English guide](ANLEITUNG_EN.md) also mentions the original German button labels so you can follow along.
 
 ## Status and limitations
 
@@ -74,4 +74,20 @@ Simpliy Slicing is an independent project and **is not an official Prusa Researc
 
 Bug reports and suggestions are welcome in [GitHub Issues](../../issues). Please provide your app version, reproduction steps, and suitable screenshots. Never share credentials or private printer information.
 
-The exact source snapshot for Alpha 1 is [available as a ZIP download](../../releases/download/v0.0.0-alpha.1/Simpliy-Slicing-0.0.0-alpha.1-Source.zip). Ongoing development remains in a private repository. The source ZIP contains its licence documentation and third-party notices, including unresolved licensing questions about Prusa-compatible format modules. The [MPL dependency source archive](../../releases/download/v0.0.0-alpha.1/Simpliy-Slicing-0.0.0-alpha.1-MPL-Sources.zip) is also published separately.
+Origin and licence notes, including open review items, are in [legal/THIRD-PARTY-NOTICES.md](legal/THIRD-PARTY-NOTICES.md).
+
+## Building from source
+
+`npm ci`, then `npx tauri build --no-bundle`. Requirements, tests and release checks (German): [docs/BAUEN.md](docs/BAUEN.md). Structure and engine integration: [docs/ENTWICKLER-LEITFADEN.md](docs/ENTWICKLER-LEITFADEN.md).
+
+## Importing profiles
+
+The first-run setup creates printer, nozzle and material from the printer catalog. In the process dialog you can import Simpliy profiles (`.simpliyprofile`) and load existing PrusaSlicer configurations or G-code. Original Prusa profiles are never modified.
+
+## Experimental
+
+Automatic gusset and fan support selection (off by default until test prints exist), custom zones, and the nozzle guideline values for printers without maker values.
+
+## License
+
+Simpliy Slicing is free software under [AGPL-3.0-or-later](LICENSE). Earlier releases keep the notices shipped with them.

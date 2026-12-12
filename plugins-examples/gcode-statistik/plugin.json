@@ -1,0 +1,24 @@
+{
+  "format": "SimpliyPlugin",
+  "apiVersion": 1,
+  "id": "simpliy.beispiel.gcode-statistik",
+  "name": "G-Code-Statistik",
+  "version": "1.0.0",
+  "author": "Simpliy Beispiele",
+  "description": "Liest die geladene G-Code-Vorschau aus und zeigt Kennzahlen. Ändert nichts.",
+  "simpliy": {"min": "0.0.1-alpha.3"},
+  "permissions": ["gcode.read"],
+  "contributes": {
+    "menu": [{"id": "bericht", "title": "G-Code-Statistik anzeigen", "view": "bericht"}],
+    "settings": [{"key": "pricePerKg", "label": "Materialpreis je kg", "type": "number", "default": 25.0, "min": 0, "max": 10000}],
+    "views": [{
+      "id": "bericht",
+      "title": "G-Code-Statistik",
+      "blocks": [
+        {"type": "text", "text": "Ausgewertet wird die Vorschau, die gerade geladen ist (gesliced oder geöffnet)."},
+        {"type": "gcodeReport", "metrics": ["time", "layers", "filamentLength", "filamentVolume", "filamentWeight", "cost", "segments", "speed", "roles", "layerSegments"]},
+        {"type": "settings"}
+      ]
+    }]
+  }
+}

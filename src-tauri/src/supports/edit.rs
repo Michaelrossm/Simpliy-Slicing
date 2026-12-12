@@ -4,7 +4,7 @@ use super::{
     input::{world_of, Item},
     meshes::{pillar_mesh, Pillar, Triangles},
     plan,
-    types::{is_body, number, Data, Settings, Support, MAX_STORED, SHAPE},
+    types::{is_body, is_locked, number, Data, Settings, Support, MAX_STORED, SHAPE},
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -38,6 +38,8 @@ pub enum Op {
     Edit { point: Pick, area: bool, stamp: String },
     EditAll { stamp: String },
     Remove { point: Pick, area: bool },
+    /// Sperren bzw. Entsperren der angeklickten Stütze.
+    Lock { point: Pick, stamp: String },
     /// Wischen: alle Stuetzen unter den beruehrten Punkten (ein Neuplan fuer den ganzen Strich).
     Wipe { points: Vec<Pick> },
 }
@@ -129,6 +131,7 @@ pub fn apply(items: &[Item], at: usize, op: Op) -> Result<Edited, String> {
         },
         Op::Move { support, point, stamp } => {
             let Some(old) = item.data.all().into_iter().find(|p| p.id == support) else { return Ok(Edited::refused(NOT_FOUND)) };
+            if is_locked(&old) { return Ok(Edited::refused(LOCKED)); }
             move_contact(item, &old, &point, &stamp).map_or_else(|| Edited::refused(NO_SPOT), Edited::changed)
         }
         Op::Take { point } => match support_at(items, at, &point)? {
@@ -136,14 +139,27 @@ pub fn apply(items: &[Item], at: usize, op: Op) -> Result<Edited, String> {
             None => Edited::refused(NOT_FOUND),
         },
         Op::Edit { point, area, stamp } => match selection(items, at, &point, area)? {
-            Some((_, chosen)) => Edited::changed(restyled(item, &chosen, &stamp)),
+            Some((_, chosen)) => {
+                let (open, locked) = unlocked(chosen);
+                if open.is_empty() { return Ok(Edited::refused(LOCKED)); }
+                with_locked_notice(Edited::changed(restyled(item, &open, &stamp)), locked)
+            }
+            None => Edited::refused(NOT_FOUND),
+        },
+        Op::Lock { point, stamp } => match support_at(items, at, &point)? {
+            Some(found) => {
+                let lock = !is_locked(&found);
+                Edited::changed(locked_toggle(item, &found, lock, &stamp))
+                    .with_notice(if lock { "Stütze gesperrt: Sie wird weder neu erzeugt noch beim Slicen automatisch ersetzt.".into() } else { "Stütze entsperrt.".into() })
+            }
             None => Edited::refused(NOT_FOUND),
         },
         Op::EditAll { stamp } => {
             if item.stale || item.data.count() == 0 {
                 return Ok(Edited::default());
             }
-            Edited::changed(restyled(item, &item.data.all(), &stamp))
+            let (open, locked) = unlocked(item.data.all());
+            with_locked_notice(Edited::changed(restyled(item, &open, &stamp)), locked)
         }
         Op::Wipe { points } => {
             let mut chosen: Vec<Support> = Vec::new();
@@ -157,14 +173,50 @@ pub fn apply(items: &[Item], at: usize, op: Op) -> Result<Edited, String> {
             if chosen.is_empty() {
                 return Ok(Edited::refused(NOT_FOUND));
             }
+            let (chosen, locked) = unlocked(chosen);
+            if chosen.is_empty() { return Ok(Edited::refused(LOCKED)); }
             let count = chosen.len();
-            Edited::changed(without(&item.data, &chosen)).with_notice(format!("{count} Stützen entfernt."))
+            let mut text = format!("{count} Stützen entfernt.");
+            if locked > 0 { text += &format!(" {locked} gesperrte Stützen blieben erhalten."); }
+            Edited::changed(without(&item.data, &chosen)).with_notice(text)
         }
         Op::Remove { point, area } => match selection(items, at, &point, area)? {
-            Some((_, chosen)) => Edited::changed(without(&item.data, &chosen)),
+            Some((_, chosen)) => {
+                let (open, locked) = unlocked(chosen);
+                if open.is_empty() { return Ok(Edited::refused(LOCKED)); }
+                with_locked_notice(Edited::changed(without(&item.data, &open)), locked)
+            }
             None => Edited::refused(NOT_FOUND),
         },
     })
+}
+
+const LOCKED: &str = "Diese Stütze ist gesperrt. Zum Ändern zuerst mit „Sperren / entsperren“ freigeben.";
+
+/// Trennt gesperrte Stützen ab: Gesperrte ändern weder Werkzeuge noch Automatik.
+fn unlocked(chosen: Vec<Support>) -> (Vec<Support>, usize) {
+    let before = chosen.len();
+    let open: Vec<Support> = chosen.into_iter().filter(|p| !is_locked(p)).collect();
+    let locked = before - open.len();
+    (open, locked)
+}
+
+fn with_locked_notice(edited: Edited, locked: usize) -> Edited {
+    if locked == 0 { return edited; }
+    edited.with_notice(format!("{locked} gesperrte Stützen blieben unverändert."))
+}
+
+/// Sperren macht eine automatische Stütze manuell (wie jede Bearbeitung), damit Neu-Erzeugen sie behält.
+fn locked_toggle(item: &Item, found: &Support, lock: bool, stamp: &str) -> Data {
+    let mut changed = found.clone();
+    if lock { changed.extra.insert("locked".into(), serde_json::Value::Bool(true)); } else { changed.extra.remove("locked"); }
+    changed.source = Some("manual".into());
+    if !changed.id.starts_with("manual") { changed.id = format!("manual-{}-{stamp}", changed.id); }
+    let mut data = item.data.clone();
+    data.automatic.retain(|p| p.id != found.id);
+    data.manual.retain(|p| p.id != found.id);
+    data.manual.push(changed);
+    data
 }
 
 fn setting(item: &Item, key: &str, value: Value, stamp: &str, keep: bool) -> Result<Edited, String> {
@@ -203,7 +255,12 @@ fn take(item: &Item, found: &Support) -> Result<Edited, String> {
 pub fn automatic(item: &Item, stamp: &str) -> (Data, bool) {
     let old = &item.data;
     let world = world_of(item);
-    let made = generate::automatic(&world, &old.settings, None);
+    let mut made = generate::automatic(&world, &old.settings, None);
+    // Adaptive Dimensionierung nur für neu erzeugte automatische Stützen; „aus“ ändert nichts.
+    let goal = super::adaptive::Goal::of(&old.settings.optimize_goal);
+    let process = super::adaptive::Process::of(&item.input.resolved, &item.input.range_heights);
+    super::adaptive::thin_out(&mut made.supports, old.settings.spacing, goal);
+    super::adaptive::dimension_all(&mut made.supports, old.settings.shape(), old.settings.spacing, goal, process);
     let fresh = old.signature == item.input.signature;
     let manual = if fresh { old.manual.clone() } else { moved_manual(item, &world) };
     let spacing_here = old.settings.spacing;
@@ -261,6 +318,7 @@ fn moved_manual(item: &Item, world: &generate::World) -> Vec<Support> {
             made.style = p.style.clone();
             made.size = p.size;
             made.shape = p.shape.clone();
+            if is_locked(p) { made.extra.insert("locked".into(), Value::Bool(true)); }
             out.push(made);
             continue;
         }
@@ -503,8 +561,9 @@ pub fn hover(items: &[Item], at: usize, mode: &str, moving: bool, point: &Pick) 
         }
         _ => {
             let Some((found, chosen)) = selection(items, at, point, mode.ends_with("area"))? else { return Ok(None) };
-            let word = if mode.starts_with("remove") { "Entfernen" } else { "Auswahl" };
-            let label = format!("{word} ({})", chosen.len());
+            let word = if mode == "lock" { if is_locked(&found) { "Entsperren" } else { "Sperren" } } else if mode.starts_with("remove") { "Entfernen" } else { "Auswahl" };
+            let locked = chosen.iter().filter(|p| is_locked(p)).count();
+            let label = if locked > 0 && mode != "lock" { format!("{word} ({}, {locked} gesperrt)", chosen.len()) } else { format!("{word} ({})", chosen.len()) };
             (found, chosen, label)
         }
     };

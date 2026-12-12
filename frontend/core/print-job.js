@@ -1,7 +1,10 @@
 // Aus Arbeitsbereich und Profilwerten wird ein vollstaendiger Auftrag fuer die Engine.
 import {compileConfig, convert, baseValues} from './engine-config.js';
 import {resolveScripts} from './orca-variables.js';
-import {bedFrom, placement, matrix3mf, volumeMesh, insideBed, overlapping} from './geometry.js';
+import {resolveMaterialScripts} from './material-variables.js';
+import {applyVendorRules, ORIGINAL_RULES} from './vendor-rules.js';
+import {emulateFirstLayer} from './first-layer.js';
+import {bedFrom, placement, matrix3mf, volumeMesh, insideBed, overlapping, excludedAreas} from './geometry.js';
 import {supportPlate, supportCount} from './support-plate.js';
 
 const FLAVOURS = {'Marlin 2': 'marlin2', 'Marlin': 'marlin', 'Klipper': 'klipper', 'RepRapFirmware': 'reprapfirmware'};
@@ -82,7 +85,7 @@ export function fitToolLists(config, tools) {
   return config;
 }
 
-export function buildJob({base, values, byKey, models, meshes, supportKeys = [], orca = {}}) {
+export function buildJob({base, values, byKey, models, meshes, supportKeys = [], orca = {}, exclude = [], rules = ORIGINAL_RULES, firstLayer = []}) {
   const {config, errors, ignored, applied} = compileConfig(base, values, byKey);
   const problems = errors.map(e => `${e.key}: ${e.message}`);
   const effective = baseValues(config);
@@ -90,7 +93,11 @@ export function buildJob({base, values, byKey, models, meshes, supportKeys = [],
   const tools = effective.temperature?.length || 1;
   fitToolLists(config, tools);
   // Orca-Variablen in Herstellerskripten aus Material und Prozess berechnen (fehlende Angaben: Fehlermeldung statt Schätzung)
-  problems.push(...resolveScripts(config, {materials: orca.materials || [], values: effective}));
+  // Schichtcode der ersten Schicht (Hersteller rufen ihn auf, die Engine erst ab Schicht 2): am Ende des Startcodes nachbilden
+  if (firstLayer.length) problems.push(...emulateFirstLayer(config, firstLayer));
+  problems.push(...applyVendorRules(config, rules)); // Expertenmodus: eigene Zuordnungen und Zusatzzeilen (sonst leer)
+  problems.push(...resolveScripts(config, {materials: orca.materials || [], values: effective, rules}));
+  problems.push(...resolveMaterialScripts(config, {materials: orca.materials || [], values: effective, plate: orca.plate, rules}));
 
   const boxes = [];
   const jobModels = [];
@@ -103,6 +110,7 @@ export function buildJob({base, values, byKey, models, meshes, supportKeys = [],
     }
     const box = placement(model, mesh, bed);
     if (!insideBed(box, bed)) problems.push(`${model.name}: liegt außerhalb des Bauraums`);
+    for (const [x0, y0, x1, y1] of excludedAreas(box, exclude)) problems.push(`${model.name}: liegt in einer Sperrfläche des Druckers (X ${x0}–${x1}, Y ${y0}–${y1} mm)`);
     boxes.push(box);
 
     const paint = {};
@@ -112,7 +120,7 @@ export function buildJob({base, values, byKey, models, meshes, supportKeys = [],
     if (paint.color && tools < 2) problems.push(`${model.name}: Mehrfarben-Bemalung braucht ein Profil mit mehreren Werkzeugen`);
 
     for (const volume of model.volumes || []) {
-      if (volume.shape !== 'text' && volume.size.some(v => !(v > 0))) problems.push(`${model.name}: Zusatzkörper mit Größe 0`);
+      if (volume.shape !== 'text' && volume.shape !== 'mesh' && volume.size.some(v => !(v > 0))) problems.push(`${model.name}: Zusatzkörper mit Größe 0`);
     }
     const objectSettings=convertExtras(model.settings,byKey,model.name,problems);
     ownSettings.set(model.id, objectSettings);

@@ -87,7 +87,7 @@ export function createAutoConfigActions(env) {
     autoMenu = '';
     const cat = el.dataset.cat,
       label = env.catName(cat),
-      builtin = ['material', 'quality'].includes(cat);
+      builtin = P.BUILTIN_AUTO.includes(cat);
     if (builtin) return env.render(); // Schaltfläche ist ausgegraut; Schutz, falls doch ausgelöst
     if (!(await env.confirmRemove(`Auto-Konfiguration „${label}“ mit allen Optionen löschen? Prozesse behalten ihre Werte.`))) return env.render();
     env.state.auto_categories = P.autoCategories(env.state).filter((c) => c.id !== cat);
@@ -102,7 +102,14 @@ export function createAutoConfigActions(env) {
       list = env.autoList(cat, proc);
     const option = list.find((x) => x.id === proc[env.autoField[cat]]);
     autoMenu = '';
-    if (action === 'auto-new') {
+    if (action === 'auto-new' && cat === 'nozzle') {
+      const text = await env.askName('Neue Düsengröße in mm (z. B. 0,3)', '');
+      if (!text) return env.render();
+      const {option: made, existed, error} = P.addNozzleSize(env.state, text, P.valuesFrom(proc, env.controls(cat)));
+      if (error) { env.notify(error, true); return env.render(); }
+      env.applyAuto(proc, cat, made);
+      env.notify(existed ? `Düse ${made.name} gibt es schon; sie ist jetzt gewählt.` : `Düse ${made.name} angelegt und gewählt.`);
+    } else if (action === 'auto-new') {
       const name = await env.askName(`Name der neuen ${label}-Option`, '');
       if (name) {
         if (cat === 'material') await askVendor(proc);

@@ -1,6 +1,6 @@
 # Simpliy Slicing – Entwickler-Leitfaden (Wartung)
 
-Kurzüberblick für Entwickler. Stand: 0.0.1-alpha.1. Ergänzt `ARCHITEKTUR.md` (ältere Grundsatzentscheidung).
+Kurzüberblick für Entwickler. Stand: 0.0.2-alpha.1. Ergänzt `ARCHITEKTUR.md` (ältere Grundsatzentscheidung).
 
 ## Aufbau
 
@@ -8,7 +8,7 @@ Kurzüberblick für Entwickler. Stand: 0.0.1-alpha.1. Ergänzt `ARCHITEKTUR.md` 
 |---|---|---|
 | Oberfläche | `frontend/` (`core/`, `ui/`, `actions/`, `app.js`), `styles.css` | ES-Module ohne Build-Schritt. Die Slicing-Pipeline liegt in Rust, JS ist Oberfläche und Datenmodell. |
 | Kern | `src-tauri/src/*.rs` | Tauri-Befehle (`lib.rs`), Engine-Aufruf (`engine.rs`), G-Code (`gcode.rs`, `fans.rs`, `temps.rs`, `zones/`), Stützen (`supports/`), Netzwerk, Seriell. |
-| Engine | PrusaSlicer 3.0 alpha14 (extern) | Nur per CLI, nie verändert. Immer mit `--datadir`. |
+| Engine | PrusaSlicer 3.0 (extern, geprüft: 3.0.0-alpha15) | Nur per CLI, nie verändert. Immer mit `--datadir`. |
 
 ## Frontend-Schichten (nach dem Vorbild von PrusaSlicer: `libslic3r` ohne Oberfläche, `slic3r/GUI` mit Oberfläche)
 
@@ -83,7 +83,7 @@ Regel: **Reine Logik gehört in Module ohne Zugriff auf `state`** (testbar mit `
    - `zones/layers.rs`: Schichten zerlegen, Raster prüfen (Toleranz 0,001 mm).
    - `zones/state.rs`: Druckerzustand scannen, Übergangsbefehle berechnen oder ablehnen.
    - `zones/mod.rs`: Zuordnung (`von < z ≤ bis`), Überlappungsprüfung, Ausgabe mit `; Simpliy-Zone:`-Kommentaren.
-4. Details und Grenzen: `ENTWICKLUNGSSTAND.md`, Nachtrag 12/13.
+4. Details und Grenzen: `docs/ENTWICKLUNGSUEBERSICHT.md`.
 
 ## Tests
 
@@ -145,7 +145,7 @@ Die früheren globalen Ansichts-Variablen gehören jetzt den Modulen und sind ü
 
 ## Versionen und Update-Kanäle
 
-Simpliy-Version: `0.0.1-alpha.1` (`Cargo.toml`, `tauri.conf.json`, `package.json`). Update-Kanal (`state.ui.update_channel`: alpha | beta | release) gilt für Simpliy-Updates (`updates::check_app`) und die Prusa-Engine (`auto_update_engine`). `updates::stability` ordnet Versionen per Vorabkennung ein (alpha/dev = Alpha, beta/rc = Beta, ohne = Release), `updates::allows` filtert je Kanal; Reihenfolge alpha < beta < rc < release.
+Simpliy-Version: `0.0.2-alpha.1` (`Cargo.toml`, `tauri.conf.json`, `package.json`). Update-Kanal (`state.ui.update_channel`: alpha | beta | release) gilt für Simpliy-Updates (`updates::check_app`) und die Prusa-Engine (`auto_update_engine`). `updates::stability` ordnet Versionen per Vorabkennung ein (alpha/dev = Alpha, beta/rc = Beta, ohne = Release), `updates::allows` filtert je Kanal; Reihenfolge alpha < beta < rc < release.
 
 ## Eigene Stützen nach Prusa-Werten
 

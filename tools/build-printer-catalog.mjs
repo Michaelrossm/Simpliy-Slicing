@@ -435,9 +435,19 @@ const INI_SKIP = new Set([...INI_SCRIPT_KEYS, 'bed_shape', 'max_print_height', '
 const iniText = raw => String(raw ?? '').trim().replace(/^"(.*)"$/s, '$1').replace(/\\n/g, '\n').replace(/\\"/g, '"');
 
 /** Wert aus der INI nach dem Typ des Engine-Katalogs. */
+/**
+ * Prozent-Parameter stehen in den Quellprofilen je Extruder als Liste ("0%,0%"), die Engine 3.0 kennt hier einen Einzelwert.
+ * Sind alle Werte gleich, gilt dieser Wert; unterschiedliche Werte bleiben unverändert stehen (Simpliy meldet sie dann als ungültig, nichts wird geraten).
+ */
+export function percentOnce(text) {
+  const parts = String(text).split(/[;,]/).map(v => v.trim()).filter(Boolean);
+  return parts.length > 1 && parts.every(v => v === parts[0]) ? parts[0] : String(text).trim();
+}
+
 export function iniValue(raw, spec) {
   const text = String(raw ?? '').trim();
   if (spec.type === 'Bool') return text === '1' || text === 'true';
+  if (['Percentage', 'FloatOrPercentage'].includes(spec.type)) return percentOnce(text);
   if (['Int', 'OptInt', 'Float', 'OptFloat'].includes(spec.type)) return num(text.split(/[;,]/)[0]);
   if (spec.type === 'Array') {
     const items = text.split(/[;,]/).map(v => v.trim()).filter(Boolean);
@@ -528,6 +538,7 @@ export function prusa3Values(docs) {
 /** YAML-Wert nach dem Typ des Engine-Katalogs (YAML liefert schon Zahlen und Wahrheitswerte). */
 export function yamlValue(value, spec) {
   if (spec.type === 'Bool') return value === true || value === 1 || value === '1' || value === 'true';
+  if (['Percentage', 'FloatOrPercentage'].includes(spec.type)) return percentOnce(Array.isArray(value) ? value.join(',') : String(value));
   if (spec.type === 'Array') {
     const list = Array.isArray(value) ? value : String(value).split(/[;,]/);
     if (list.length && list.every(v => /^-?[\d.]+x-?[\d.]+$/.test(String(v).trim()))) return list.map(v => String(v).trim().split('x').map(Number));
@@ -627,6 +638,7 @@ export function orcaCatalog(dir, vendor, ctx = {}) {
       } else scripts[to] = translated.text;
     }
     const code = text => String(text || '').split('\n').map(l => l.split(';')[0]).join('\n');
+    // Die Prusa-Engine akzeptiert „G92 E0“ im before_layer_gcode oder im layer_gcode (gemessen mit tools/bambu-slice-matrix.mjs, Engine 3.0.0-alpha14 und -alpha15)
     if (rest.use_relative_e_distances && !/G92\s+E0/i.test(`${code(scripts.before_layer_gcode)}\n${code(scripts.layer_gcode)}`)) {
       // Orca setzt die E-Position bei relativer Extrusion in jeder Schicht selbst zurück; die Prusa-Engine verlangt das im Skript.
       scripts.layer_gcode = `${scripts.layer_gcode ? `${scripts.layer_gcode}\n` : ''}G92 E0`;

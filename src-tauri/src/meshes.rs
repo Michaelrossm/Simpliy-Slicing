@@ -23,6 +23,18 @@ fn stamp_of(path: &str) -> Stamp {
     fs::metadata(path).ok().map(|meta| (meta.len(), meta.modified().ok()))
 }
 
+/// Stand je Datei (Größe und Änderungszeit); None, solange sie fehlt oder gerade ersetzt wird.
+#[tauri::command]
+pub fn file_stamps(paths: Vec<String>) -> Vec<Option<String>> {
+    paths
+        .iter()
+        .map(|path| match stamp_of(path) {
+            Some((len, Some(time))) if len > 0 => time.duration_since(SystemTime::UNIX_EPOCH).ok().map(|t| format!("{len}-{}", t.as_nanos())),
+            _ => None,
+        })
+        .collect()
+}
+
 pub fn keep(path: &str, mesh: Mesh) -> Arc<Mesh> {
     let mesh = Arc::new(mesh);
     let known = Known { mesh: Arc::clone(&mesh), stamp: stamp_of(path) };

@@ -4,9 +4,7 @@
 
 ## Simpliy Slicing 0.0.0-alpha.1
 
-Simpliy Slicing verwendet Bibliotheken mit verschiedenen Open-Source-Lizenzen.
-Die eigene Benutzeroberfläche und die eigenständigen Simpliy-Funktionen werden
-dadurch nicht pauschal als Open Source lizenziert.
+Simpliy Slicing selbst steht ab dem Stand vom 5. Dezember 2026 unter AGPL-3.0-or-later (siehe `LICENSE`). Die folgenden Angaben betreffen die Bibliotheken Dritter im Alpha-1-Build.
 
 ### MPL-2.0-Komponenten des Windows-Builds
 

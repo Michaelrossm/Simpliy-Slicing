@@ -95,7 +95,22 @@ impl Guard {
     }
 
     pub fn check(&self, path: &Path) -> Result<(), String> {
-        let Some(seen) = self.seen.lock().ok().and_then(|seen| *seen) else { return Ok(()) };
+        let seen = self.seen.lock().ok().and_then(|seen| *seen);
+        Self::unchanged(seen, path)
+    }
+
+    /// Prüfen, schreiben und merken als ein Schritt: Solange die Sperre gehalten wird, kann kein anderer Speichervorgang dazwischen
+    /// schreiben, also kein älterer Stand einen neueren überschreiben, ohne dass die Prüfung es bemerkt.
+    pub fn replace(&self, path: &Path, bytes: &[u8], write: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        let mut seen = self.seen.lock().map_err(|_| "Arbeitsbereich gesperrt (interner Fehler)".to_string())?;
+        Self::unchanged(*seen, path)?;
+        write()?;
+        *seen = Some(fingerprint(bytes));
+        Ok(())
+    }
+
+    fn unchanged(seen: Option<u64>, path: &Path) -> Result<(), String> {
+        let Some(seen) = seen else { return Ok(()) };
         match fs::read(path) {
             Ok(bytes) if fingerprint(&bytes) != seen => Err(
                 "Nicht gespeichert: Ein anderes Programm (z. B. eine ältere Simpliy-Version) hat den Arbeitsbereich geändert. Bitte das andere Fenster schließen und Simpliy neu starten."

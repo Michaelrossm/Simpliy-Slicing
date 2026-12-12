@@ -8,7 +8,6 @@ use std::{
     fs,
     path::Path,
     sync::{Arc, Mutex},
-    time::SystemTime,
 };
 
 pub const MAX_BYTES: u64 = 250 * 1024 * 1024;
@@ -35,6 +34,8 @@ pub struct Preview {
     pub temperature: Vec<f32>,
     pub tool: Vec<f32>,
     pub role: Vec<u32>,
+    /// Zeile (ab 0) im G-Code, aus der der Weg stammt; Bögen liefern mehrere Wege mit derselben Zeile (Zuordnung Zeile ↔ Bahn im Editor).
+    pub line: Vec<u32>,
     /// 1 for paths generated from a Simpliy support object; not sent to the UI.
     pub support_origin: Vec<u8>,
     pub travel: Vec<f32>,
@@ -149,7 +150,7 @@ fn command(code: &str) -> Option<&str> {
             end += 1;
         }
     }
-    bytes.get(end).map_or(true, u8::is_ascii_whitespace).then(|| &code[..end])
+    bytes.get(end).is_none_or(u8::is_ascii_whitespace).then(|| &code[..end])
 }
 
 struct Machine {
@@ -269,7 +270,7 @@ pub fn parse(text: &str, mut progress: impl FnMut(f64)) -> Result<Preview, Strin
             "M83" => m.e_absolute = false,
             "M107" => m.fan = 0.0,
             "M106" => {
-                if parameter(code, b'P').map_or(true, |(p, _)| p == 0.0) {
+                if parameter(code, b'P').is_none_or(|(p, _)| p == 0.0) {
                     m.fan = match parameter(code, b'S') {
                         Some((value, text)) if value <= 1.0 && text.contains('.') => value * 100.0,
                         Some((value, _)) => value / 2.55,
@@ -360,6 +361,7 @@ pub fn parse(text: &str, mut progress: impl FnMut(f64)) -> Result<Preview, Strin
                             out.temperature.push(m.temperature as f32);
                             out.tool.push(m.tool as f32);
                             out.role.push(id);
+                            out.line.push(number as u32);
                             out.support_origin.push(u8::from(own_support));
                             from = point;
                         }
@@ -386,7 +388,7 @@ pub fn parse(text: &str, mut progress: impl FnMut(f64)) -> Result<Preview, Strin
         close_layer(&mut out, layer);
     }
     if out.layers.is_empty() {
-        return Err("Keine darstellbaren Prusa-FFF-Schichten gefunden.".into());
+        return Err("Keine darstellbaren Prusa-FFF-Schichten gefunden. Die Vorschau braucht die Kommentare der Engine (;LAYER_CHANGE, ;TYPE:); G-Code ohne Kommentare (z. B. MeatPack ohne Kommentare) oder von einem anderen Slicer lässt sich nicht anzeigen.".into());
     }
     let shown = |index: usize, unit: &str| match meta[index] {
         Some(value) if !value.is_empty() => format!("{value}{unit}"),
@@ -427,6 +429,7 @@ impl Preview {
         packet.f32("temperature", &self.temperature);
         packet.f32("tool", &self.tool);
         packet.u32("role", &self.role);
+        packet.u32("line", &self.line);
         packet.f32("travel", &self.travel);
         // Rollen je Schicht zaehlen hier, nicht bei jedem Reglerzug.
         let width = self.roles.len().min(ROLE_LIMIT);
@@ -448,7 +451,8 @@ impl Preview {
 
 struct Known {
     path: String,
-    stamp: (u64, Option<SystemTime>),
+    /// Inhaltsabdruck (Laenge + CRC32): Groesse und Zeitstempel allein erkennen eine gleich grosse, sofort neu geschriebene Datei nicht.
+    stamp: (u64, u32),
     preview: Arc<Preview>,
 }
 
@@ -457,21 +461,26 @@ static LAST: Mutex<Option<Known>> = Mutex::new(None);
 /// Pruefung und Vorschau brauchen dieselbe Datei nacheinander.
 pub fn load(path: &str, progress: impl FnMut(f64)) -> Result<Arc<Preview>, String> {
     let file = Path::new(path);
-    if !file.extension().and_then(|x| x.to_str()).is_some_and(|x| x.eq_ignore_ascii_case("gcode")) {
-        return Err("Nur G-Code-Dateien werden unterstützt".into());
+    let extension = file.extension().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase();
+    if extension != "gcode" && extension != "bgcode" {
+        return Err("Nur G-Code-Dateien (.gcode, .bgcode) werden unterstützt".into());
     }
     let meta = fs::metadata(file).map_err(|e| e.to_string())?;
     if meta.len() > MAX_BYTES {
         return Err("G-Code für die Vorschau zu groß (maximal 250 MB)".into());
     }
-    let stamp = (meta.len(), meta.modified().ok());
+    let bytes = fs::read(file).map_err(|e| format!("G-Code konnte nicht gelesen werden: {e}"))?;
+    let stamp = (bytes.len() as u64, crc32fast::hash(&bytes));
     if let Some(known) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         if known.path == path && known.stamp == stamp {
             return Ok(Arc::clone(&known.preview));
         }
     }
-    let bytes = fs::read(file).map_err(|e| format!("G-Code konnte nicht gelesen werden: {e}"))?;
-    let text = String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+    let text = if bytes.starts_with(b"GCDE") {
+        crate::bgcode::gcode_text(&bytes)?
+    } else {
+        String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+    };
     let preview = Arc::new(parse(&text, progress)?);
     *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(Known { path: path.to_owned(), stamp, preview: Arc::clone(&preview) });
     Ok(preview)
@@ -502,6 +511,34 @@ mod tests {
         assert_eq!(p.travel.len(), 12);
         assert_eq!(p.summary["length"], "12.5 mm");
         assert_eq!(p.summary["time"], "1m 2s");
+    }
+
+    #[test]
+    fn binary_gcode_is_read_like_text_and_compressed_files_are_refused_clearly() {
+        let dir = std::env::temp_dir();
+        let name = format!("simpliy-bgcode-{}-{}", std::process::id(), SOURCE.len());
+        let (text_path, binary_path) = (dir.join(format!("{name}.gcode")), dir.join(format!("{name}.bgcode")));
+        std::fs::write(&text_path, SOURCE).unwrap();
+        std::fs::write(&binary_path, crate::bgcode::from_ascii(SOURCE)).unwrap();
+        let (a, b) = (load(text_path.to_str().unwrap(), |_| {}).unwrap(), load(binary_path.to_str().unwrap(), |_| {}).unwrap());
+        assert_eq!((a.count(), a.layers.len(), &a.roles), (b.count(), b.layers.len(), &b.roles));
+        assert_eq!(a.summary["length"], b.summary["length"]);
+        // komprimierter Block (Kompression 1): klare Meldung statt falscher Anzeige
+        let mut packed = crate::bgcode::from_ascii(SOURCE);
+        let (mut at, mut flagged) = (10, false);
+        while at + 8 < packed.len() {
+            let kind = u16::from_le_bytes([packed[at], packed[at + 1]]);
+            let size = u32::from_le_bytes([packed[at + 4], packed[at + 5], packed[at + 6], packed[at + 7]]) as usize;
+            if kind == 1 { packed[at + 2] = 1; flagged = true; break; }
+            let params = if kind == 5 { 6 } else { 2 };
+            at += 8 + params + size + 4;
+        }
+        assert!(flagged, "G-Code-Block nicht gefunden (Dateikopf {:?})", &packed[..24.min(packed.len())]);
+        // gleicher Pfad, gleiche Groesse, sofort neu geschrieben: der Cache darf die alte, gueltige Vorschau nicht liefern
+        std::fs::write(&binary_path, &packed).unwrap();
+        assert_eq!(packed.len(), std::fs::metadata(&binary_path).unwrap().len() as usize);
+        assert!(load(binary_path.to_str().unwrap(), |_| {}).is_err());
+        let _ = (std::fs::remove_file(text_path), std::fs::remove_file(binary_path));
     }
 
     #[test]

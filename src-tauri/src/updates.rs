@@ -112,16 +112,23 @@ pub fn check_app(repo: &str, channel: Channel) -> Result<Value, String> {
             "message": format!("Im Kanal „{}“ ist noch keine Version veröffentlicht.", channel.name())}));
     };
     let mine = semver::Version::parse(current).map_err(|e| e.to_string())?;
-    let asset = release["assets"].as_array().into_iter().flatten().find(|a| {
-        let name = a["name"].as_str().unwrap_or("").to_ascii_lowercase();
-        name.ends_with(".zip") || name.ends_with(".exe") || name.ends_with(".msi") || name.ends_with(".appimage") || name.ends_with(".deb")
-    });
+    let asset = pick_app_asset(release["assets"].as_array().map_or(&[][..], Vec::as_slice));
     Ok(json!({
         "configured": true, "current": current, "latest": version.to_string(), "newer": version > mine,
         "channel": channel.name(), "available": available, "latest_stability": stability(&version).name(),
         "current_stability": stability(&mine).name(),
         "notes": release["body"].as_str().unwrap_or("").chars().take(4000).collect::<String>(),
         "page": release["html_url"], "asset": asset.map(|a| json!({"name": a["name"], "url": a["browser_download_url"], "size": a["size"]})),
+    }))
+}
+
+/// Installationspaket der Simpliy-Version für dieses System. Quellcode-Archive, Prüfsummen und Pakete für andere Systeme werden übergangen.
+fn pick_app_asset(assets: &[Value]) -> Option<&Value> {
+    let name_of = |a: &Value| a["name"].as_str().unwrap_or("").to_ascii_lowercase();
+    let wanted: &[&str] = if cfg!(windows) { &["-setup.exe", ".msi"] } else if cfg!(target_os = "linux") { &[".appimage", ".deb"] } else { &[".dmg"] };
+    wanted.iter().find_map(|ext| assets.iter().find(|a| {
+        let name = name_of(a);
+        name.ends_with(ext) && !name.contains("source") && !name.contains("src")
     }))
 }
 
@@ -232,7 +239,11 @@ pub fn engine_releases_in(channel: Channel) -> Result<Value, String> {
 fn flatpak_release(engines: Option<&std::path::Path>) -> Value {
     let have = crate::flatpak::is_installed();
     let launcher = engines.and_then(crate::flatpak::existing_launcher).filter(|_| have);
-    let version = launcher.as_ref().map(|(v, _)| v.clone()).unwrap_or_else(|| crate::engine::VERSION.to_owned());
+    // Der Ordnername kann nach einem Flatpak-Update veraltet sein: die tatsächliche Version fragt die Engine selbst.
+    let version = launcher.as_ref()
+        .and_then(|(_, p)| crate::engine::version_of_exe(&p.to_string_lossy()).ok())
+        .or_else(|| launcher.as_ref().map(|(v, _)| v.clone()))
+        .unwrap_or_else(|| crate::engine::VERSION.to_owned());
     json!({
         "version": version, "tested": version == crate::engine::VERSION, "prerelease": true, "channel": "alpha",
         "published": null, "url": crate::flatpak::URL, "size": 0, "page": "https://flathub.org/apps/com.prusa3d.PrusaSlicer",
@@ -260,7 +271,7 @@ pub fn auto_update_engine(current_exe: &str, channel: Channel, progress: &dyn Fn
     let current = version_of(&current_line).ok_or("Aktuelle Engine-Version nicht lesbar.")?;
     let releases = engine_releases_in(channel)?;
     let Some(next) = releases["releases"].as_array().into_iter().flatten().find(|r| {
-        r["version"].as_str().and_then(|v| version_of(v)).is_some_and(|v| v > current)
+        r["version"].as_str().and_then(version_of).is_some_and(|v| v > current)
     }) else {
         return Ok(None);
     };

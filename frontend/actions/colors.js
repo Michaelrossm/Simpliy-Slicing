@@ -92,7 +92,7 @@ export function createColorActions(env) {
       return true;
     }
     // Zweite Farbe (Dual-Farbfilament) und „transparent“ gehören zur gewählten Farbe
-    if (['color-hex2', 'color-dual', 'color-transparent', 'color-rainbow'].includes(el.dataset.field)) {
+    if (['color-hex2', 'color-dual', 'color-transparent', 'color-rainbow', 'color-neon', 'color-glow'].includes(el.dataset.field)) {
       const color = activeColorOf(proc);
       if (color) {
         editColors(proc, list => {
@@ -101,6 +101,8 @@ export function createColorActions(env) {
           if (el.dataset.field === 'color-hex2') x.colour2 = el.value;
           else if (el.dataset.field === 'color-dual') { if (el.checked) { x.colour2 = x.colour2 || '#1e88e5'; delete x.rainbow; } else delete x.colour2; }
           else if (el.dataset.field === 'color-rainbow') { if (el.checked) { x.rainbow = true; delete x.colour2; } else delete x.rainbow; }
+          else if (el.dataset.field === 'color-neon') { if (el.checked) x.neon = true; else delete x.neon; }
+          else if (el.dataset.field === 'color-glow') { if (el.checked) x.glow = true; else delete x.glow; }
           else if (el.checked) x.transparent = true; else delete x.transparent;
         });
       }
