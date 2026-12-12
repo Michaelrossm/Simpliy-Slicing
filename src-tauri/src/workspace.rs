@@ -17,12 +17,12 @@ pub fn ensure_workspace(ws: &Value) -> Result<(), String> {
     for bundle in profiles { validate_bundle(bundle)?; }
     // Neu seit 0.13: optional, aeltere Arbeitsbereiche haben sie nicht.
     for field in ["presets", "process_library"] {
-        if object.get(field).is_some_and(|v| v.as_array().map_or(true, |a| a.len() > 2000)) {
+        if object.get(field).is_some_and(|v| v.as_array().is_none_or(|a| a.len() > 2000)) {
             return Err(format!("Ungültige Liste: {field}"));
         }
     }
     for field in ["processes", "printers", "filaments", "models"] {
-        if object.get(field).and_then(Value::as_array).map_or(true, |a|a.len()>2000) {
+        if object.get(field).and_then(Value::as_array).is_none_or(|a|a.len()>2000) {
             return Err(format!("Ungültige Liste: {field}"));
         }
     }
@@ -37,8 +37,8 @@ pub(crate) fn validate_bundle(bundle: &Value) -> Result<(), String> {
         return Err("Kein kompatibles Simpliy-Profil".into());
     }
     let p = bundle.get("profile").ok_or("Profilinhalt fehlt")?;
-    if !p.get("base_parameters").map_or(false, Value::is_object)
-        || !p.get("categories").map_or(false, Value::is_array) {
+    if !p.get("base_parameters").is_some_and(Value::is_object)
+        || !p.get("categories").is_some_and(Value::is_array) {
         return Err("Profileinstellungen ungültig".into());
     }
     Ok(())
@@ -84,7 +84,14 @@ pub fn read_or_create() -> Result<Value, String> {
         let buf = fs::read(&path).map_err(|e|e.to_string())?;
         if buf.len()>MAX_WORKSPACE { return Err("Arbeitsbereich zu groß".into()); }
         match serde_json::from_slice::<Value>(&buf) {
-            Ok(ws) => { ensure_workspace(&ws)?; return Ok(ws); }
+            Ok(ws) => {
+                // Gültiges JSON mit ungültigem Aufbau: ebenfalls die Sicherung versuchen (die defekte Datei bleibt als .defekt erhalten).
+                if let Err(e) = ensure_workspace(&ws) {
+                    if let Some(ws) = restore_backup(&path) { return Ok(ws); }
+                    return Err(format!("Arbeitsbereich ungültig (nicht verändert, keine brauchbare Sicherung): {e}"));
+                }
+                return Ok(ws);
+            }
             Err(e) => {
                 if let Some(ws) = restore_backup(&path) { return Ok(ws); }
                 return Err(format!("Arbeitsbereich beschädigt (nicht verändert, keine brauchbare Sicherung): {e}"));
@@ -104,10 +111,7 @@ pub fn write_state(ws: &Value) -> Result<(), String> {
     ensure_workspace(ws)?;
     let bytes = serde_json::to_vec_pretty(ws).map_err(|e|e.to_string())?;
     let path = data_path()?;
-    WORKSPACE.check(&path)?;
-    atomic_write(&path, &bytes)?;
-    WORKSPACE.remember(&bytes);
-    Ok(())
+    WORKSPACE.replace(&path, &bytes, || atomic_write(&path, &bytes))
 }
 #[tauri::command]
 pub fn get_workspace() -> Result<Value, String> {
@@ -175,6 +179,39 @@ mod workspace_recovery_tests {
         assert!(restore_backup(&path).is_some(), "beschaedigte Datei");
         assert!(serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).is_ok());
         assert!(fs::read_dir(&dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains("defekt")));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn valid_json_with_a_broken_structure_is_restored_too() {
+        // read_or_create nutzt data_path(); hier über APPDATA in einen Testordner gelenkt ist zu riskant (globaler Zustand) –
+        // geprüft wird die Entscheidung: ensure_workspace lehnt ab, restore_backup stellt her.
+        let dir = folder();
+        let path = dir.join("workspace.json");
+        fs::write(path.with_extension("json.bak"), INITIAL.as_bytes()).unwrap();
+        fs::write(&path, b"{\"schema\":1,\"profiles\":[]}").unwrap();
+        let broken: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(ensure_workspace(&broken).is_err());
+        assert!(restore_backup(&path).is_some());
+        assert!(ensure_workspace(&serde_json::from_slice(&fs::read(&path).unwrap()).unwrap()).is_ok());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn check_write_and_remember_are_one_step() {
+        let dir = folder();
+        let path = dir.join("workspace.json");
+        let guard = crate::instance::Guard::new();
+        guard.replace(&path, b"a", || atomic_write(&path, b"a")).unwrap();
+        // fremder Schreiber dazwischen: abgelehnt, nichts geschrieben
+        fs::write(&path, b"fremd").unwrap();
+        let mut wrote = false;
+        assert!(guard.replace(&path, b"b", || { wrote = true; Ok(()) }).is_err());
+        assert!(!wrote);
+        // fehlgeschlagenes Schreiben merkt sich nichts Neues
+        fs::write(&path, b"a").unwrap();
+        assert!(guard.replace(&path, b"c", || Err("voll".into())).is_err());
+        assert!(guard.check(&path).is_ok());
         let _ = fs::remove_dir_all(dir);
     }
 }

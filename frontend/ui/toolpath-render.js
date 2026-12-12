@@ -117,6 +117,8 @@ export function rampColour(t) {
   const i = Math.min(RAMP.length - 2, Math.floor(x));
   return RAMP[i].map((v, a) => v + (RAMP[i + 1][a] - v) * (x - i));
 }
+/** Farbtabelle in 256 Stufen (0..255 je Kanal) für das schnelle Einfärben ohne Speicheranlage je Segment. */
+const RAMP_TABLE = Uint8Array.from({length: 256 * 3}, (_, k) => Math.round(rampColour(Math.floor(k / 3) / 255)[k % 3] * 255));
 
 export class ToolpathRenderer {
   constructor(preview, roleColours) {
@@ -137,7 +139,10 @@ export class ToolpathRenderer {
     const low = [Infinity, Infinity, Infinity];
     const high = [-Infinity, -Infinity, -Infinity];
     let i = 0;
+    // Grenzen je Schicht: grober räumlicher Index für die Auswahl mit der Maus
+    this.layerBox = new Float32Array(this.endOfLayer.length * 6);
     this.endOfLayer.forEach((end, l) => {
+      const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
       for (let order = 0; i < end; i++, order++) {
         const width = Math.max(0.05, Math.min(3, data.width[i] || 0.42));
         const height = Math.max(0.02, Math.min(1.5, data.height[i] || 0.2));
@@ -152,8 +157,11 @@ export class ToolpathRenderer {
           const over = a === 2 ? 0 : width / 2;
           low[a] = Math.min(low[a], from[at] - under, to[at] - under);
           high[a] = Math.max(high[a], from[at] + over, to[at] + over);
+          box[a] = Math.min(box[a], from[at] - under, to[at] - under);
+          box[a + 3] = Math.max(box[a + 3], from[at] + over, to[at] + over);
         }
       }
+      this.layerBox.set(box, l * 6);
     });
     this.info = info;
 
@@ -222,11 +230,20 @@ export class ToolpathRenderer {
     const byType = metric === 'type';
     const {min, max} = byType ? {} : this.range(metric, role);
     const values = byType ? null : this.data[metric];
+    const typeRgb = roleRgb.map(rgb => rgb.map(v => Math.round(v * 255)));
+    const span = max > min ? max - min : 0;
     for (let i = 0; i < this.count; i++) {
-      const rgb = byType ? roleRgb[this.data.role[i]]
-        : !Number.isFinite(values[i]) ? [0.6, 0.6, 0.6]
-        : rampColour(max > min ? (values[i] - min) / (max - min) : 0.5);
-      for (let a = 0; a < 3; a++) out[i * 3 + a] = Math.round(rgb[a] * 255);
+      const o = i * 3;
+      if (byType) {
+        const rgb = typeRgb[this.data.role[i]];
+        out[o] = rgb[0]; out[o + 1] = rgb[1]; out[o + 2] = rgb[2];
+        continue;
+      }
+      const v = values[i];
+      if (!Number.isFinite(v)) { out[o] = out[o + 1] = out[o + 2] = 153; continue; }
+      const t = span ? (v - min) / span : 0.5;
+      const k = Math.max(0, Math.min(255, Math.round(t * 255))) * 3;
+      out[o] = RAMP_TABLE[k]; out[o + 1] = RAMP_TABLE[k + 1]; out[o + 2] = RAMP_TABLE[k + 2];
     }
     attribute.needsUpdate = true;
   }
@@ -291,17 +308,32 @@ export class ToolpathRenderer {
     const a = new THREE.Vector3();
     const b = new THREE.Vector3();
     const point = new THREE.Vector3();
-    for (let i = 0; i < this.mesh.geometry.instanceCount; i++) {
+    const box = new THREE.Box3();
+    const {from, to, height, width} = this.data;
+    // Nur sichtbare Schichten, und nur solche, deren Grenzen der Strahl trifft (statt aller Segmente bis zur Schicht).
+    const last = Math.min(this.endOfLayer.length - 1, u.uLast.value);
+    for (let l = Math.max(0, u.uFirst.value); l <= last; l++) {
+      const g = this.layerBox, o = l * 6;
+      if (!(g[o] <= g[o + 3])) continue;
+      box.min.set(g[o] - 1, g[o + 1] - 1, g[o + 2] - 1);
+      box.max.set(g[o + 3] + 1, g[o + 4] + 1, g[o + 5] + 1);
+      if (!raycaster.ray.intersectsBox(box)) continue;
+      const end = Math.min(this.endOfLayer[l], this.mesh.geometry.instanceCount);
+      for (let i = l ? this.endOfLayer[l - 1] : 0; i < end; i++) this.hit(raycaster, hits, i, u, a, b, point, from, to, height, width);
+    }
+  }
+
+  hit(raycaster, hits, i, u, a, b, point, from, to, height, width) {
+    {
       const layer = this.info[i * 3];
-      if (layer < u.uFirst.value || (u.uRole.value >= 0 && this.info[i * 3 + 1] !== u.uRole.value)) continue;
-      if (layer === u.uLast.value && this.info[i * 3 + 2] > u.uMove.value) continue;
-      const {from, to, height, width} = this.data;
+      if (u.uRole.value >= 0 && this.info[i * 3 + 1] !== u.uRole.value) return;
+      if (layer === u.uLast.value && this.info[i * 3 + 2] > u.uMove.value) return;
       const drop = (height[i] || 0.2) / 2;
       a.set(from[i * 3], from[i * 3 + 1], from[i * 3 + 2] - drop);
       b.set(to[i * 3], to[i * 3 + 1], to[i * 3 + 2] - drop);
       const reach = (width[i] || 0.42) / 2;
-      if (raycaster.ray.distanceSqToSegment(a, b, point) > reach * reach) continue;
-      hits.push({point: point.clone(), distance: raycaster.ray.origin.distanceTo(point), object: this.mesh});
+      if (raycaster.ray.distanceSqToSegment(a, b, point) > reach * reach) return;
+      hits.push({point: point.clone(), distance: raycaster.ray.origin.distanceTo(point), object: this.mesh, index: i});
     }
   }
 

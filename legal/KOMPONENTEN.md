@@ -1,16 +1,16 @@
 # Enthaltene Komponenten (automatisch erzeugt)
 
-Stand: Build 0.0.0-alpha.1, erzeugt aus `cargo tree` (Windows-Ziel) und den mitgelieferten JavaScript-Bibliotheken.
+Stand: Version 0.0.2-alpha.1, erzeugt mit `node tools/release-check.mjs --liste` aus `cargo metadata` (Windows-Ziel, einschließlich Build-Abhängigkeiten).
 Die vollständigen Lizenztexte stehen in den jeweiligen Paketen bzw. unter frontend/vendor.
 
 ## JavaScript
 
-| Komponente | Version | Lizenz |
-|---|---|---|
-| three.js (mit OrbitControls, STLLoader) | 0.187.0 | MIT (© 2010-2025 three.js authors) |
-| opentype.js | siehe frontend/vendor/opentype | MIT (© 2020 Frederik De Bleser) |
+| Komponente | Lizenz |
+|---|---|
+| three.js (mit Erweiterungen), frontend/vendor | MIT, frontend/vendor/LICENSE-three.txt |
+| opentype.js mit tiny-inflate, frontend/vendor/opentype | MIT |
 
-## Rust (232 Pakete)
+## Rust (277 Pakete)
 
 | Paket | Lizenz |
 |---|---|
@@ -19,30 +19,38 @@ Die vollständigen Lizenztexte stehen in den jeweiligen Paketen bzw. unter front
 | alloc-no-stdlib v3.0.0 | BSD-3-Clause |
 | alloc-stdlib v0.3.0 | BSD-3-Clause |
 | anyhow v1.0.104 | MIT OR Apache-2.0 |
+| autocfg v1.5.1 | Apache-2.0 OR MIT |
 | base64 v0.22.1 | MIT OR Apache-2.0 |
 | base64 v0.23.1 | MIT OR Apache-2.0 |
 | bit-set v0.8.0 | Apache-2.0 OR MIT |
 | bit-vec v0.8.0 | Apache-2.0 OR MIT |
 | bitflags v2.13.2 | MIT OR Apache-2.0 |
+| block-buffer v0.10.4 | MIT OR Apache-2.0 |
 | block-buffer v0.12.1 | MIT OR Apache-2.0 |
 | brotli v9.1.3 | BSD-3-Clause AND MIT |
 | brotli-decompressor v6.3.2 | BSD-3-Clause/MIT |
+| bs58 v0.5.1 | MIT/Apache-2.0 |
 | bumpalo v3.20.4 | MIT OR Apache-2.0 |
 | bytemuck v1.25.2 | Zlib OR Apache-2.0 OR MIT |
 | byteorder v1.5.0 | Unlicense OR MIT |
 | byteorder-lite v0.1.0 | Unlicense OR MIT |
 | bytes v1.12.2 | MIT |
 | camino v1.2.6 | MIT OR Apache-2.0 |
-| cargo-platform v0.1.9 | MIT OR Apache-2.0 |
 | cargo_metadata v0.19.2 | MIT |
+| cargo_toml v1.0.1 | Apache-2.0 OR MIT |
+| cargo-platform v0.1.9 | MIT OR Apache-2.0 |
+| cc v1.11.3 | MIT OR Apache-2.0 |
 | cfb v0.14.0 | MIT |
 | cfg-if v1.0.5 | MIT OR Apache-2.0 |
+| chrono v0.4.45 | MIT OR Apache-2.0 |
 | const-oid v0.10.3 | Apache-2.0 OR MIT |
 | cookie v0.18.2 | MIT OR Apache-2.0 |
+| cpufeatures v0.2.17 | MIT OR Apache-2.0 |
 | cpufeatures v0.3.1 | MIT OR Apache-2.0 |
 | crc32fast v1.5.5 | MIT OR Apache-2.0 |
 | crossbeam-channel v0.5.17 | MIT OR Apache-2.0 |
 | crossbeam-utils v0.8.23 | MIT OR Apache-2.0 |
+| crypto-common v0.1.7 | MIT OR Apache-2.0 |
 | crypto-common v0.2.2 | MIT OR Apache-2.0 |
 | cssparser v0.37.0 | MPL-2.0 |
 | cssparser-macros v0.7.1 | MPL-2.0 |
@@ -53,6 +61,7 @@ Die vollständigen Lizenztexte stehen in den jeweiligen Paketen bzw. unter front
 | deranged v0.5.9 | MIT OR Apache-2.0 |
 | derive_more v2.1.1 | MIT |
 | derive_more-impl v2.1.1 | MIT |
+| digest v0.10.7 | MIT OR Apache-2.0 |
 | digest v0.11.3 | MIT OR Apache-2.0 |
 | dirs v7.0.0 | MIT OR Apache-2.0 |
 | dirs-sys v0.5.0 | MIT OR Apache-2.0 |
@@ -63,14 +72,17 @@ Die vollständigen Lizenztexte stehen in den jeweiligen Paketen bzw. unter front
 | dtoa-short v0.3.5 | MPL-2.0 |
 | dunce v1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 |
 | dyn-clone v1.0.20 | MIT OR Apache-2.0 |
+| embed-resource v3.0.12 | MIT |
 | equivalent v1.0.3 | Apache-2.0 OR MIT |
 | erased-serde v0.4.11 | MIT OR Apache-2.0 |
 | fastrand v2.5.0 | Apache-2.0 OR MIT |
 | fdeflate v0.3.7 | MIT OR Apache-2.0 |
+| find-msvc-tools v0.1.15 | MIT OR Apache-2.0 |
 | flate2 v1.1.11 | MIT OR Apache-2.0 |
 | fnv v1.0.7 | Apache-2.0 / MIT |
 | foldhash v0.2.0 | Zlib |
 | form_urlencoded v1.2.3 | MIT OR Apache-2.0 |
+| generic-array v0.14.7 | MIT |
 | getrandom v0.2.17 | MIT OR Apache-2.0 |
 | getrandom v0.3.4 | MIT OR Apache-2.0 |
 | getrandom v0.4.3 | MIT OR Apache-2.0 |
@@ -78,6 +90,7 @@ Die vollständigen Lizenztexte stehen in den jeweiligen Paketen bzw. unter front
 | hashbrown v0.12.3 | MIT OR Apache-2.0 |
 | hashbrown v0.17.1 | MIT OR Apache-2.0 |
 | heck v0.5.0 | MIT OR Apache-2.0 |
+| hex v0.4.3 | MIT OR Apache-2.0 |
 | html5ever v0.39.0 | MIT OR Apache-2.0 |
 | http v1.5.0 | MIT OR Apache-2.0 |
 | hybrid-array v0.4.15 | MIT OR Apache-2.0 |
@@ -97,6 +110,14 @@ Die vollständigen Lizenztexte stehen in den jeweiligen Paketen bzw. unter front
 | indexmap v2.14.2 | Apache-2.0 OR MIT |
 | infer v0.22.0 | MIT |
 | itoa v1.0.19 | MIT OR Apache-2.0 |
+| jiff v0.2.46 | Unlicense OR MIT |
+| jiff v1.0.2 | Unlicense OR MIT |
+| jiff-core v0.1.8 | Unlicense OR MIT |
+| jiff-core v1.0.1 | Unlicense OR MIT |
+| jiff-tzdb v0.1.10 | Unlicense OR MIT |
+| jiff-tzdb v1.0.0 | Unlicense OR MIT |
+| jiff-tzdb-platform v0.1.3 | Unlicense OR MIT |
+| jiff-tzdb-platform v1.0.0 | Unlicense OR MIT |
 | json-patch v4.2.0 | MIT/Apache-2.0 |
 | jsonptr v0.7.1 | MIT OR Apache-2.0 |
 | keyboard-types v0.8.3 | MIT OR Apache-2.0 |
@@ -109,6 +130,7 @@ Die vollständigen Lizenztexte stehen in den jeweiligen Paketen bzw. unter front
 | mime v0.3.18 | MIT OR Apache-2.0 |
 | miniz_oxide v0.8.9 | MIT OR Zlib OR Apache-2.0 |
 | miniz_oxide v0.9.1 | MIT OR Zlib OR Apache-2.0 |
+| mio v1.2.5 | MIT |
 | moxcms v0.8.1 | BSD-3-Clause OR Apache-2.0 |
 | muda v0.20.0 | Apache-2.0 OR MIT |
 | new_debug_unreachable v1.0.6 | MIT |
@@ -120,6 +142,7 @@ Die vollständigen Lizenztexte stehen in den jeweiligen Paketen bzw. unter front
 | parking_lot_core v0.9.12 | MIT OR Apache-2.0 |
 | percent-encoding v2.3.2 | MIT OR Apache-2.0 |
 | phf v0.13.1 | MIT |
+| phf_codegen v0.13.1 | MIT |
 | phf_generator v0.13.1 | MIT |
 | phf_macros v0.13.1 | MIT |
 | phf_shared v0.13.1 | MIT |
@@ -134,23 +157,27 @@ Die vollständigen Lizenztexte stehen in den jeweiligen Paketen bzw. unter front
 | quick-xml v0.42.0 | MIT |
 | quote v1.0.47 | MIT OR Apache-2.0 |
 | raw-window-handle v0.6.2 | MIT OR Apache-2.0 OR Zlib |
+| ref-cast v1.0.27 | MIT OR Apache-2.0 |
+| ref-cast-impl v1.0.27 | MIT OR Apache-2.0 |
 | regex v1.13.2 | MIT OR Apache-2.0 |
 | regex-automata v0.4.19 | MIT OR Apache-2.0 |
 | regex-syntax v0.8.12 | MIT OR Apache-2.0 |
 | rfd v0.15.4 | MIT |
 | ring v0.17.14 | Apache-2.0 AND ISC |
+| rustc_version v0.4.1 | MIT OR Apache-2.0 |
 | rustc-hash v2.1.3 | Apache-2.0 OR MIT |
 | rustls v0.23.46 | Apache-2.0 OR ISC OR MIT |
 | rustls-pki-types v1.16.0 | MIT OR Apache-2.0 |
 | rustls-webpki v0.103.17 | ISC |
 | same-file v1.0.6 | Unlicense/MIT |
 | schemars v0.8.22 | MIT |
+| schemars v0.9.0 | MIT |
+| schemars v1.2.3 | MIT |
 | schemars_derive v0.8.22 | MIT |
 | scopeguard v1.2.0 | MIT OR Apache-2.0 |
 | selectors v0.38.0 | MPL-2.0 |
 | semver v1.0.28 | MIT OR Apache-2.0 |
 | serde v1.0.229 | MIT OR Apache-2.0 |
-| serde-untagged v0.1.9 | MIT OR Apache-2.0 |
 | serde_core v1.0.229 | MIT OR Apache-2.0 |
 | serde_derive v1.0.229 | MIT OR Apache-2.0 |
 | serde_derive_internals v0.29.1 | MIT OR Apache-2.0 |
@@ -159,16 +186,23 @@ Die vollständigen Lizenztexte stehen in den jeweiligen Paketen bzw. unter front
 | serde_spanned v1.1.3 | MIT OR Apache-2.0 |
 | serde_with v3.25.0 | MIT OR Apache-2.0 |
 | serde_with_macros v3.25.0 | MIT OR Apache-2.0 |
+| serde-untagged v0.1.9 | MIT OR Apache-2.0 |
 | serialize-to-javascript v0.1.2 | MIT OR Apache-2.0 |
 | serialize-to-javascript-impl v0.1.2 | MIT OR Apache-2.0 |
+| serialport v4.10.1 | MPL-2.0 |
 | servo_arc v0.4.3 | MIT OR Apache-2.0 |
+| sha2 v0.10.9 | MIT OR Apache-2.0 |
 | sha2 v0.11.1 | MIT OR Apache-2.0 |
+| shlex v2.0.1 | MIT OR Apache-2.0 |
 | simd-adler32 v0.3.10 | MIT |
 | siphasher v1.0.4 | MIT OR Apache-2.0 |
 | smallvec v1.16.6 | MIT OR Apache-2.0 |
+| socket2 v0.6.5 | MIT OR Apache-2.0 |
 | softbuffer v0.4.8 | MIT OR Apache-2.0 |
 | stable_deref_trait v1.2.1 | MIT OR Apache-2.0 |
+| static_vcruntime v3.0.0 | MIT OR Apache-2.0 OR Zlib |
 | string_cache v0.9.0 | MIT OR Apache-2.0 |
+| string_cache_codegen v0.6.1 | MIT OR Apache-2.0 |
 | strsim v0.11.1 | MIT |
 | subtle v2.6.1 | BSD-3-Clause |
 | syn v2.0.119 | MIT OR Apache-2.0 |
@@ -176,11 +210,13 @@ Die vollständigen Lizenztexte stehen in den jeweiligen Paketen bzw. unter front
 | synstructure v0.14.0 | MIT |
 | tao v0.37.3 | Apache-2.0 |
 | tauri v2.12.7 | Apache-2.0 OR MIT |
+| tauri-build v2.7.6 | Apache-2.0 OR MIT |
 | tauri-codegen v2.7.6 | Apache-2.0 OR MIT |
 | tauri-macros v2.7.6 | Apache-2.0 OR MIT |
 | tauri-runtime v2.12.4 | Apache-2.0 OR MIT |
 | tauri-runtime-wry v2.12.5 | Apache-2.0 OR MIT |
 | tauri-utils v2.10.4 | Apache-2.0 OR MIT |
+| tauri-winres v0.3.7 | MIT |
 | tendril v0.5.1 | MIT OR Apache-2.0 |
 | thiserror v2.0.21 | MIT OR Apache-2.0 |
 | thiserror-impl v2.0.21 | MIT OR Apache-2.0 |
@@ -188,13 +224,16 @@ Die vollständigen Lizenztexte stehen in den jeweiligen Paketen bzw. unter front
 | time-core v0.1.9 | MIT OR Apache-2.0 |
 | time-macros v0.2.32 | MIT OR Apache-2.0 |
 | tinystr v0.8.5 | Unicode-3.0 |
+| tinyvec v1.13.3 | Zlib OR Apache-2.0 OR MIT |
 | tokio v1.54.1 | MIT |
 | toml v1.2.2+spec-1.1.0 | MIT OR Apache-2.0 |
 | toml_datetime v1.1.3+spec-1.1.0 | MIT OR Apache-2.0 |
 | toml_parser v1.1.6+spec-1.1.0 | MIT OR Apache-2.0 |
 | toml_writer v1.2.0+spec-1.1.0 | MIT OR Apache-2.0 |
 | tracing v0.1.44 | MIT |
+| tracing-attributes v0.1.31 | MIT |
 | tracing-core v0.1.36 | MIT |
+| tray-icon v0.25.1 | MIT OR Apache-2.0 |
 | typeid v1.0.3 | MIT OR Apache-2.0 |
 | typenum v1.20.1 | MIT OR Apache-2.0 |
 | unicode-ident v1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
@@ -203,12 +242,15 @@ Die vollständigen Lizenztexte stehen in den jeweiligen Paketen bzw. unter front
 | ureq v2.12.1 | MIT OR Apache-2.0 |
 | url v2.5.9 | MIT OR Apache-2.0 |
 | urlpattern v0.6.0 | MIT |
-| utf8_iter v1.1.0 | Apache-2.0 OR MIT |
 | utf_types v1.0.0 | Apache-2.0 OR MIT |
+| utf8_iter v1.1.0 | Apache-2.0 OR MIT |
 | uuid v1.29.3 | Apache-2.0 OR MIT |
+| version_check v0.9.5 | MIT/Apache-2.0 |
+| vswhom v0.1.0 | MIT |
+| vswhom-sys v0.1.3 | MIT |
 | walkdir v2.5.1 | Unlicense/MIT |
-| web-time v1.1.0 | MIT OR Apache-2.0 |
 | web_atoms v0.2.6 | MIT OR Apache-2.0 |
+| web-time v1.1.0 | MIT OR Apache-2.0 |
 | webpki-roots v0.26.11 | CDLA-Permissive-2.0 |
 | webpki-roots v1.0.12 | CDLA-Permissive-2.0 |
 | webview2-com v0.39.1 | MIT |
@@ -217,6 +259,7 @@ Die vollständigen Lizenztexte stehen in den jeweiligen Paketen bzw. unter front
 | winapi-util v0.1.11 | Unlicense OR MIT |
 | window-vibrancy v0.8.1 | Apache-2.0 OR MIT |
 | windows v0.62.2 | MIT OR Apache-2.0 |
+| windows_x86_64_msvc v0.52.6 | MIT OR Apache-2.0 |
 | windows-collections v0.3.2 | MIT OR Apache-2.0 |
 | windows-core v0.62.2 | MIT OR Apache-2.0 |
 | windows-future v0.3.2 | MIT OR Apache-2.0 |
@@ -226,13 +269,14 @@ Die vollständigen Lizenztexte stehen in den jeweiligen Paketen bzw. unter front
 | windows-numerics v0.3.1 | MIT OR Apache-2.0 |
 | windows-result v0.4.1 | MIT OR Apache-2.0 |
 | windows-strings v0.5.1 | MIT OR Apache-2.0 |
+| windows-sys v0.52.0 | MIT OR Apache-2.0 |
 | windows-sys v0.59.0 | MIT OR Apache-2.0 |
 | windows-sys v0.61.2 | MIT OR Apache-2.0 |
 | windows-targets v0.52.6 | MIT OR Apache-2.0 |
 | windows-threading v0.2.1 | MIT OR Apache-2.0 |
 | windows-version v0.1.7 | MIT OR Apache-2.0 |
-| windows_x86_64_msvc v0.52.6 | MIT OR Apache-2.0 |
 | winnow v1.0.5 | MIT |
+| winreg v0.56.0 | MIT |
 | writeable v0.6.4 | Unicode-3.0 |
 | wry v0.57.3 | Apache-2.0 OR MIT |
 | yoke v0.8.4 | Unicode-3.0 |
@@ -244,7 +288,6 @@ Die vollständigen Lizenztexte stehen in den jeweiligen Paketen bzw. unter front
 | zerovec v0.11.9 | Unicode-3.0 |
 | zerovec-derive v0.11.7 | Unicode-3.0 |
 | zip v2.6.1 | MIT |
+| zlib-rs v0.6.8 | Zlib |
 | zmij v1.0.23 | MIT |
 | zopfli v0.8.4 | Apache-2.0 |
-
-Hinweise: MPL-2.0 (cssparser, selectors, dtoa-short, option-ext) verlangt bei Weitergabe den Hinweis auf die Quelle der unveränderten Dateien; CDLA-Permissive-2.0 (webpki-roots) verlangt die Weitergabe des Lizenztexts. Keine GPL/AGPL-Bibliothek ist in Simpliy selbst gebunden; PrusaSlicer (AGPLv3) wird als eigenständiges Programm aufgerufen und nicht mitgeliefert.

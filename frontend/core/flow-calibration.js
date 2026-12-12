@@ -1,5 +1,37 @@
-// Flow-Kalibrierung für RepRapFirmware: Übernommen aus dem eigenen Kalibrierungs-Plugin (Flow Plättchen,
+// Flow-Kalibrierung für RepRapFirmware, Marlin und Klipper: Übernommen aus dem eigenen Kalibrierungs-Plugin (Flow Plättchen,
 // Flow-Test Einzelwand-Box und Auswertung). Reine Rechnung ohne Zugriff auf den Programmzustand (testbar).
+// Firmware-abhängig sind nur Lüfterwert, Pressure Advance und Meldung (`codes.firmware`, Standard RepRapFirmware).
+
+/** Firmware des Druckers (Engine-Wert gcode_flavor) → 'reprap' | 'marlin' | 'klipper' | null (nicht unterstützt). */
+export function firmwareKind(flavor) {
+  const f = String(flavor || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (f === 'reprapfirmware') return 'reprap';
+  if (f === 'marlin' || f === 'marlin2' || f === 'marlinlegacy') return 'marlin';
+  if (f === 'klipper') return 'klipper';
+  return null;
+}
+
+const kindOf = codes => codes?.firmware || 'reprap';
+
+/** Bauteillüfter in Prozent: RepRapFirmware erwartet einen Anteil 0–1, Marlin und Klipper 0–255. */
+export function fanCommand(percent, firmware = 'reprap') {
+  const p = Math.max(0, Math.min(100, Number(percent) || 0));
+  return firmware === 'reprap' ? `M106 S${fmt(p / 100, 4)}` : `M106 S${Math.round(p * 2.55)}`;
+}
+
+/** Pressure Advance setzen: M572 (RepRapFirmware), M900 K (Marlin, Linear Advance), SET_PRESSURE_ADVANCE (Klipper). */
+export function paCommand(value, drive = 0, firmware = 'reprap') {
+  const v = fmt(value, 4), d = Math.max(0, Math.floor(Number(drive) || 0));
+  if (firmware === 'marlin') return d > 0 ? `M900 T${d} K${v}` : `M900 K${v}`;
+  if (firmware === 'klipper') return `SET_PRESSURE_ADVANCE ADVANCE=${v}${d > 0 ? ` EXTRUDER=extruder${d}` : ''}`;
+  return `M572 D${d} S${v}`;
+}
+
+/** Meldung auf dem Druckerdisplay: M118 (RepRapFirmware), sonst M117. */
+export function messageCommand(text, firmware = 'reprap') {
+  const clean = String(text).replace(/["\n\r]/g, '');
+  return firmware === 'reprap' ? `M118 S"${clean}"` : `M117 ${clean}`;
+}
 
 export const DEFAULTS = {
   shared: {hotendTemp: 210, bedTemp: 55, nozzleDia: 0.4, layerH: 0.2, meshMargin: 5, printSpeed: 40, fanPct: 40,
@@ -7,6 +39,8 @@ export const DEFAULTS = {
   pads: {H: 210, B: 55, C: 90, D: 4, R: 1, P: 18, G: 4, Z: 6, X: 0, Y: 0},
   box: {H: 215, B: 60, W: '', S: 40, Z: 60, X: 80, Y: 80},
   evaluation: {measured: 0.48, target: 0.45, currentFlow: 100},
+  pa: {H: 205, B: 55, F: 0.9, from: 0, to: 0.12, step: 0.005, speed: 80, accel: 3000, Z: 0.28, W: 0.45, D: 0, S: 1, X: 0, Y: 0, frame: 1},
+  paResult: {line: 1},
   startCode: 'M98 P"0:/sys/print/start.g" S[bed0_temperature] H[extruder0_temperature] X[build_min_x] Y[build_min_y] I[build_max_x] J[build_max_y]',
   endCode: 'M221 S100\nM106 S0\nM98 P"0:/sys/print/end.g"',
 };
@@ -152,7 +186,7 @@ export function padsJob(shared, form, codes) {
   const origin = i => [startX + (i % cols) * (size + gap), startY + Math.floor(i / cols) * (size + gap)];
   for (let layer = 0; layer < layers; layer++) {
     cfg.fDraw = (layer === 0 ? firstSpeed : printSpeed) * 60;
-    if (layer === 2) lines.push(`M106 S${fmt(fan / 100, 4)}`);
+    if (layer === 2) lines.push(fanCommand(fan, kindOf(codes)));
     const z = layerH * (layer + 1);
     lines.push(`G1 Z${fmt(z, 3)} F${fmt(cfg.fZ, 0)}`);
     for (let i = 0; i < count; i++) {
@@ -207,7 +241,7 @@ export function boxJob(shared, form, codes) {
     lines.push(`G1 X${fmt(x, 3)} Y${fmt(y, 3)}${first ? ` F${fmt(f, 0)}` : ''} E${fmt(e, 5)}`);
   };
   for (let i = 0; i < layers; i++) {
-    if (i === 2) lines.push(`M106 S${fmt(fan / 100, 4)}`);
+    if (i === 2) lines.push(fanCommand(fan, kindOf(codes)));
     lines.push(`G1 Z${fmt(layerH * (i + 1), 3)} F900`);
     const feed = (i === 0 ? firstSpeed : printSpeed) * 60;
     if (i < 2) {
@@ -227,7 +261,104 @@ export function boxJob(shared, form, codes) {
     side(x0, y0, size);
   }
   lines.push(...endLines(codes.endCode, {hotendTemp: fmt(hotend, 2), bedTemp: fmt(bed, 2), minX: fmt(box.minX, 3), minY: fmt(box.minY, 3), maxX: fmt(box.maxX, 3), maxY: fmt(box.maxY, 3)}));
-  lines.push(`M118 S"Flow-Test: Duese=${fmt(toNum(s.nozzleDia, 0.4), 2)}mm Soll-Wand=${fmt(lineW, 3)}mm"`, '');
+  lines.push(messageCommand(`Flow-Test: Duese=${fmt(toNum(s.nozzleDia, 0.4), 2)}mm Soll-Wand=${fmt(lineW, 3)}mm`, kindOf(codes)), '');
+  return lines.join('\n');
+}
+
+// ---------- Pressure Advance (PA) ----------
+
+/** Wert der n-ten Linie (von vorn gezählt, ab 1). */
+export function paValue(form, line) {
+  const p = {...DEFAULTS.pa, ...form};
+  const n = Math.round(toNum(line, 0));
+  const from = toNum(p.from, 0), step = toNum(p.step, 0), to = toNum(p.to, 0);
+  if (!(step > 0) || n < 1 || n > paCount(from, to, step)) throw new Error('Diese Linie gibt es im Test nicht');
+  return from + (n - 1) * step;
+}
+
+const paCount = (from, to, step) => Math.floor((to - from) / step + 0.5) + 1;
+
+/**
+ * Linien mit steigendem Pressure Advance (M572 / M900 K / SET_PRESSURE_ADVANCE je Firmware), mittig auf dem Bett, rechts daneben die Hundertstel als Zahl.
+ * Übernommen aus „PA Tuning“ des eigenen Kalibrierungs-Plugins.
+ */
+export function paJob(shared, form, codes) {
+  const s = {...DEFAULTS.shared, ...shared};
+  const p = {...DEFAULTS.pa, ...form};
+  const hotend = toNum(p.H, 205), bed = toNum(p.B, s.bedTemp), flow = toNum(p.F, 0.9);
+  const from = toNum(p.from, 0), to = toNum(p.to, 0.12), step = toNum(p.step, 0.005);
+  const z = toNum(p.Z, 0.28), scale = toNum(p.S, 1), layerH = toNum(s.layerH, 0.2);
+  const speed = toNum(p.speed, 80), accel = toNum(p.accel, 3000), lineW = toNum(p.W, 0.45) * scale;
+  const drive = Math.max(0, Math.floor(toNum(p.D, 0)));
+  const frame = toNum(p.frame, 1) > 0;
+  if (!(step > 0)) throw new Error('PA-Schritt muss > 0 sein');
+  if (from < 0 || to < from) throw new Error('PA-Ende muss mindestens so groß wie der Start sein (Start ab 0)');
+  if (!(scale > 0 && lineW > 0 && layerH > 0 && z > 0 && speed > 0 && accel > 0 && flow > 0)) throw new Error('Skalierung, Linienbreite, Höhe, Geschwindigkeit, Beschleunigung und Flussfaktor müssen > 0 sein');
+  const count = paCount(from, to, step);
+  if (count > 200) throw new Error('Zu viele Linien (höchstens 200)');
+
+  const lineLen = 90 * scale, gapY = 7 * scale, digitW = 3 * scale, digitH = 6 * scale, digitGap = 1.5 * scale;
+  const frameWidth = 12 * scale, frameGap = 4 * scale, extraY = 6 * scale;
+  const labelX = lineLen + 10 * scale;
+  const yMin = gapY - extraY, yMax = count * gapY + extraY;
+  const lx1 = -frameGap - frameWidth, lx2 = -frameGap;
+  const rx1 = labelX + 2 * digitW + digitGap + frameGap, rx2 = rx1 + frameWidth;
+  const area = {minX: lx1 - 3, minY: yMin - 3, maxX: rx2 + 3, maxY: yMax + 3};
+  const bedW = toNum(s.bedW, 250), bedD = toNum(s.bedD, 210);
+  const shiftX = bedW / 2 - (area.minX + area.maxX) / 2 + toNum(p.X, 0);
+  const shiftY = bedD / 2 - (area.minY + area.maxY) / 2 + toNum(p.Y, 0);
+  const sx = x => x + shiftX, sy = y => y + shiftY;
+  const box = {minX: sx(area.minX), minY: sy(area.minY), maxX: sx(area.maxX), maxY: sy(area.maxY)};
+  if (box.minX < 0 || sy(Math.min(area.minY, -1)) < 0 || box.maxX > bedW || box.maxY > bedD) throw new Error('Der PA-Test passt nicht aufs Druckbett (Skalierung oder Linienzahl verkleinern)');
+
+  const perMM = (lineW * layerH) / FILAMENT_AREA;
+  const cfg = {ePerMM: perMM, travelRetract: 0.2, travelZhop: 0.3, fRetract: 1800, fZ: 1200, fMove: 9000, fDraw: 1200, digitW, digitH, digitGap};
+  const lines = [`; PA-Test (Pressure Advance, ${paCommand(0, 0, kindOf(codes)).split(' ')[0]})`, startCommand(codes.startCode, hotend, bed, box), 'G90', 'M82', 'G92 E0', 'T0',
+    `M204 P${fmt(accel, 0)} T${fmt(accel, 0)}`, `M221 S${fmt(flow * 100, 3)}`, 'G1 Z10 F9000'];
+  const state = {e: 0};
+  const draw = (x, y, length, feed) => extrude(lines, state, sx(x), sy(y), length, {...cfg, fDraw: feed});
+  const jump = (x, y) => travel(lines, state, sx(x), sy(y), z, cfg);
+  const move = (x, y) => lines.push(`G1 X${fmt(sx(x), 3)} Y${fmt(sy(y), 3)} F9000`);
+  // Anfahrlinie vor dem Test
+  move(0, 0);
+  lines.push(`G1 Z${fmt(z, 3)} F1200`);
+  const prime = Math.min(110 * scale, lineLen + 20 * scale);
+  draw(prime, 0, prime, 1200);
+  if (frame) {
+    for (let k = 0; k < 2; k++) {
+      const off = k * 0.6 * scale;
+      for (const [a, b] of [[lx1, lx2], [rx1, rx2]]) {
+        jump(a - off, yMin - off);
+        draw(b + off, yMin - off, b - a + 2 * off, 1200);
+        draw(b + off, yMax + off, yMax - yMin + 2 * off, 1200);
+        draw(a - off, yMax + off, b - a + 2 * off, 1200);
+        draw(a - off, yMin - off, yMax - yMin + 2 * off, 1200);
+      }
+    }
+    for (const y of [yMin, yMax]) {
+      jump(lx2, y);
+      draw(rx1, y, rx1 - lx2, 1200);
+    }
+  }
+  for (let i = 0; i < count; i++) {
+    const value = from + i * step, y = (i + 1) * gapY;
+    lines.push(paCommand(value, drive, kindOf(codes)));
+    if (frame) { // Haltestege zum Rahmen
+      jump(lx2, y);
+      draw(0, y, -lx2, 1200);
+      jump(lineLen, y);
+      draw(rx1, y, rx1 - lineLen, 1200);
+    }
+    jump(0, y);
+    draw(lineLen, y, lineLen, speed * 60);
+    draw(0, y, lineLen, speed * 60);
+    const hundredths = Math.max(0, Math.min(99, Math.floor(value * 100 + 0.5)));
+    label(lines, state, hundredths, sx(labelX), sy(y - 2 * scale), 2 * digitW + digitGap + 2 * scale, z, {...cfg, ePerMM: perMM * 0.85});
+  }
+  state.e = Math.max(0, state.e - cfg.travelRetract);
+  lines.push(paCommand(0, drive, kindOf(codes)), 'M221 S100', `G1 E${fmt(state.e, 5)} F1800`, 'G1 Z25 F9000');
+  lines.push(...endLines(codes.endCode, {hotendTemp: fmt(hotend, 2), bedTemp: fmt(bed, 2), minX: fmt(box.minX, 3), minY: fmt(box.minY, 3), maxX: fmt(box.maxX, 3), maxY: fmt(box.maxY, 3)}));
+  lines.push(messageCommand('PA-Test fertig', kindOf(codes)), '');
   return lines.join('\n');
 }
 

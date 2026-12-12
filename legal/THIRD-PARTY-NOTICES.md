@@ -1,12 +1,12 @@
 # Simpliy Slicer – Drittanbieter-Lizenzen und Hinweise (Vorlage)
 
 **Stand: 24. November 2026**  
-**Lizenzgeber der eigenständigen proprietären Simpliy-Komponenten:** Michael Roßmann  
+**Eigene Simpliy-Komponenten:** AGPL-3.0-or-later (siehe LICENSE), Michael Roßmann  
 **Urheberrechtshinweis:** © 2026 Michael Roßmann, soweit er Urheber bzw. berechtigter Rechteinhaber ist.
 
 Diese Datei muss anhand des **tatsächlich ausgelieferten Builds** und sämtlicher enthaltenen Abhängigkeiten vervollständigt werden. Sie ersetzt nicht die vollständigen Lizenztexte.
 
-**Wichtig:** Das in der Simpliy-EULA geregelte Verbot des kommerziellen Weiterverkaufs gilt nur für die proprietären Simpliy-Komponenten, nicht für Komponenten unter der GNU AGPL oder anderen Open-Source-Lizenzen. Insbesondere erlaubt die AGPLv3 unter ihren Bedingungen auch eine entgeltliche Weitergabe.
+Die Liste der Drittbestandteile ist anhand jeder tatsächlichen Auslieferung zu prüfen.
 
 ## PrusaSlicer
 - Projekt und Urheber: Prusa Research und Mitwirkende
@@ -39,12 +39,16 @@ Es besteht keine offizielle Zusammenarbeit mit oder Freigabe durch Prusa Researc
 
 ## Weitere Bibliotheken, Schriften, Icons und Assets
 
-| Bestandteil | Version | Rechteinhaber | Lizenz | Lizenztext/Bezugsquelle |
-|---|---|---|---|---|
-| [eintragen] | [eintragen] | [eintragen] | [eintragen] | [eintragen] |
+| Bestandteil | Herkunft | Lizenz / Stand |
+|---|---|---|
+| frontend/engine-catalog.json (Parameterbeschreibungen, Übersetzungen) | PrusaSlicer 3.0.0-alpha, Prusa Research und Mitwirkende | AGPL-3.0 |
+| frontend/nozzle-defaults.json, Prusa-Druckerwerte und -Skripte in printer-catalog.json | PrusaSlicer-Profilpakete | AGPL-3.0 |
+| Druckerwerte und -Skripte Creality, Anycubic, Elegoo, Snapmaker in printer-catalog.json | Herstellerprofile im OrcaSlicer-Format | AGPL-3.0 (OrcaSlicer) |
+| Bambu-Materialwerte und übertragene Skripte | Bambu-Studio-Profile, siehe docs/BAMBU.md | AGPL-3.0 (Bambu Studio) |
+| CR-3D-Materialien (Werte) und CR-3D-Drucker (Werte und G-Code-Skripte) | Profilpaket SliCR-3D_Profiles, in Simpliys Format umgewandelt | Weitergaberecht vom Rechteinhaber des Projekts geklärt (2026-12-11) |
 
-JavaScript- und Rust-Abhängigkeiten, native Bibliotheken, Fonts, Icons und etwaige fremde 3D-Assets anhand der tatsächlichen Auslieferung prüfen.
+Die Zuordnung zu den Profilpaketen ist vor jeder Veröffentlichung gegen den verwendeten Stand zu prüfen.
 
 ## Hinweis im Programm
 
-„Simpliy Slicer: Eigene proprietäre Komponenten © 2026 Michael Roßmann. Kostenfreie private und gewerbliche Nutzung ist erlaubt; der entgeltliche Weitervertrieb der proprietären Simpliy-Software ist ohne Genehmigung untersagt. PrusaSlicer und andere Open-Source-Komponenten unterliegen ausschließlich ihren jeweiligen freien Lizenzen. Die GNU AGPLv3 erlaubt unter ihren Bedingungen ausdrücklich auch die entgeltliche Weitergabe von PrusaSlicer. Simpliy Slicer ist kein offizielles Prusa-Produkt. Weitere Informationen unter Hilfe > Open-Source-Lizenzen.“
+„Simpliy Slicing © 2026 Michael Roßmann, freie Software unter AGPL-3.0-or-later, ohne Gewährleistung. Bestandteile Dritter stehen unter ihren eigenen Lizenzen. Kein offizielles Prusa-Produkt.“

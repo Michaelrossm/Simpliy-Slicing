@@ -180,12 +180,12 @@ fn vendor_profiles_real_engine() {
         let job: project::Job = serde_json::from_value(json!({"config": config, "models": [model]})).unwrap();
         let output = dir.join(format!("{id}.gcode"));
         match engine.slice(&job, &output) {
-            Err(e) => failed.push(format!("{id}: Engine: {}", e.lines().collect::<Vec<_>>().join(" | ").chars().take(240).collect::<String>())),
+            Err(e) => failed.push(format!("{id}: Engine: {}", e.lines().collect::<Vec<_>>().join(" | ").chars().take(1500).collect::<String>())),
             Ok(_) => {
                 let text = fs::read_to_string(&output).unwrap_or_default();
                 let problems = check(entry, &text, tools, None);
                 if only.is_some() && std::env::var_os("SIMPLIY_BIG").is_some() {
-                    for (n, l) in text.lines().enumerate().filter(|(_, l)| { let c = code(l); c.starts_with("G1") && letter('E', c).is_some_and(|e| e > 10.0) }).take(4) {
+                    for (n, _l) in text.lines().enumerate().filter(|(_, l)| { let c = code(l); c.starts_with("G1") && letter('E', c).is_some_and(|e| e > 10.0) }).take(4) {
                         let around: Vec<&str> = text.lines().skip(n.saturating_sub(6)).take(9).collect();
                         println!("GROSSER E-WERT Zeile {}:
 {}", n + 1, around.join("
@@ -381,6 +381,54 @@ fn entry_tools(entry: &Value) -> usize {
     entry["tools"].as_u64().unwrap_or(1) as usize
 }
 
+/// Auftrag, der alle Werkzeuge mit verschiedenen Materialien nacheinander benutzt.
+/// `narrowed`: Eingrenzung über SIMPLIY_MT_NO_TOWER / SIMPLIY_MT_NO_RANGES zulassen.
+fn multi_tool_job(engine: &Engine, entry: &Value, n: usize, narrowed: bool) -> project::Job {
+    let mut config = profile_config(engine, entry, n);
+    let filament = &mut config["configuration"]["filament_settings"];
+    filament["first_layer_temperature"] = json!((0..n).map(|i| TOOL_TEMPERATURE[i]).collect::<Vec<_>>());
+    filament["temperature"] = json!((0..n).map(|i| TOOL_TEMPERATURE[i]).collect::<Vec<_>>());
+    filament["filament_max_volumetric_speed"] = json!((0..n).map(|i| TOOL_VOLUMETRIC[i]).collect::<Vec<_>>());
+    filament["filament_type"] = json!((0..n).map(|i| TOOL_TYPE[i % 4]).collect::<Vec<_>>());
+    filament["filament_diameter"] = json!(vec![1.75; n]);
+    config["configuration"]["printer_settings"]["multimaterial_purging"] = json!(PURGING);
+    config["configuration"]["filament_settings"]["filament_purge_multiplier"] = json!((0..n).map(|i| json!({"value": PURGE_MULTIPLIER[i], "is_percent": true})).collect::<Vec<_>>());
+    config["configuration"]["print_settings"]["wipe_tower"] = json!(!(narrowed && std::env::var_os("SIMPLIY_MT_NO_TOWER").is_some()));
+    // Höhenbereiche: jedes Werkzeug kommt in einem eigenen Bereich dran, auch nach oben und nach unten
+    let ranges: Vec<Value> = (0..n)
+        .map(|k| json!({"from": 1.0 + 2.0 * k as f64, "to": 3.0 + 2.0 * k as f64, "height": 0.2, "settings": {"perimeter_extruder": k + 1, "infill_extruder": k + 1, "solid_infill_extruder": k + 1}}))
+        .collect();
+    let ranges = if narrowed && std::env::var_os("SIMPLIY_MT_NO_RANGES").is_some() { Vec::new() } else { ranges };
+    let model = json!({"id": "w", "path": "", "inline": cube(), "name": "w", "signature": null, "matrix": [1,0,0,0,1,0,0,0,1,50.0, 50.0, 0], "ranges": ranges});
+    serde_json::from_value(json!({"config": config, "models": [model]})).unwrap()
+}
+
+/// Bekannter Absturz im unveränderten Prusa-Kern (Core One INDX, 8 Werkzeuge): Simpliy meldet ihn als Fehler, hinterlässt
+/// keine Ausgabedatei und slict danach weiter. Der Absturz selbst bleibt in vendor_multi_tool_real_engine sichtbar.
+/// SIMPLIY_CRASH_INPUT=<Datei> schreibt die Eingabe zum Nachstellen mit.
+#[test]
+#[ignore]
+fn engine_crash_is_contained_real_engine() {
+    let engine = Engine::open(&std::env::var("SIMPLIY_TEST_ENGINE").expect("Pfad zur PrusaSlicer-3.x-EXE fehlt")).unwrap();
+    let catalog: Vec<Value> = serde_json::from_str(&fs::read_to_string(std::env::var("SIMPLIY_CATALOG").expect("SIMPLIY_CATALOG fehlt")).unwrap()).unwrap();
+    let entry = catalog.iter().find(|e| e["scripts"].is_object() && entry_tools(e) == 8 && e["id"].as_str().is_some_and(|id| id.contains("indx"))).expect("INDX-Profil mit 8 Werkzeugen");
+    let dir = std::env::temp_dir().join(uid("engine-absturz"));
+    fs::create_dir_all(&dir).unwrap();
+    let output = dir.join("acht.gcode");
+    let job = multi_tool_job(&engine, entry, 8, false);
+    if let Ok(target) = std::env::var("SIMPLIY_CRASH_INPUT") { fs::write(target, serde_json::to_vec_pretty(&job.config).unwrap()).unwrap(); }
+    match engine.slice(&job, &output) {
+        Err(error) => {
+            println!("Engine-Fehler kontrolliert gemeldet: {error}");
+            assert!(error.contains("Engine-Exit-Code"), "{error}");
+            assert!(!output.exists(), "nach einem Engine-Fehler bleibt keine Ausgabe liegen");
+        }
+        Ok(_) => println!("Die Engine ist diesmal nicht abgestürzt."),
+    }
+    engine.slice(&multi_tool_job(&engine, entry, 2, false), &dir.join("zwei.gcode")).expect("nach dem Absturz slict Simpliy weiter");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// Mehrwerkzeug- und Mehrmaterial-Profile: alle Werkzeuge mit verschiedenen Materialien, Wechsel zwischen allen.
 /// Aufruf wie vendor_profiles_real_engine (SIMPLIY_ONLY, SIMPLIY_SHOW, SIMPLIY_ALLOW_FAIL gelten ebenso).
 #[test]
@@ -398,25 +446,12 @@ fn vendor_multi_tool_real_engine() {
         let id = entry["id"].as_str().unwrap_or("x").to_owned();
         // Mehrfarbsysteme: die Plätze sind Werkzeuge, hier vier; sonst die Werkzeuge des Profils
         let n = if entry_tools(entry) > 1 { entry_tools(entry) } else { 4 };
-        let mut config = profile_config(&engine, entry, n);
-        let filament = &mut config["configuration"]["filament_settings"];
-        filament["first_layer_temperature"] = json!((0..n).map(|i| TOOL_TEMPERATURE[i]).collect::<Vec<_>>());
-        filament["temperature"] = json!((0..n).map(|i| TOOL_TEMPERATURE[i]).collect::<Vec<_>>());
-        filament["filament_max_volumetric_speed"] = json!((0..n).map(|i| TOOL_VOLUMETRIC[i]).collect::<Vec<_>>());
-        filament["filament_type"] = json!((0..n).map(|i| TOOL_TYPE[i % 4]).collect::<Vec<_>>());
-        filament["filament_diameter"] = json!(vec![1.75; n]);
-        config["configuration"]["printer_settings"]["multimaterial_purging"] = json!(PURGING);
-        config["configuration"]["filament_settings"]["filament_purge_multiplier"] = json!((0..n).map(|i| json!({"value": PURGE_MULTIPLIER[i], "is_percent": true})).collect::<Vec<_>>());
-        config["configuration"]["print_settings"]["wipe_tower"] = json!(true);
-        // Höhenbereiche: jedes Werkzeug kommt in einem eigenen Bereich dran, auch nach oben und nach unten
-        let ranges: Vec<Value> = (0..n)
-            .map(|k| json!({"from": 1.0 + 2.0 * k as f64, "to": 3.0 + 2.0 * k as f64, "height": 0.2, "settings": {"perimeter_extruder": k + 1, "infill_extruder": k + 1, "solid_infill_extruder": k + 1}}))
-            .collect();
-        let model = json!({"id": "w", "path": "", "inline": cube(), "name": "w", "signature": null, "matrix": [1,0,0,0,1,0,0,0,1,50.0, 50.0, 0], "ranges": ranges});
-        let job: project::Job = serde_json::from_value(json!({"config": config, "models": [model]})).unwrap();
+        // Eingrenzung von Engine-Abstürzen (nur mit SIMPLIY_ONLY): weniger Werkzeuge, ohne Reinigungsturm, ohne Höhenbereiche
+        let n = std::env::var("SIMPLIY_MT_N").ok().and_then(|v| v.parse().ok()).filter(|_| only.is_some()).unwrap_or(n);
+        let job = multi_tool_job(&engine, entry, n, only.is_some());
         let output = dir.join(format!("{id}.gcode"));
         match engine.slice(&job, &output) {
-            Err(e) => failed.push(format!("{id}: Engine: {}", e.lines().collect::<Vec<_>>().join(" | ").chars().take(240).collect::<String>())),
+            Err(e) => failed.push(format!("{id}: Engine: {}", e.lines().collect::<Vec<_>>().join(" | ").chars().take(1500).collect::<String>())),
             Ok(_) => {
                 let text = fs::read_to_string(&output).unwrap_or_default();
                 if only.is_some() && std::env::var_os("SIMPLIY_SHOW").is_some() {

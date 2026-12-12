@@ -8,5 +8,5 @@ const placed = TABS.flatMap(t => LAYOUT[t].pages.flatMap(p => p.groups.flatMap(g
 test('every engine parameter appears exactly once in the dialog', () => {
   assert.deepEqual(placed.filter((k, i) => placed.indexOf(k) !== i), [], 'duplicate');
   assert.deepEqual(catalog.map(c => c.key).filter(k => !placed.includes(k)), [], 'missing');
-  assert.deepEqual(placed.filter(k => k !== 'nozzle_diameter' && !catalog.some(c => c.key === k)), [], 'unknown');
+  assert.deepEqual(placed.filter(k => k !== 'nozzle_diameter' && !k.startsWith('simpliy.') && !catalog.some(c => c.key === k)), [], 'unknown');
 });

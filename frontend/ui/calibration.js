@@ -1,8 +1,9 @@
-// Dialog „Kalibrierung“: nur Flow, beide Varianten aus dem eigenen Kalibrierungs-Plugin (RepRapFirmware).
+// Dialog „Kalibrierung“: Flow (zwei Varianten) und Pressure Advance aus dem eigenen Kalibrierungs-Plugin (RepRapFirmware, Marlin, Klipper).
 // Der G-Code wird erzeugt, als Datei gespeichert und über „Zum Drucker senden“ übertragen. Gestartet wird am Drucker.
-import {DEFAULTS, padsJob, boxJob, newFlow, fmt} from '../core/flow-calibration.js';
+import {DEFAULTS, padsJob, boxJob, paJob, paValue, newFlow, fmt, firmwareKind, paCommand} from '../core/flow-calibration.js';
 import {esc} from './process-dialog.js';
 import {printerCalibration, convertPrinterCode} from '../core/calibration-from-printer.js';
+import {calibrationFirmwareWarning, calibrationProblem} from '../core/advice.js';
 
 const STORE = 'simpliy.calibration.v1';
 
@@ -21,12 +22,14 @@ export function createCalibration(env) {
     pads: {...DEFAULTS.pads, ...saved.pads},
     box: {...DEFAULTS.box, ...saved.box},
     evaluation: {...DEFAULTS.evaluation, ...saved.evaluation},
+    pa: {...DEFAULTS.pa, ...saved.pa},
+    paResult: {...DEFAULTS.paResult, ...saved.paResult},
     startCode: saved.startCode || DEFAULTS.startCode,
     endCode: saved.endCode || DEFAULTS.endCode,
-    printerId: saved.printerId || '', text: '', error: false, codeNote: '',
+    printerId: saved.printerId ?? null, text: '', error: false, codeNote: '',
   };
   const persist = () => {
-    try { globalThis.localStorage?.setItem(STORE, JSON.stringify({shared: model.shared, pads: model.pads, box: model.box, evaluation: model.evaluation, startCode: model.startCode, endCode: model.endCode, printerId: model.printerId})); } catch { /* ohne Speicher weiter */ }
+    try { globalThis.localStorage?.setItem(STORE, JSON.stringify({shared: model.shared, pads: model.pads, box: model.box, evaluation: model.evaluation, pa: model.pa, paResult: model.paResult, startCode: model.startCode, endCode: model.endCode, printerId: model.printerId})); } catch { /* ohne Speicher weiter */ }
   };
   const say = (text, error = false) => { model.text = text; model.error = error; env.render(); };
 
@@ -43,6 +46,7 @@ export function createCalibration(env) {
     Object.assign(model.shared, found.shared);
     Object.assign(model.pads, found.pads);
     Object.assign(model.box, found.box);
+    Object.assign(model.pa, found.box);
     persist();
     say(`Vom Drucker übernommen: ${found.taken.join(', ')}. Alle Werte bleiben änderbar.`);
   }
@@ -61,14 +65,20 @@ export function createCalibration(env) {
   }
 
   function build(kind) {
-    const codes = {startCode: model.startCode, endCode: model.endCode};
+    const codes = {startCode: model.startCode, endCode: model.endCode, firmware: firmwareKind(flavor()) || 'reprap'};
+    if (kind === 'pa') return paJob(model.shared, model.pa, codes);
     return kind === 'pads' ? padsJob(model.shared, model.pads, codes) : boxJob(model.shared, model.box, codes);
   }
 
+  const flavor = () => (model.printerId ? env.printerFlavor?.(model.printerId) : '');
+  const problem = kind => calibrationProblem({printer: Boolean(model.printerId), flavor: flavor(), hotend: model[kind].H, bed: model[kind].B, codes: [model.startCode, model.endCode]});
+
   async function make(kind, send) {
+    const blocked = problem(kind);
+    if (blocked) return say(blocked, true);
     try {
       const gcode = build(kind);
-      const name = `flow-${kind === 'pads' ? 'plaettchen' : 'box'}-${Date.now().toString(36)}.gcode`;
+      const name = `${kind === 'pa' ? 'pa-test' : `flow-${kind === 'pads' ? 'plaettchen' : 'box'}`}-${Date.now().toString(36)}.gcode`;
       const path = await env.invoke('calibration_save', {name, content: gcode});
       persist();
       if (send) {
@@ -83,11 +93,14 @@ export function createCalibration(env) {
 
   function render() {
     const tab = model.tab;
-    const tabs = [['pads', 'Flow-Plättchen'], ['box', 'Flow-Test Einzelwand-Box'], ['code', 'Start-/Endcode']]
+    const tabs = [['pads', 'Flow-Plättchen'], ['box', 'Flow-Test Einzelwand-Box'], ['pa', 'PA-Test (Pressure Advance)'], ['code', 'Start-/Endcode']]
       .map(([id, label]) => `<button class="${tab === id ? 'primary' : ''}" data-action="cal-tab" data-tab="${id}">${label}</button>`).join('');
     const printers = env.printers?.() || [];
+    // Noch nie gewählt: der Drucker des aktiven Prozesses. „Keiner“ bleibt eine bewusste Wahl.
+    if (model.printerId === null) model.printerId = env.activePrinterId?.() || '';
     const picker = `<div class="form-field"><label for="cal-printer">Drucker</label><select id="cal-printer" data-cal="printerId"><option value="">– keiner, Werte von Hand –</option>${printers.map(p => `<option value="${esc(p.id)}" ${p.id === model.printerId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>`;
-    const fromPrinter = `${picker}<div class="row"><button data-action="cal-take-values" title="Bett, Düse, Temperaturen und Geschwindigkeiten des gewählten Druckers erneut einsetzen">Werte vom Drucker holen</button><span class="muted">optional, alle Felder bleiben von Hand änderbar</span></div>`;
+    const firmware = model.printerId ? calibrationFirmwareWarning(flavor()) : '';
+    const fromPrinter = `${picker}${firmware ? `<p class="note-banner" role="alert">${esc(firmware)}</p>` : ''}<div class="row"><button data-action="cal-take-values" title="Bett, Düse, Temperaturen und Geschwindigkeiten des gewählten Druckers erneut einsetzen">Werte vom Drucker holen</button><span class="muted">optional, alle Felder bleiben von Hand änderbar</span></div>`;
     const shared = `${fromPrinter}<div class="form-grid">
       ${field('shared', 'nozzleDia', 'Düse', 'mm')}${field('shared', 'layerH', 'Schichthöhe', 'mm')}
       ${field('shared', 'printSpeed', 'Druckgeschwindigkeit', 'mm/s')}${field('shared', 'firstLayerSpeed', 'Erste Schicht', 'mm/s')}
@@ -113,6 +126,18 @@ export function createCalibration(env) {
         ${field('evaluation', 'measured', 'Gemessene Wand', 'mm')}${field('evaluation', 'target', 'Soll-Wand', 'mm')}${field('evaluation', 'currentFlow', 'Aktueller Flow', '%')}</div>
         <p><b>Berechneter Flow: ${esc(result)}</b></p>
         <p class="muted">Box drucken, die Wandstärke mit der Schieblehre messen, hier eintragen und den berechneten Flow als Flussrate im Slicer verwenden.</p>`;
+    } else if (tab === 'pa') {
+      let result = '';
+      try { const v = paValue(model.pa, model.paResult.line); result = `Pressure Advance ${esc(fmt(v, 4))} – am Drucker: ${esc(paCommand(v, model.pa.D, firmwareKind(flavor()) || 'reprap'))}`; } catch (e) { result = esc(e.message); }
+      body = `${shared}<div class="form-grid">
+        ${field('pa', 'H', 'Hotend', '°C')}${field('pa', 'B', 'Bett', '°C')}${field('pa', 'F', 'Flussfaktor', '')}
+        ${field('pa', 'from', 'PA Start', '')}${field('pa', 'to', 'PA Ende', '')}${field('pa', 'step', 'PA Schritt', '')}
+        ${field('pa', 'speed', 'Linien-Geschwindigkeit', 'mm/s')}${field('pa', 'accel', 'Beschleunigung', 'mm/s²')}
+        ${field('pa', 'Z', 'Druckhöhe Z', 'mm')}${field('pa', 'W', 'Linienbreite', 'mm')}${field('pa', 'D', 'Extruder (0 = erster)', '')}
+        ${field('pa', 'S', 'Skalierung', '')}${field('pa', 'X', 'Versatz X', 'mm')}${field('pa', 'Y', 'Versatz Y', 'mm')}${field('pa', 'frame', 'Rahmen (1 = ja, 0 = nein)', '')}</div>
+        <h4>Auswertung</h4><div class="form-grid">${field('paResult', 'line', 'Beste Linie (von vorn gezählt)', '')}</div>
+        <p><b>${result}</b></p>
+        <p class="muted">Jede Linie hat einen höheren PA-Wert, die Zahl daneben sind die Hundertstel. Die Linie mit den gleichmäßigsten Enden wählen. Befehl je Firmware: M572 (RepRapFirmware), M900 K (Marlin, Linear Advance muss in der Firmware aktiv sein), SET_PRESSURE_ADVANCE (Klipper).</p>`;
     } else {
       body = `<div class="form-field"><label for="cal-start">Startcode (Platzhalter [bed0_temperature], [extruder0_temperature], [build_min_x] …)</label><textarea id="cal-start" rows="4" data-cal="startCode">${esc(model.startCode)}</textarea></div>
         <div class="form-field"><label for="cal-end">Endcode</label><textarea id="cal-end" rows="4" data-cal="endCode">${esc(model.endCode)}</textarea></div>
@@ -120,12 +145,14 @@ export function createCalibration(env) {
         ${model.codeNote ? `<p class="hint">${esc(model.codeNote)}</p>` : ''}
         <p class="muted">Optional. Der Code des Druckers nutzt Prusa-Platzhalter; einfache Temperatur- und Bettwerte werden umgesetzt, alles andere muss von Hand angepasst werden.</p>`;
     }
-    const actions = tab === 'code' ? '' : `<div class="row">
-        <button class="primary" data-action="cal-send">G-Code erzeugen und zum Drucker senden</button>
-        <button data-action="cal-save">Nur als Datei speichern</button></div>`;
+    const blocked = tab === 'code' ? '' : problem(tab);
+    const off = blocked ? 'disabled' : '';
+    const actions = tab === 'code' ? '' : `${blocked && blocked !== firmware ? `<p class="note-banner" role="alert">${esc(blocked)}</p>` : ''}<div class="row">
+        <button class="primary" data-action="cal-send" ${off}>G-Code erzeugen und zum Drucker senden</button>
+        <button data-action="cal-save" ${off}>Nur als Datei speichern</button></div>`;
     return `<div class="row">${tabs}</div>${body}${actions}
       <div id="cal-message" class="${model.error ? 'bad' : ''}">${esc(model.text)}</div>
-      <div class="note-banner">Es wird nur übertragen, der Druck startet nie automatisch. Start- und Endcode rufen die Makros des Druckers auf (0:/sys/print/start.g und end.g).</div>`;
+      <div class="note-banner">Es wird nur übertragen, der Druck startet nie automatisch. ${firmwareKind(flavor()) && firmwareKind(flavor()) !== 'reprap' ? 'Für diesen Drucker unter „Start-/Endcode“ den Code des Druckers übernehmen; der Standardcode ruft RepRapFirmware-Makros auf.' : 'Der Standard-Start-/Endcode ruft die Makros des Druckers auf (0:/sys/print/start.g und end.g).'}</div>`;
   }
 
   const actions = {
@@ -159,5 +186,16 @@ export function createCalibration(env) {
     return true;
   }
 
-  return {render, actions, change, model};
+  /** Vorlage einer Erweiterung: nur Zahlen in die Felder, Start- und Endcode bleiben. */
+  function applyTemplate(template) {
+    for (const group of ['shared', 'pads', 'box']) Object.assign(model[group], template[group] || {});
+    model.tab = template.tab;
+    persist();
+    model.text = `Vorlage „${template.name}“ eingesetzt. Bitte die Werte prüfen.`;
+    model.error = false;
+    env.openModal('calibration');
+    env.render();
+  }
+
+  return {render, actions, change, model, applyTemplate};
 }

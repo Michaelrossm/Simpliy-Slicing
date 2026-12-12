@@ -19,7 +19,7 @@ pub async fn choose_models() -> Result<Vec<Value>, String> {
 
 #[tauri::command]
 pub async fn choose_output(name: String, extension: String) -> Result<Option<String>, String> {
-    if !["gcode", "bgcode", "3mf"].contains(&extension.as_str()) {
+    if !["gcode", "bgcode", "3mf", "stl", "obj", "json"].contains(&extension.as_str()) {
         return Err("Unbekannter Dateityp".into());
     }
     blocking(move || {
@@ -59,10 +59,10 @@ pub async fn choose_folder() -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-pub async fn choose_gcode() -> Result<Option<String>, String> {
-    blocking(|| {
+pub async fn choose_gcode(title: Option<String>) -> Result<Option<String>, String> {
+    blocking(move || {
         Ok(rfd::FileDialog::new()
-            .set_title("G-Code zum Senden")
+            .set_title(title.unwrap_or_else(|| "G-Code zum Senden".into()))
             .add_filter("G-Code", &["gcode", "bgcode"])
             .pick_file()
             .map(|p| p.to_string_lossy().into_owned()))

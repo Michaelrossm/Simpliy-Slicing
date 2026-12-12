@@ -19,10 +19,27 @@ export const LOCKED = {
 
 const NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?$/i;
 
+/** Werte einer Liste je Extruder in einem Einzelwert-Parameter ("0%,0%"): Teile, wenn es eine solche Liste ist (Dezimalkomma wie "0,5" zählt nicht). */
+export function extruderList(raw) {
+  const text = String(raw ?? '').trim();
+  if (/^[+-]?\d+,\d+$/.test(text)) return null;
+  const parts = text.split(/[;,]/).map(v => v.trim().replace(/\s*%$/, ''));
+  return parts.length > 1 && parts.every(v => NUMBER.test(v)) ? parts : null;
+}
+
 function number(raw, spec, {integer = false} = {}) {
   let text = String(raw).trim();
   if (/^[+-]?\d+,\d+$/.test(text)) text = text.replace(',', '.');
-  if (!NUMBER.test(text)) throw Error('keine Zahl');
+  if (!NUMBER.test(text)) {
+    const list = extruderList(text);
+    if (list) {
+      const same = list.every(v => Number(v) === Number(list[0]));
+      throw Error(same
+        ? `Liste je Extruder („${text}“) in einem Einzelwert-Parameter – alle Werte sind gleich, bitte nur „${String(raw).trim().split(/[;,]/)[0].trim()}“ eintragen`
+        : `Liste je Extruder („${text}“) in einem Einzelwert-Parameter – die Engine kennt hier nur einen Wert; bitte den gewünschten Wert eintragen`);
+    }
+    throw Error('keine Zahl');
+  }
   const n = Number(text);
   if (integer && !Number.isInteger(n)) throw Error('keine ganze Zahl');
   if (spec.min != null && n < spec.min) throw Error(`kleiner als ${spec.min}`);

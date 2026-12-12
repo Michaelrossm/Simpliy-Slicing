@@ -189,7 +189,7 @@ mod tests {
         };
         let (inner_top, inner_bottom) = (ring(radius, 3.0, &mut vertices), ring(radius, 0.0, &mut vertices));
         let (outer_top, outer_bottom) = (ring(15.0, 3.0, &mut vertices), ring(15.0, 0.0, &mut vertices));
-        let mut quad = |a: usize, b: usize, c: usize, d: usize, triangles: &mut Vec<[u32; 3]>, want_inward: bool| {
+        let quad = |a: usize, b: usize, c: usize, d: usize, triangles: &mut Vec<[u32; 3]>, want_inward: bool| {
             for t in [[a, b, c], [a, c, d]] {
                 let tri = [t[0] as u32, t[1] as u32, t[2] as u32];
                 let q = |i: u32| vertices[i as usize].map(f64::from);

@@ -11,7 +11,7 @@ export function linear(model) {
   const ry = [[Math.cos(y), 0, Math.sin(y)], [0, 1, 0], [-Math.sin(y), 0, Math.cos(y)]];
   const rz = [[Math.cos(z), -Math.sin(z), 0], [Math.sin(z), Math.cos(z), 0], [0, 0, 1]];
   const scale = (model.scale || [100, 100, 100]).map(v => v / 100);
-  // Scaling is expressed in build-plate/world axes (S3D behaviour).  Apply
+  // Scaling is expressed in build-plate/world axes (as the user sees them).  Apply
   // the factors to matrix rows, not columns: columns are the model's local
   // basis and would make X/Y/Z change meaning after a rotation.
   return multiply(rz, multiply(ry, rx)).map((row, a) => row.map(v => v * scale[a]));
@@ -139,6 +139,11 @@ export function insideBed(box, bed) {
     && box.max[2] <= bed.height + e;
 }
 
+/** Sperrflächen des Herstellers ([minX, minY, maxX, maxY] in mm), die der Fußabdruck des Modells berührt. Randberührung zählt nicht. */
+export function excludedAreas(box, areas = []) {
+  return areas.filter(([x0, y0, x1, y1]) => box.min[0] < x1 - 0.01 && box.max[0] > x0 + 0.01 && box.min[1] < y1 - 0.01 && box.max[1] > y0 + 0.01);
+}
+
 export function overlapping(boxes) {
   const hit = new Set();
   for (let i = 0; i < boxes.length; i++) {
@@ -223,7 +228,7 @@ function unitRound(rings, segments) {
 
 /** Zusatzkoerper in Modellkoordinaten. position = Mitte, size = Kantenlaengen. */
 export function volumeMesh({shape, position, size, mesh, orientation}) {
-  if (shape === 'text') return mesh;
+  if (shape === 'text' || shape === 'mesh') return mesh;
   let unit;
   if (shape === 'cylinder') {
     unit = unitRound([[1, -1], [1, 1]], 48);

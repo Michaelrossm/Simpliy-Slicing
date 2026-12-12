@@ -135,6 +135,7 @@ fn pruned_shared_fan_real_engine() {
     job.support_plate = Some(super::Plate { bed, models: vec![input], tools: 1, marks: None });
     let result = tauri::async_runtime::block_on(crate::slicing::slice_preview(engine, job)).unwrap();
     println!("Lokal geschnittener Fächer: {}", result["supportInfo"]);
+    println!("G-Code: {}", result["output"]);
     assert!(std::fs::read_to_string(result["output"].as_str().unwrap()).unwrap().contains(";TYPE:Support material"));
     assert_eq!(result["supportInfo"]["warning"].as_str().unwrap_or(""), "");
 }
@@ -201,6 +202,25 @@ fn removing_native_enforcer_keeps_owned_branches_by_reference() {
     let empty = super::plan::plate(&[make(vec![])]).unwrap();
     assert!(!edited[0].shares_geometry(&empty[0]));
     assert!(empty[0].branches.is_empty());
+}
+
+/// Ursache des früheren sporadischen Fehlschlags von removing_native_enforcer_keeps_owned_branches_by_reference:
+/// Der Plan-Cache hält nur KEPT_PLANS Pläne; füllen andere Planungen ihn, wird die Ausgangsplanung verdrängt und neu gerechnet.
+#[test]
+fn evicted_plan_is_recomputed_instead_of_reused() {
+    let mesh = table();
+    let bed = super::Bed { min_x: 0., max_x: 220., min_y: 0., max_y: 220. };
+    let make = |id: &str, mesh: &Arc<Mesh>, supports| {
+        let input = serde_json::from_value(model(id, 100., supports, json!({}))).unwrap();
+        Item::new(input, mesh.clone(), bed).unwrap()
+    };
+    let first = super::plan::plate(&[make("evict-a", &mesh, vec![support(108., "bed", "tree"), support(180., "bed", "pillar")])]).unwrap();
+    for n in 0..super::plan::KEPT_PLANS {
+        let other = table();
+        super::plan::plate(&[make(&format!("evict-other-{n}"), &other, vec![support(108., "bed", "tree")])]).unwrap();
+    }
+    let edited = super::plan::plate(&[make("evict-a", &mesh, vec![support(108., "bed", "tree")])]).unwrap();
+    assert!(!first[0].shares_geometry(&edited[0]), "verdrängter Plan darf nicht wiederverwendet werden");
 }
 
 #[test]
@@ -355,6 +375,41 @@ fn weak_native_retry_only_modifies_the_temporary_job_copy() {
     assert_eq!(job::retry_weak_as_native(&mut job,&[[108.,100.,10.]]),1);
     assert_eq!(job.support_plate.as_ref().unwrap().models[0].stored["automatic"][0]["__internal_retry_native"],true);
     assert!(original.support_plate.as_ref().unwrap().models[0].stored["automatic"][0].get("__internal_retry_native").is_none());
+}
+
+#[test]
+fn locked_supports_survive_tools_regeneration_and_slicing_fallbacks() {
+    let own = model("a", 100., vec![support(108., "bed", "tree")], json!({}));
+    let bed: super::context::Bed = serde_json::from_value(json!({"minX": 0., "maxX": 200., "minY": 0., "maxY": 200.})).unwrap();
+    let items = [Item::new(serde_json::from_value(own).unwrap(), table(), bed).unwrap()];
+    let point = || edit::Pick { kind: "surface".into(), xyz: [108., 100., 9.] };
+    // Sperren: wird manuell (Neu-Erzeugen behält sie) und trägt das Kennzeichen.
+    let data = edit::apply(&items, 0, edit::Op::Lock { point: point(), stamp: "s".into() }).unwrap().data.unwrap();
+    assert!(data.automatic.is_empty());
+    assert_eq!(data.manual.len(), 1);
+    assert!(super::types::is_locked(&data.manual[0]));
+    // Werkzeuge lassen gesperrte Stützen stehen.
+    let mut stored = serde_json::to_value(&data).unwrap();
+    let mut locked_model = model("a", 100., vec![], json!({}));
+    locked_model["stored"] = stored.take();
+    let items = [Item::new(serde_json::from_value(locked_model.clone()).unwrap(), table(), bed).unwrap()];
+    let removed = edit::apply(&items, 0, edit::Op::Remove { point: point(), area: false }).unwrap();
+    assert!(removed.error && removed.data.is_none());
+    let edited = edit::apply(&items, 0, edit::Op::Edit { point: point(), area: false, stamp: "t".into() }).unwrap();
+    assert!(edited.error && edited.data.is_none());
+    // Neu erzeugen behält sie.
+    let regenerated = edit::automatic(&items[0], "u").0;
+    assert!(regenerated.manual.iter().any(super::types::is_locked));
+    // Rückfälle beim Slicen ersetzen sie nicht.
+    let mut job: project::Job = serde_json::from_value(json!({
+        "config": {}, "models": [], "supportPlate": {"bed": {"minX": 0., "maxX": 200., "minY": 0., "maxY": 200.}, "models": [locked_model]}
+    })).unwrap();
+    assert_eq!(job::replace_floating(&mut job, &[[108., 100., 5.]]), 0);
+    assert_eq!(job::locked_places(&job).len(), 1);
+    assert_eq!(job::add_trims(&mut job, &[[107., 99., 5., 109., 101., 9.]]), 0);
+    // Entsperren.
+    let unlocked = edit::apply(&items, 0, edit::Op::Lock { point: point(), stamp: "v".into() }).unwrap().data.unwrap();
+    assert!(!super::types::is_locked(&unlocked.manual[0]));
 }
 
 #[test]
@@ -517,4 +572,309 @@ fn own_support_clearance_real_engine() {
         }
     }
     println!("{}", lines.join("\n"));
+}
+
+/// Erzeugt die Eingabedateien für die Engine-Tests, die sonst „übersprungen“ würden (Konfiguration, Würfel, Tisch, Stützen-Auftrag, Prusa-G-Code).
+/// Alles stammt aus der echten Engine (neutrales Profil) und aus eigenen Netzen; nichts aus Benutzerprofilen.
+/// Aufruf: SIMPLIY_TEST_ENGINE=<PrusaSlicer.exe> SIMPLIY_FIXTURE_OUT=<Ordner> cargo test write_test_inputs -- --ignored
+#[test]
+#[ignore = "Testdaten-Generator (SIMPLIY_TEST_ENGINE, SIMPLIY_FIXTURE_OUT)"]
+fn write_test_inputs() {
+    let engine = crate::engine::Engine::open(&std::env::var("SIMPLIY_TEST_ENGINE").unwrap()).unwrap();
+    let out = std::path::PathBuf::from(std::env::var("SIMPLIY_FIXTURE_OUT").unwrap());
+    std::fs::create_dir_all(&out).unwrap();
+    let preset = json!({"printer": crate::engine::neutral_printer(1), "print": "Simpliy", "tool": "Simpliy", "filament": "Simpliy"});
+    let mut config = engine.base_config(&preset).unwrap();
+    config["configuration"]["printer_settings"]["binary_gcode"] = json!(false);
+    let stl = |mesh: &Mesh, name: &str| -> String {
+        let triangles = super::meshes::Triangles {
+            vertices: mesh.vertices.iter().flatten().copied().collect(),
+            indices: mesh.triangles.iter().flatten().copied().collect(),
+        };
+        let path = out.join(name);
+        std::fs::write(&path, triangles.to_stl()).unwrap();
+        path.to_string_lossy().into_owned()
+    };
+    let cube = {
+        let (v, i) = box_mesh(&[[20., 20., 20., 0., 0., 10.]]);
+        Mesh { vertices: v.chunks_exact(3).map(|p| [p[0] as f32, p[1] as f32, p[2] as f32]).collect(), triangles: i.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect() }
+    };
+    let cube_path = stl(&cube, "cube.stl");
+    let table_path = stl(&table_width(80.), "table.stl");
+    std::fs::write(out.join("config.json"), serde_json::to_vec(&config).unwrap()).unwrap();
+    // Stützen-Auftrag: Tisch (Pfeiler mit Platte) mit vier Fächer-Stützen, wie im Test pruned_shared_fan_real_engine
+    let mut plate_model = model("table", 100., vec![support(104., "bed", "fan"), support(108., "bed", "fan"), support(126., "bed", "fan"), support(130., "bed", "fan")], json!({}));
+    plate_model["path"] = json!(table_path);
+    plate_model["resolved"]["layer_height"] = json!(0.2);
+    // Die Engine-Konfiguration trägt dieselben Stützenwerte wie der Plan (resolved), sonst weicht die Prüfung der Kontaktflächen ab
+    let mut support_config = config.clone();
+    {
+        let print = &mut support_config["configuration"]["print_settings"];
+        print["layer_height"] = json!(0.2);
+        print["support_material"] = json!("enforcers_only");
+        print["support_material_style"] = json!("grid");
+        print["support_material_contact_distance"] = json!(0.2);
+        print["support_material_interface_layers"] = json!(2); // Prusa-Standard; ohne Schnittstellenschichten gibt es keine dichte Kontaktfläche
+        plate_model["resolved"]["support_material_interface_layers"] = json!(2);
+        plate_model["resolved"]["first_layer_height"] = print["first_layer_height"].clone();
+        // wie in der App: alle Stützen- und Schichtwerte des Prozesses stehen in resolved
+        let copy: Vec<(String, Value)> = print.as_object().unwrap().iter().filter(|(k, _)| k.starts_with("support_material") || k.starts_with("raft") || k.ends_with("_height") || k.starts_with("perimeter") || k.ends_with("_extrusion_width")).map(|(k, v)| (k.clone(), v.clone())).collect();
+        for (k, v) in copy { if k != "support_material" { plate_model["resolved"][k.as_str()] = v; } }
+        plate_model["resolved"]["support_material_contact_distance"] = json!(0.2);
+    }
+    let job = json!({
+        "config": support_config,
+        "models": [{"id": "table", "path": table_path, "name": "table", "matrix": [1., 0., 0., 0., 1., 0., 0., 0., 1., 100., 100., 0.], "signature": null}],
+        "supportPlate": {"bed": {"minX": 0., "maxX": 250., "minY": 0., "maxY": 210.}, "models": [plate_model]},
+    });
+    std::fs::write(out.join("support-job.json"), serde_json::to_vec(&job).unwrap()).unwrap();
+    // Gemischt: automatische Prusa-Stützen (support_material = everywhere) und eigene Stützen zusammen
+    let mut mixed = job.clone();
+    mixed["supportPlate"]["models"][0]["resolved"]["support_material"] = json!("everywhere");
+    mixed["supportPlate"]["models"][0]["stored"]["manual"] = json!([support(70., "bed", "fan")]);
+    std::fs::write(out.join("support-job-gemischt.json"), serde_json::to_vec(&mixed).unwrap()).unwrap();
+    // Prusa-G-Code mit Konfigurationsblock für den Importtest
+    let sliced: project::Job = serde_json::from_value(json!({"config": config, "applied": [], "models": [{"path": cube_path, "name": "cube", "matrix": [1., 0., 0., 0., 1., 0., 0., 0., 1., 115., 95., 0.]}]})).unwrap();
+    let _ = std::fs::remove_file(out.join("import.gcode")); // die Engine überschreibt keine vorhandene Datei
+    engine.slice(&sliced, &out.join("import.gcode")).expect("Slicing des Import-G-Codes");
+    // Konfigurations-.ini für den Importtest: der Konfigurationsblock am Ende des Prusa-G-Codes ("; key = value")
+    let text = std::fs::read_to_string(out.join("import.gcode")).unwrap();
+    let block = text.split("; prusaslicer_config = begin").nth(1).and_then(|t| t.split("; prusaslicer_config = end").next()).expect("Konfigurationsblock im G-Code");
+    let ini: String = block.lines().filter_map(|l| l.strip_prefix("; ")).map(|l| format!("{l}\n")).collect();
+    std::fs::write(out.join("import.ini"), ini).unwrap();
+    println!("Testdaten in {}", out.display());
+}
+
+/// Zwei Bauteile mit eigenen Fächer-Stützen (eines zusätzlich mit nativem Pfeiler), je Bauteil eine Prozesszone mit eigenem
+/// Kontakttempo: A 12 mm/s über die ganze Höhe, B 33 mm/s nur in Z 9,5..9,7. Prozess: Kontakttempo 20 mm/s.
+/// Schreibt für 0..3 Kontaktlagen je einen G-Code ohne und mit Zonen nach SIMPLIY_CONTACT_OUT.
+#[test]
+#[ignore = "requires the local Prusa engine and support job settings"]
+fn contact_speed_real_engine() {
+    let engine = std::env::var("SIMPLIY_TEST_ENGINE").unwrap();
+    let out = std::path::PathBuf::from(std::env::var("SIMPLIY_CONTACT_OUT").unwrap());
+    std::fs::create_dir_all(&out).unwrap();
+    let template: Value = serde_json::from_slice(&std::fs::read(std::env::var("SIMPLIY_TEST_SUPPORT_JOB").unwrap()).unwrap()).unwrap();
+    for layers in 0..4u32 {
+        let mut extruded = Vec::new();
+        let mut job = template.clone();
+        let plate = &mut job["supportPlate"]["models"];
+        let mut a = plate[0].clone();
+        a["resolved"]["support_material_interface_layers"] = json!(layers);
+        a["resolved"]["support_material_interface_speed"] = json!(20.0);
+        a["resolved"]["support_material_speed"] = json!(45.0);
+        let mut b = a.clone();
+        b["id"] = json!("table2");
+        b["signature"] = json!("table2");
+        b["offset"] = json!([100., 150., 0.]);
+        b["stored"]["signature"] = json!("table2");
+        b["stored"]["automatic"] = json!([support(104., "bed", "fan"), support(130., "bed", "fan")]);
+        for (i, s) in b["stored"]["automatic"].as_array_mut().unwrap().iter_mut().enumerate() {
+            s["y"] = json!(150.0);
+            s["id"] = json!(format!("b{i}"));
+        }
+        a["stored"]["manual"] = json!([support(70., "bed", "pillar")]);
+        job["supportPlate"]["models"] = json!([a, b]);
+        let mut second = job["models"][0].clone();
+        second["id"] = json!("table2");
+        second["name"] = json!("table2");
+        second["matrix"][10] = json!(150.0);
+        job["models"] = json!([job["models"][0].clone(), second]);
+        let print = &mut job["config"]["configuration"]["print_settings"];
+        print["support_material_interface_layers"] = json!(layers);
+        print["support_material_interface_speed"] = json!({"value": 20.0, "is_percent": false});
+        print["support_material_speed"] = json!(45.0);
+        print["gcode_label_objects"] = json!("octoprint");
+        job["disableWeakRetry"] = json!(true);
+        for zoned in [false, true] {
+            let mut run = job.clone();
+            if zoned {
+                let zone = |index: u32, from: f64, to: f64, speed: f64| json!({"index": index, "name": format!("m{index}"), "zones": [{"from": from, "to": to, "name": "z", "values": {"supportInterfaceSpeed": speed}}]});
+                run["zonePost"] = json!({"flavor": "marlin2", "limits": {}, "base": {"supportInterfaceSpeed": 20.0, "supportSpeed": 45.0}, "objects": [zone(0, 0.0, 20.0, 12.0), zone(1, 9.5, 9.7, 33.0)]});
+            }
+            let run: project::Job = serde_json::from_value(run).unwrap();
+            let result = tauri::async_runtime::block_on(crate::slicing::slice_preview(engine.clone(), run)).unwrap_or_else(|e| panic!("{layers} Lagen, Zonen {zoned}: {e}"));
+            let name = format!("lagen{layers}-{}.gcode", if zoned { "zonen" } else { "ohne" });
+            std::fs::copy(result["output"].as_str().unwrap(), out.join(&name)).unwrap();
+            println!("{name}: {} | {} | {}", result["supportInfo"]["text"], result["supportInfo"]["warning"], result["notes"]);
+            assert_eq!(result["supportInfo"]["warning"].as_str().unwrap_or(""), "", "{name}");
+            assert!(!result["notes"].to_string().contains("nur teilweise"), "{name}: {}", result["notes"]);
+            // Vorschau (wie in der App gelesen): Kontaktlagen sind genau die obersten gewünschten Schichten, mit dem richtigen Tempo.
+            let preview = crate::gcode::load(result["output"].as_str().unwrap(), |_| {}).unwrap();
+            let mut contact = std::collections::BTreeSet::new();
+            let mut total = 0.0f64;
+            for i in 0..preview.count() {
+                let role = preview.roles[preview.role[i] as usize].as_str();
+                let z = (f64::from(preview.to[i * 3 + 2]) * 10.0).round() as i64;
+                let segment = (0..3).map(|a| f64::from(preview.to[i * 3 + a] - preview.from[i * 3 + a]).powi(2)).sum::<f64>().sqrt();
+                total += segment;
+                if preview.support_origin[i] != 1 { continue; }
+                assert!(role.starts_with("Support material") || role == "Custom", "{name}: eigene Stützbahn heißt {role}");
+                if role == "Support material interface" {
+                    let second = f64::from(preview.from[i * 3 + 1]) > 125.0;
+                    contact.insert((second, z, f64::from(preview.speed[i]).round() as i64));
+                }
+            }
+            let expected: std::collections::BTreeSet<(bool, i64, i64)> = (0..i64::from(layers)).flat_map(|k| {
+                let z = 98 - 2 * k;
+                [(false, z, if zoned { 12 } else { 20 }), (true, z, if zoned && z == 96 { 33 } else { 20 })]
+            }).collect();
+            assert_eq!(contact, expected, "{name}: (zweites Bauteil, Z in 0,1 mm, mm/s)");
+            extruded.push(total);
+        }
+    }
+}
+
+#[test]
+fn floating_paths_move_the_support_above_to_the_safer_form() {
+    let mut gusset = support(106., "bed", "gusset");
+    gusset["mixed"] = json!(true);
+    let (mut job, _) = {
+        let plate = vec![model("fallback", 100., vec![gusset, support(130., "bed", "tree")], json!({"repairFloating": true}))];
+        let job: project::Job = serde_json::from_value(json!({
+            "config": {"configuration": {}}, "models": [],
+            "supportPlate": {"bed": {"minX": 0., "maxX": 200., "minY": 0., "maxY": 200.}, "models": plate},
+        })).unwrap();
+        (job, ())
+    };
+    let styles = |job: &project::Job| -> Vec<String> {
+        job.support_plate.as_ref().unwrap().models[0].stored["automatic"].as_array().unwrap().iter().map(|p| p["style"].as_str().unwrap().to_owned()).collect()
+    };
+    assert_eq!(job::replace_floating(&mut job, &[[160., 100., 5.]]), 0, "weit weg bleibt alles");
+    assert_eq!(job::replace_floating(&mut job, &[[107., 100., 25.]]), 0, "über dem Kontakt trägt diese Stütze nichts");
+    assert_eq!(job::replace_floating(&mut job, &[[107., 100., 5.]]), 1);
+    assert_eq!(styles(&job), ["tree", "tree"]);
+    assert_eq!(job::replace_floating(&mut job, &[[107., 100., 5.]]), 1);
+    assert_eq!(styles(&job), ["pillar", "tree"]);
+    assert_eq!(job::replace_floating(&mut job, &[[107., 100., 5.]]), 0, "die Säule ist die letzte Stufe");
+}
+
+/// Rückfall mit der echten Engine: Eine vorgetäuschte schwebende Stelle unter einem Fächer ersetzt dessen Stützen durch Bäume;
+/// der neue G-Code schwebt nicht und wird übernommen.
+#[test]
+#[ignore = "requires local Prusa engine and support job settings"]
+fn floating_fallback_real_engine() {
+    let engine = std::env::var("SIMPLIY_TEST_ENGINE").unwrap();
+    let mut job: project::Job = serde_json::from_slice(&std::fs::read(std::env::var("SIMPLIY_TEST_SUPPORT_JOB").unwrap()).unwrap()).unwrap();
+    job.support_plate.as_mut().unwrap().models[0].stored["settings"]["repairFloating"] = json!(true);
+    // Auch bei binärer Ausgabe wird der Textstand geprüft und genau dieser umgewandelt.
+    job.config["configuration"]["printer_settings"]["binary_gcode"] = json!(true);
+    *crate::slicing::TEST_FLOATING.lock().unwrap() = Some([105., 100., 5.]);
+    let result = tauri::async_runtime::block_on(crate::slicing::slice_preview(engine, job)).expect("Stützenauftrag");
+    let output = result["output"].as_str().unwrap().to_owned();
+    assert!(std::fs::read(&output).unwrap().starts_with(b"GCDE"), "binäre Ausgabe");
+    let text = result["preview"].as_str().unwrap().to_owned();
+    assert!(crate::gcode::load(&text, |_| {}).is_ok());
+    for f in [&output, &text] { let _ = std::fs::remove_file(f); }
+    assert_eq!(result["supportInfo"]["fallback"][0]["accepted"], json!(true), "{}", result["supportInfo"]);
+    println!("Rückfallprotokoll: {}", result["supportInfo"]["fallback"]);
+    println!("Stützenbericht: {}", result["supportInfo"]);
+    assert!(result["supportInfo"]["text"].as_str().unwrap().contains("wegen schwebender Bahnen ersetzt"), "{}", result["supportInfo"]);
+}
+
+/// Diagnose: einen aus der Oberfläche mitgeschriebenen Auftrag nachstellen (e2e `--auftrag`).
+/// SIMPLIY_REPLAY_JOB=<Datei>; SIMPLIY_REPLAY_GCODE=<Ziel> schreibt den geprüften Text-G-Code;
+/// SIMPLIY_REPLAY_AT="x,y,z;x,y,z" nennt die geplante Geometrie an diesen Stellen.
+/// Frisch eingerichteter MK3S, Teil auf 50 % und 37°: eine schwebende und eine in die Wand laufende eigene Bahn.
+#[test]
+#[ignore]
+fn wall_corner_is_repaired_real_engine() {
+    let call: Value = serde_json::from_slice(&std::fs::read(std::env::var("SIMPLIY_TEST_WALL_JOB").expect("SIMPLIY_TEST_WALL_JOB")).unwrap()).unwrap();
+    let job: project::Job = serde_json::from_value(call["job"].clone()).unwrap();
+    let result = tauri::async_runtime::block_on(crate::slicing::slice_preview(std::env::var("SIMPLIY_TEST_ENGINE").expect("SIMPLIY_TEST_ENGINE"), job)).expect("Auftrag");
+    let info = &result["supportInfo"];
+    assert_eq!(info["blocking"], serde_json::json!([]), "{}", info["warning"]);
+    assert_eq!((info["floating"].as_u64(), info["fused"].as_u64()), (Some(0), Some(0)));
+    assert!(info["fallback"].as_array().is_some_and(|rounds| !rounds.is_empty() && rounds.len() <= 2), "{}", info["fallback"]);
+    for key in ["output", "preview"] { if let Some(path) = result[key].as_str() { let _ = std::fs::remove_file(path); } }
+}
+
+#[test]
+#[ignore = "Diagnosewerkzeug (SIMPLIY_REPLAY_JOB)"]
+fn replay_captured_job() {
+    // SIMPLIY_REPLAY_EXPECT_FREE=1: der Auftrag muss ohne schwebende und verschmolzene Bahnen freigegeben werden.
+    let call: Value = serde_json::from_slice(&std::fs::read(std::env::var("SIMPLIY_REPLAY_JOB").unwrap()).unwrap()).unwrap();
+    let engine = call["enginePath"].as_str().unwrap().to_owned();
+    let job: project::Job = serde_json::from_value(call["job"].clone()).unwrap();
+    if let Ok(spots) = std::env::var("SIMPLIY_REPLAY_AT") {
+        let open = crate::engine::Engine::open(&engine).unwrap();
+        let plate = job.support_plate.clone().unwrap();
+        let items: Vec<Item> = plate.models.into_iter().map(|input| { let mesh = open.cached_mesh(&input.path).unwrap(); Item::new(input, mesh, plate.bed).unwrap() }).collect();
+        let plans = super::plan::plate(&items).unwrap();
+        for spot in spots.split(';') {
+            let p: Vec<f64> = spot.split(',').map(|v| v.parse().unwrap()).collect();
+            println!("== Stelle {p:?}");
+            for plan in plans.iter() {
+                for (name, blocks) in [("pads", &plan.pads), ("strips", &plan.strips), ("lines", &plan.lines), ("solids", &plan.solids), ("feet", &plan.group_feet)] {
+                    for b in blocks.iter().filter(|b| p[0] > b[0] - 1.0 && p[0] < b[3] + 1.0 && p[1] > b[1] - 1.0 && p[1] < b[4] + 1.0 && b[5] > p[2] - 0.9 && b[2] < p[2] + 0.3) {
+                        println!("{name} {:?}", b.map(|v| (v * 100.0).round() / 100.0));
+                    }
+                }
+                for (i, route) in plan.routes.iter().enumerate().filter(|(_, r)| (r.support.x - p[0]).hypot(r.support.y - p[1]) < 4.0 && (r.support.surface_z - p[2]).abs() < 8.0) {
+                    println!("route {i} {:?} Kontakt ({:.2}, {:.2}, {:.2}) Spitze {:.2} Baum {}", route.support.style(), route.support.x, route.support.y, route.support.surface_z, route.tip, route.as_tree);
+                }
+                for branch in plan.branches.iter() {
+                    for w in branch.windows(2).filter(|w| w[0][2].min(w[1][2]) < p[2] + 0.3 && w[0][2].max(w[1][2]) > p[2] - 0.9 && (w[0][0] - p[0]).hypot(w[0][1] - p[1]) < 4.0) {
+                        println!("ast {:?}", w.iter().map(|q| q.map(|v| (v * 100.0).round() / 100.0)).collect::<Vec<_>>());
+                    }
+                }
+                println!("native Pfeiler: {:?}", plan.native.iter().filter(|s| (s.x - p[0]).hypot(s.y - p[1]) < 8.0).map(|s| (s.x, s.y, s.bottom_z, s.top_z, s.surface_z, s.landing.clone())).collect::<Vec<_>>());
+            }
+        }
+    }
+    let result = tauri::async_runtime::block_on(crate::slicing::slice_preview(engine, job)).expect("Auftrag");
+    println!("Bericht: {}", result["supportInfo"]);
+    if std::env::var_os("SIMPLIY_REPLAY_EXPECT_FREE").is_some() { assert_eq!(result["supportInfo"]["blocking"], serde_json::json!([]), "{}", result["supportInfo"]["warning"]); }
+    let text = result["preview"].as_str().unwrap();
+    if let Ok(target) = std::env::var("SIMPLIY_REPLAY_GCODE") { std::fs::copy(text, target).unwrap(); }
+    for f in [text, result["output"].as_str().unwrap()] { let _ = std::fs::remove_file(f); }
+}
+
+/// Echter Rückfall ohne vorgetäuschte Meldung: Das um 37° gedrehte Stützen-Testteil (mitgeschriebener Auftrag) hat im
+/// ersten G-Code schwebende Bahnen. Die Reparatur beseitigt sie nachweislich; danach Abbruch, Neustart, Wiederholung
+/// und die Ausgabefreigabe an der echten Datei. SIMPLIY_TEST_ROTATED_JOB=<Datei aus e2e --auftrag>.
+#[test]
+#[ignore = "requires local Prusa engine and a captured rotated support job"]
+fn rotated_part_floating_is_repaired_real_engine() {
+    use crate::slicing::{cancel_slicing, slice_preview};
+    let call: Value = serde_json::from_slice(&std::fs::read(std::env::var("SIMPLIY_TEST_ROTATED_JOB").unwrap()).unwrap()).unwrap();
+    let engine = std::env::var("SIMPLIY_TEST_ENGINE").unwrap();
+    let job: project::Job = serde_json::from_value(call["job"].clone()).unwrap();
+    let run = |job: project::Job| tauri::async_runtime::block_on(slice_preview(engine.clone(), job));
+    let finish = |result: &Value| { for key in ["output", "preview"] { let _ = std::fs::remove_file(result[key].as_str().unwrap()); } };
+
+    // Ohne Reparatur: echte schwebende Bahnen, die Ausgabe ist gesperrt.
+    let mut plain = job.clone();
+    for input in &mut plain.support_plate.as_mut().unwrap().models { input.stored["settings"]["repairFloating"] = json!(false); }
+    let broken = run(plain).expect("Auftrag ohne Reparatur");
+    let before = broken["supportInfo"]["floating"].as_u64().unwrap();
+    assert!(before >= 1, "das Testteil muss ohne Reparatur schweben: {}", broken["supportInfo"]);
+    let bytes = std::fs::read(broken["output"].as_str().unwrap()).unwrap();
+    assert!(crate::release::permit_bytes(&bytes).is_err(), "gesperrt");
+    finish(&broken);
+
+    // Abbruch mitten im Lauf, danach sofort wieder.
+    let stopper = std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_secs(6)); cancel_slicing(); });
+    let cancelled = run(job.clone());
+    stopper.join().unwrap();
+    assert!(cancelled.is_err(), "abgebrochener Lauf liefert kein Ergebnis: {cancelled:?}");
+
+    for attempt in 0..2 {
+        let result = run(job.clone()).expect("Auftrag mit Reparatur");
+        let info = &result["supportInfo"];
+        println!("Versuch {attempt}: vorher {before} schwebend; {}", info["fallback"]);
+        assert_eq!((info["floating"].as_u64(), info["fused"].as_u64()), (Some(0), Some(0)), "{info}");
+        assert_eq!(info["blocking"], json!([]), "{info}");
+        assert_eq!(info["fallback"][0]["accepted"], json!(true), "{info}");
+        let output = result["output"].as_str().unwrap();
+        let text = std::fs::read_to_string(result["preview"].as_str().unwrap()).unwrap();
+        assert!(crate::release::permit_bytes(&std::fs::read(output).unwrap()).is_ok(), "freigegeben");
+        // Eine nachträglich geänderte Datei gilt nicht mehr als freigegeben.
+        assert!(crate::release::permit_bytes(format!("{text}\nG1 X1 E1\n").as_bytes()).is_err());
+        // Binär kodiert wird genau der geprüfte Text; ohne eigenen Prüfstand ist auch diese Fassung gesperrt.
+        let binary = crate::bgcode::from_ascii(&text);
+        assert_eq!(crate::bgcode::gcode_text(&binary).unwrap().lines().filter(|l| l.starts_with("G1")).count(), text.lines().filter(|l| l.starts_with("G1")).count());
+        assert!(crate::release::permit_bytes(&binary).is_err());
+        finish(&result);
+    }
 }

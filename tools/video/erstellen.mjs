@@ -57,7 +57,7 @@ const warte = ms => new Promise(resolve => setTimeout(resolve, ms));
 const GESCHUETZT = [
   ['Arbeitsbereich (APPDATA\\SimpliySlicing)', path.join(process.env.APPDATA || '', 'SimpliySlicing')],
   ['Programmdaten (LOCALAPPDATA\\SimpliySlicing)', path.join(process.env.LOCALAPPDATA || '', 'SimpliySlicing')],
-  ['Portable Engine', 'T:\\Simply slicer\\PrusaSlicer-3.0.0-alpha15'],
+  ['Portable Engine', process.env.SIMPLIY_TEST_ENGINE ? path.dirname(process.env.SIMPLIY_TEST_ENGINE) : ''],
 ];
 function fingerabdruck(wurzel) {
   if (!wurzel || !fs.existsSync(wurzel)) return 'nicht vorhanden';

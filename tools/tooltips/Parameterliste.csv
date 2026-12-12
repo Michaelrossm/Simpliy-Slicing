@@ -1,0 +1,407 @@
+﻿Schlüssel;Bereich;Reiter;Deutsch;English;Grafikfamilie
+nozzle_diameter;engine;Extruder;Düsendurchmesser;Nozzle diameter;nozzle
+filament_diameter;engine;Extruder;Filamentdurchmesser;Filament diameter;filament
+extrusion_multiplier;engine;Extruder;Extrusionsmultiplikator;Extrusion multiplier;flow
+extrusion_width;engine;Extruder;Extrusionsbreite;Extrusion width;width
+automatic_extrusion_widths;engine;Extruder;Breite automatisch berechnen;Automatic extrusion widths;width
+retract_length;engine;Extruder;Einzugslänge;Retraction length;retract
+retract_restart_extra;engine;Extruder;Zusätzliche Wiederanlauflänge;Extra restart length;restart
+retract_speed;engine;Extruder;Einzugsgeschwindigkeit;Retraction speed;feedSpeed
+deretract_speed;engine;Extruder;Wiedereinzugsgeschwindigkeit;Deretraction speed;feedSpeed
+retract_lift;engine;Extruder;Vertikales Anheben (Z-Hop);Z-hop;lift
+retract_before_travel;engine;Extruder;Einzug ab Bewegung von;Minimum travel for retraction;travel
+retract_layer_change;engine;Extruder;Einzug bei Schichtwechsel;Retract on layer change;layerRetract
+only_retract_when_crossing_perimeters;engine;Extruder;Nur beim Queren von Wänden;Retract only when crossing perimeters;travelCross
+use_firmware_retraction;engine;Extruder;Firmware-Einzug;Firmware retraction;none
+wipe;engine;Extruder;Düse beim Einzug abwischen;Wipe while retracting;wipe
+retract_before_wipe;engine;Extruder;Einzug vor dem Abwischen;Retract before wipe;wipeRatio
+first_layer_extrusion_width;engine;Extruder;Extrusionsbreite – erste Schicht;Extrusion width – first layer;firstLayer
+perimeter_extrusion_width;engine;Extruder;Extrusionsbreite – Innenwände;Extrusion width – inner perimeters;widthWall
+external_perimeter_extrusion_width;engine;Extruder;Extrusionsbreite – Außenwand;Extrusion width – external perimeter;widthWall
+infill_extrusion_width;engine;Extruder;Extrusionsbreite – Füllung;Extrusion width – infill;widthInfill
+solid_infill_extrusion_width;engine;Extruder;Extrusionsbreite – massive Füllung;Extrusion width – solid infill;widthInfill
+top_infill_extrusion_width;engine;Extruder;Extrusionsbreite – Oberseite;Extrusion width – top surface;widthTop
+support_material_extrusion_width;engine;Extruder;Extrusionsbreite – Stützen;Extrusion width – supports;widthSupport
+retract_lift_above;engine;Extruder;Z-Hop nur oberhalb von Z;Only lift above Z;threshold
+retract_lift_below;engine;Extruder;Z-Hop nur unterhalb von Z;Only lift below Z;threshold
+travel_ramping_lift;engine;Extruder;Rampe statt senkrecht anheben;Ramping travel lift;ramp
+travel_max_lift;engine;Extruder;Maximale Anhebung;Maximum travel lift;ramp
+travel_slope;engine;Extruder;Steigungswinkel;Travel slope angle;ramp
+travel_lift_before_obstacle;engine;Extruder;Steiler vor Hindernissen;Steeper lift before obstacles;ramp
+pressure_advance;engine;Material;Pressure Advance – Betriebsart;Pressure advance mode;pressure
+pressure_advance_value;engine;Material;Pressure Advance – Wert;Pressure advance value;pressure
+enable_pressure_advance_during_ramming;engine;Material;Pressure Advance beim Rammen;Pressure advance during ramming;none
+filament_shrinkage_compensation_xy;engine;Material;Schrumpfungsausgleich XY;XY shrinkage compensation;scaleXY
+filament_shrinkage_compensation_z;engine;Material;Schrumpfungsausgleich Z;Z shrinkage compensation;scaleZ
+used_filament_compensation;engine;Material;Ausgleich Filamentverbrauch;Used filament compensation;none
+filament_max_volumetric_speed;engine;Material;Maximaler Filament-Volumenfluss;Filament maximum volumetric flow;volume
+filament_infill_max_speed;engine;Material;Maximale Füllgeschwindigkeit ohne Kreuzung;Maximum infill speed without crossings;infillSpeed
+filament_infill_max_crossing_speed;engine;Material;Maximale Füllgeschwindigkeit mit Kreuzung;Maximum infill speed with crossings;crossSpeed
+perimeter_extruder;engine;Multimaterial;Werkzeug für Wände;Perimeter tool;none
+infill_extruder;engine;Multimaterial;Werkzeug für Füllung;Infill tool;none
+solid_infill_extruder;engine;Multimaterial;Werkzeug für massive Füllung;Solid infill tool;none
+support_material_extruder;engine;Multimaterial;Werkzeug für Stützen, Raft und Skirt;Support, raft and skirt tool;none
+support_material_interface_extruder;engine;Multimaterial;Werkzeug für Stützen-Kontaktschichten;Support interface tool;none
+wipe_tower_extruder;engine;Multimaterial;Werkzeug für Reinigungsturm;Wipe tower tool;none
+extruder_offset;engine;Multimaterial;Extruderversatz XY;Extruder XY offset;offset
+toolchange_ordering;engine;Multimaterial;Reihenfolge der Werkzeugwechsel;Tool change ordering;none
+retract_length_toolchange;engine;Extruder;Einzug beim Werkzeugwechsel;Tool-change retraction length;retract
+retract_restart_extra_toolchange;engine;Extruder;Wiederanlauflänge beim Werkzeugwechsel;Tool-change extra restart length;restart
+interface_shells;engine;Multimaterial;Hüllen zwischen Materialien;Interface shells;materialBoundary
+mmu_segmented_region_max_width;engine;Multimaterial;Maximale Breite bemalter Bereiche;Maximum painted region width;materialBoundary
+mmu_segmented_region_interlocking_depth;engine;Multimaterial;Verzahnung bemalter Bereiche;Painted region interlocking depth;interlock
+interlocking_beam;engine;Multimaterial;Balkenverzahnung;Interlocking beams;interlock
+interlocking_beam_width;engine;Multimaterial;Balkenbreite;Interlocking beam width;interlock
+interlocking_beam_layer_count;engine;Multimaterial;Schichten je Balken;Layers per interlocking beam;layers
+interlocking_depth;engine;Multimaterial;Verzahnungstiefe;Interlocking depth;interlock
+interlocking_orientation;engine;Multimaterial;Ausrichtung der Verzahnung;Interlocking orientation;angle
+interlocking_boundary_avoidance;engine;Multimaterial;Randabstand der Verzahnung;Interlocking boundary avoidance;interlock
+single_extruder_multi_material;engine;Filamentwechsel;Ein Extruder, mehrere Materialien;Single-extruder multimaterial;none
+single_extruder_multi_material_priming;engine;Filamentwechsel;Alle Werkzeuge vorfüllen;Prime all tools;none
+cooling_tube_retraction;engine;Filamentwechsel;Position des Kühlrohrs;Cooling tube position;filamentPath
+cooling_tube_length;engine;Filamentwechsel;Länge des Kühlrohrs;Cooling tube length;filamentPath
+parking_pos_retraction;engine;Filamentwechsel;Filament-Parkposition;Filament parking position;filamentPath
+extra_loading_move;engine;Filamentwechsel;Zusätzliche Ladestrecke;Extra loading distance;restart
+multimaterial_purging;engine;Filamentwechsel;Reinigungsvolumen beim Materialwechsel;Multimaterial purge volume;purge
+high_current_on_filament_swap;engine;Filamentwechsel;Hoher Motorstrom beim Filamentwechsel;High motor current on filament swap;none
+filament_change_time;engine;Filamentwechsel;Dauer des Filamentwechsels;Filament change time;none
+filament_loading_speed_start;engine;Filamentwechsel;Ladegeschwindigkeit zu Beginn;Initial loading speed;feedSpeed
+filament_loading_speed;engine;Filamentwechsel;Ladegeschwindigkeit;Loading speed;feedSpeed
+filament_unloading_speed_start;engine;Filamentwechsel;Entladegeschwindigkeit zu Beginn;Initial unloading speed;feedSpeed
+filament_unloading_speed;engine;Filamentwechsel;Entladegeschwindigkeit;Unloading speed;feedSpeed
+filament_toolchange_delay;engine;Filamentwechsel;Wartezeit nach dem Entladen;Delay after unloading;none
+filament_cooling_moves;engine;Filamentwechsel;Anzahl Kühlbewegungen;Number of cooling moves;filamentPath
+filament_cooling_initial_speed;engine;Filamentwechsel;Geschwindigkeit der ersten Kühlbewegung;Initial cooling move speed;feedSpeed
+filament_cooling_final_speed;engine;Filamentwechsel;Geschwindigkeit der letzten Kühlbewegung;Final cooling move speed;feedSpeed
+filament_stamping_distance;engine;Filamentwechsel;Stamping-Abstand;Stamping distance;filamentPath
+filament_stamping_loading_speed;engine;Filamentwechsel;Stamping-Geschwindigkeit;Stamping speed;feedSpeed
+filament_ramming_parameters;engine;Filamentwechsel;Rammparameter;Ramming parameters;none
+filament_ramming_initial_delay;engine;Filamentwechsel;Pause vor dem Rammen;Delay before ramming;none
+filament_ramming_temperature_delta;engine;Filamentwechsel;Temperaturänderung beim Rammen;Ramming temperature delta;temperature
+filament_multitool_ramming;engine;Filamentwechsel;Rammen bei Mehrwerkzeug;Multitool ramming;purge
+filament_multitool_ramming_flow;engine;Filamentwechsel;Rammfluss;Multitool ramming flow;volume
+filament_multitool_ramming_volume;engine;Filamentwechsel;Rammvolumen;Multitool ramming volume;purge
+filament_flush_speed;engine;Filamentwechsel;Spülgeschwindigkeit;Flush speed;feedSpeed
+filament_flush_volume;engine;Filamentwechsel;Spülvolumen;Flush volume;purge
+filament_purge_multiplier;engine;Filamentwechsel;Faktor Reinigungsvolumen;Purge volume multiplier;purge
+filament_minimal_purge_on_wipe_tower;engine;Filamentwechsel;Mindestmenge im Reinigungsturm;Minimum purge on wipe tower;purge
+layer_height;engine;Schicht;Schichthöhe;Layer height;layerHeight
+first_layer_height;engine;Schicht;Erste Schichthöhe;First layer height;firstLayer
+top_solid_layers;engine;Schicht;Massive Schichten oben;Top solid layers;topLayers
+bottom_solid_layers;engine;Schicht;Massive Schichten unten;Bottom solid layers;bottomLayers
+min_layer_height;engine;Schicht;Kleinste Schichthöhe;Minimum layer height;layerHeight
+max_layer_height;engine;Schicht;Größte Schichthöhe;Maximum layer height;layerHeight
+variable_layer_height;engine;Schicht;Variable Schichthöhe erlauben;Allow variable layer height;variableLayers
+top_fill_pattern;engine;Schicht;Füllmuster der Oberseite;Top fill pattern;pattern
+bottom_fill_pattern;engine;Schicht;Füllmuster der Unterseite;Bottom fill pattern;pattern
+top_solid_min_thickness;engine;Schicht;Mindeststärke oben;Minimum top shell thickness;topLayers
+bottom_solid_min_thickness;engine;Schicht;Mindeststärke unten;Minimum bottom shell thickness;bottomLayers
+top_one_perimeter_type;engine;Schicht;Nur eine Wand auf Oberseiten;Single perimeter on top surfaces;perimeters
+only_one_perimeter_first_layer;engine;Schicht;Nur eine Wand in erster Schicht;Single perimeter on first layer;perimeters
+ironing;engine;Schicht;Bügeln aktivieren;Enable ironing;ironing
+ironing_type;engine;Schicht;Zu bügelnde Flächen;Ironing surface selection;ironing
+ironing_flowrate;engine;Schicht;Bügelfluss;Ironing flow rate;flow
+ironing_spacing;engine;Schicht;Bügel-Linienabstand;Ironing line spacing;spacing
+ironing_speed;engine;Schicht;Bügelgeschwindigkeit;Ironing speed;ironing
+perimeters;engine;Wände;Anzahl Wände;Perimeter count;perimeters
+spiral_vase;engine;Wände;Vasenmodus;Spiral vase mode;vase
+external_perimeters_first;engine;Wände;Außenwand zuerst;External perimeters first;wallOrder
+thin_walls;engine;Wände;Dünne Wände erkennen;Detect thin walls;thinWall
+gap_fill_enabled;engine;Wände;Lücken füllen;Enable gap fill;gapFill
+extra_perimeters;engine;Wände;Zusätzliche Wände bei Bedarf;Extra perimeters when needed;perimeters
+extra_perimeters_on_overhangs;engine;Wände;Zusätzliche Wände an Überhängen;Extra perimeters on overhangs;overhang
+ensure_vertical_shell_thickness;engine;Wände;Senkrechte Wandstärke sichern;Ensure vertical shell thickness;shell
+overhangs;engine;Wände;Überhängende Wände erkennen;Detect overhanging perimeters;overhang
+thick_bridges;engine;Wände;Dicke Brücken;Thick bridges;bridge
+fuzzy_skin;engine;Wände;Fuzzy Skin – Anwendung;Fuzzy skin application;fuzzy
+fuzzy_skin_thickness;engine;Wände;Fuzzy-Skin-Stärke;Fuzzy skin thickness;fuzzy
+fuzzy_skin_point_dist;engine;Wände;Fuzzy-Skin-Punktabstand;Fuzzy skin point distance;fuzzy
+seam_position;engine;Wände;Nahtposition;Seam position;seam
+seam_gap_distance;engine;Wände;Nahtlücke;Seam gap distance;seamGap
+staggered_inner_seams;engine;Wände;Innennähte versetzen;Stagger inner seams;seam
+scarf_seam_placement;engine;Wände;Schräge Naht – Anwendung;Scarf seam placement;scarf
+scarf_seam_only_on_smooth;engine;Wände;Schräge Naht nur auf glatten Konturen;Scarf only on smooth contours;scarf
+scarf_seam_start_height;engine;Wände;Starthöhe der schrägen Naht;Scarf seam start height;scarf
+scarf_seam_length;engine;Wände;Länge der schrägen Naht;Scarf seam length;scarf
+scarf_seam_max_segment_length;engine;Wände;Maximale Naht-Segmentlänge;Maximum scarf segment length;scarf
+scarf_seam_entire_loop;engine;Wände;Schräge Naht um ganze Kontur;Scarf along entire loop;scarf
+scarf_seam_on_inner_perimeters;engine;Wände;Schräge Naht an Innenwänden;Scarf on inner perimeters;scarf
+skirts;engine;Ergänzungen;Skirt-Anzahl;Skirt loop count;skirt
+skirt_distance;engine;Ergänzungen;Skirt-Abstand;Skirt distance;skirt
+skirt_height;engine;Ergänzungen;Skirt-Höhe;Skirt height;draftShield
+min_skirt_length;engine;Ergänzungen;Mindestlänge Filament im Skirt;Minimum skirt filament length;skirt
+draft_shield;engine;Ergänzungen;Windschutz;Draft shield;draftShield
+brim_type;engine;Ergänzungen;Brim-Typ;Brim type;brim
+brim_width;engine;Ergänzungen;Brim-Breite;Brim width;brim
+brim_separation;engine;Ergänzungen;Brim-Abstand zum Teil;Brim separation gap;brimGap
+raft_layers;engine;Ergänzungen;Raft-Schichten;Raft layer count;raft
+raft_contact_distance;engine;Ergänzungen;Raft-Kontaktabstand;Raft contact gap;supportZ
+raft_expansion;engine;Ergänzungen;Raft-Überstand;Raft expansion;raft
+raft_first_layer_density;engine;Ergänzungen;Dichte der ersten Raft-Schicht;First raft layer density;density
+raft_first_layer_expansion;engine;Ergänzungen;Überstand der ersten Raft-Schicht;First raft layer expansion;raft
+wipe_tower;engine;Multimaterial;Reinigungsturm verwenden;Enable wipe tower;tower
+wipe_tower_width;engine;Multimaterial;Breite des Reinigungsturms;Wipe tower width;tower
+wipe_tower_brim_width;engine;Multimaterial;Brim-Breite des Reinigungsturms;Wipe tower brim width;brim
+wipe_tower_cone_angle;engine;Multimaterial;Winkel des Stützkegels;Wipe tower support cone angle;towerCone
+wipe_tower_bridging;engine;Multimaterial;Maximale Turm-Brückenlänge;Wipe tower maximum bridge length;bridge
+wipe_tower_no_sparse_layers;engine;Multimaterial;Keine spärlichen Turm-Schichten;No sparse wipe tower layers;tower
+wipe_tower_extra_spacing;engine;Multimaterial;Linienabstand im Reinigungsturm;Wipe tower extra spacing;spacing
+wipe_tower_extra_flow;engine;Multimaterial;Zusätzlicher Turm-Fluss;Wipe tower extra flow;flow
+wipe_tower_max_purge_speed;engine;Multimaterial;Maximale Spülgeschwindigkeit im Turm;Maximum wipe tower purge speed;purge
+wipe_tower_acceleration;engine;Multimaterial;Beschleunigung des Reinigungsturms;Wipe tower acceleration;acceleration
+wipe_tower_deretraction_spread_ratio;engine;Multimaterial;Wiedereinzug im Turm verteilen;Wipe tower deretraction spread ratio;restart
+ooze_prevention;engine;Multimaterial;Nachtropfschutz aktivieren;Enable ooze prevention;none
+standby_temperature_delta;engine;Multimaterial;Temperaturabsenkung im Standby;Standby temperature delta;temperature
+fill_density;engine;Füllung;Fülldichte;Infill density;density
+fill_pattern;engine;Füllung;Füllmuster;Infill pattern;pattern
+fill_angle;engine;Füllung;Füll-Grundwinkel;Infill angle;angle
+infill_overlap;engine;Füllung;Füllungsüberlappung mit Wand;Infill overlap with perimeters;overlap
+infill_first;engine;Füllung;Füllung vor Wänden;Infill before perimeters;wallOrder
+infill_anchor;engine;Füllung;Füllungs-Ankerlänge;Infill anchor length;anchor
+infill_anchor_max;engine;Füllung;Maximale Füllungs-Ankerlänge;Maximum infill anchor length;anchor
+infill_every_layers;engine;Füllung;Füllung alle N Schichten kombinieren;Combine infill every N layers;combine
+automatic_infill_combination;engine;Füllung;Füllung automatisch kombinieren;Automatic infill combination;combine
+automatic_infill_combination_max_layer_height;engine;Füllung;Maximale kombinierte Füllhöhe;Maximum combined infill layer height;combine
+solid_infill_every_layers;engine;Füllung;Massive Füllschicht alle N Schichten;Solid infill every N layers;topLayers
+solid_infill_below_area;engine;Füllung;Massiv unterhalb einer Fläche;Solid infill below area;area
+bridge_angle;engine;Füllung;Brückenwinkel;Bridge angle;bridgeAngle
+bridge_flow_ratio;engine;Füllung;Brückenfluss;Bridge flow ratio;bridgeFlow
+support_material;engine;Stützen;Prusa-Stützen erzeugen;Generate Prusa supports;supportStyle
+support_material_style;engine;Stützen;Prusa-Stützenart;Prusa support style;supportStyle
+support_material_threshold;engine;Stützen;Überhangwinkel für Prusa-Stützen;Prusa support overhang threshold;overhang
+support_material_buildplate_only;engine;Stützen;Stützen nur vom Druckbett;Supports from build plate only;supportPlacement
+dont_support_bridges;engine;Stützen;Brücken nicht stützen;Do not support bridges;bridge
+support_material_enforce_layers;engine;Stützen;Stützen für erste Schichten erzwingen;Enforce support for first layers;supportPlacement
+support_material_pattern;engine;Stützen;Prusa-Stützmuster;Prusa support pattern;pattern
+support_material_spacing;engine;Stützen;Stützen-Linienabstand;Support line spacing;spacing
+support_material_angle;engine;Stützen;Stützen-Füllwinkel;Support infill angle;angle
+support_material_first_layer_density;engine;Stützen;Dichte der ersten Stützschicht;First support layer density;density
+support_material_contact_distance;engine;Stützen;Oberer Z-Kontaktabstand;Top support contact Z distance;supportZ
+support_material_bottom_contact_distance;engine;Stützen;Unterer Z-Kontaktabstand;Bottom support contact Z distance;supportBottom
+support_material_xy_spacing;engine;Stützen;Seitlicher XY-Abstand;Support XY separation;supportXY
+support_material_interface_layers;engine;Stützen;Obere Stützen-Kontaktschichten;Top support interface layers;interface
+support_material_bottom_interface_layers;engine;Stützen;Untere Stützen-Kontaktschichten;Bottom support interface layers;interface
+support_material_interface_pattern;engine;Stützen;Stützen-Kontaktmuster;Support interface pattern;pattern
+support_material_interface_spacing;engine;Stützen;Kontaktlagen-Linienabstand;Support interface spacing;spacing
+support_material_interface_contact_loops;engine;Stützen;Stützen-Kontaktschleifen;Support interface contact loops;interface
+support_tree_angle;engine;Stützen;Maximaler organischer Astwinkel;Maximum organic branch angle;treeAngle
+support_tree_angle_slow;engine;Stützen;Bevorzugter organischer Astwinkel;Preferred organic branch angle;treeAngle
+support_tree_tip_diameter;engine;Stützen;Organischer Spitzendurchmesser;Organic tip diameter;tip
+support_tree_branch_diameter;engine;Stützen;Organischer Astdurchmesser;Organic branch diameter;branch
+support_tree_branch_diameter_angle;engine;Stützen;Organischer Verdickungswinkel;Organic branch thickening angle;taper
+support_tree_branch_diameter_double_wall;engine;Stützen;Doppelwand ab Astdurchmesser;Double-wall branch diameter threshold;branchWall
+support_tree_branch_distance;engine;Stützen;Organischer Astabstand;Organic branch distance;supportSpacing
+support_tree_top_rate;engine;Stützen;Organische Astdichte;Organic branch density;supportSpacing
+support_material_synchronize_layers;engine;Stützen;Stützschichten synchronisieren;Synchronize support layers;layers
+support_material_with_sheath;engine;Stützen;Stützen mit Umhüllung;Support sheath;perimeters
+support_material_closing_radius;engine;Stützen;Stützen-Schließradius;Support closing radius;gapFill
+support_material_first_layer_expansion;engine;Stützen;Stützenbasis verbreitern;Support first-layer expansion;supportBase
+first_layer_temperature;engine;Temperatur;Düsentemperatur der ersten Schicht;First-layer nozzle temperature;temperature
+temperature;engine;Temperatur;Düsentemperatur ab der zweiten Schicht;Nozzle temperature after first layer;temperature
+idle_temperature;engine;Temperatur;Leerlauftemperatur;Idle temperature;temperature
+autoemit_temperature_commands;engine;Temperatur;Temperaturbefehle automatisch ausgeben;Automatically emit temperature commands;none
+first_layer_bed_temperature;engine;Temperatur;Betttemperatur der ersten Schicht;First-layer bed temperature;bedTemp
+bed_temperature;engine;Temperatur;Betttemperatur ab der zweiten Schicht;Bed temperature after first layer;bedTemp
+bed_temperature_extruder;engine;Temperatur;Werkzeug für Betttemperatur;Tool governing bed temperature;none
+chamber_temperature;engine;Temperatur;Bauraum-Solltemperatur;Chamber target temperature;chamber
+chamber_minimal_temperature;engine;Temperatur;Mindesttemperatur im Bauraum;Minimum chamber temperature;chamber
+fan_always_on;engine;Kühlung;Bauteillüfter immer laufen lassen;Keep part cooling fan on;fan
+min_fan_speed;engine;Kühlung;Grunddrehzahl des Bauteillüfters;Minimum part fan speed;fan
+bridge_fan_speed;engine;Kühlung;Lüfterdrehzahl bei Brücken;Bridge fan speed;fanBridge
+disable_fan_first_layers;engine;Kühlung;Lüfter aus für die ersten Schichten;Disable fan for initial layers;fanLayers
+full_fan_speed_layer;engine;Kühlung;Volle vorgesehene Lüfterdrehzahl ab Schicht;Full configured fan speed at layer;fanLayers
+cooling;engine;Kühlung;Kühlung bei kurzen Schichten anpassen;Adjust cooling for short layers;coolingTime
+fan_below_layer_time;engine;Kühlung;Lüfter erhöhen unter Schichtdauer;Increase fan below layer time;coolingTime
+slowdown_below_layer_time;engine;Kühlung;Verlangsamen unter Schichtdauer;Slow down below layer time;coolingTime
+max_fan_speed;engine;Kühlung;Maximale Schnellschicht-Lüfterdrehzahl;Maximum fan for short layers;fan
+enable_dynamic_fan_speeds;engine;Kühlung;Dynamische Lüfterdrehzahl an Überhängen;Dynamic overhang fan speeds;overhangFan
+overhang_fan_speed_0;engine;Kühlung;Überhanglüfter bei 0 % Auflage;Overhang fan at 0% overlap;overhangFan
+overhang_fan_speed_1;engine;Kühlung;Überhanglüfter bei 25 % Auflage;Overhang fan at 25% overlap;overhangFan
+overhang_fan_speed_2;engine;Kühlung;Überhanglüfter bei 50 % Auflage;Overhang fan at 50% overlap;overhangFan
+overhang_fan_speed_3;engine;Kühlung;Überhanglüfter bei 75 % Auflage;Overhang fan at 75% overlap;overhangFan
+min_print_speed;engine;Kühlung;Mindestdruckgeschwindigkeit bei Kühlung;Minimum cooling print speed;speed
+cooling_slowdown_logic;engine;Kühlung;Verfahren der Kühlungsverlangsamung;Cooling slowdown logic;none
+cooling_perimeter_transition_distance;engine;Kühlung;Übergangsstrecke der Wandgeschwindigkeit;Cooling perimeter transition distance;speed
+perimeter_speed;engine;Geschwindigkeiten;Druckgeschwindigkeit – Innenwände;Print speed – inner perimeters;wallSpeed
+external_perimeter_speed;engine;Geschwindigkeiten;Druckgeschwindigkeit – Außenwand;Print speed – external perimeter;wallSpeed
+small_perimeter_speed;engine;Geschwindigkeiten;Druckgeschwindigkeit – kleine Konturen;Print speed – small perimeters;wallSpeed
+infill_speed;engine;Geschwindigkeiten;Druckgeschwindigkeit – Füllung;Print speed – sparse infill;infillSpeed
+solid_infill_speed;engine;Geschwindigkeiten;Druckgeschwindigkeit – massive Füllung;Print speed – solid infill;infillSpeed
+top_solid_infill_speed;engine;Geschwindigkeiten;Druckgeschwindigkeit – Oberseite;Print speed – top solid infill;topSpeed
+gap_fill_speed;engine;Geschwindigkeiten;Druckgeschwindigkeit – Lückenfüllung;Print speed – gap fill;gapFill
+bridge_speed;engine;Geschwindigkeiten;Druckgeschwindigkeit – Brücken;Print speed – bridges;bridgeSpeed
+over_bridge_speed;engine;Geschwindigkeiten;Druckgeschwindigkeit – Bahnen über Brücken;Print speed – lines above bridges;bridgeSpeed
+support_material_speed;engine;Geschwindigkeiten;Druckgeschwindigkeit – Stützen;Print speed – support body;supportSpeed
+support_material_interface_speed;engine;Geschwindigkeiten;Druckgeschwindigkeit – Stützen-Kontaktlagen;Print speed – support interfaces;supportSpeed
+over_support_interface_speed;engine;Geschwindigkeiten;Tempolimit über Stützkontakt;Speed limit above support interface;supportSpeed
+travel_speed;engine;Geschwindigkeiten;Leerfahrtgeschwindigkeit XY;XY travel speed;travelSpeed
+travel_speed_z;engine;Geschwindigkeiten;Leerfahrtgeschwindigkeit Z;Z travel speed;lift
+first_layer_speed;engine;Geschwindigkeiten;Allgemeine Geschwindigkeit der ersten Schicht;General first-layer speed;firstLayerSpeed
+first_layer_perimeter_speed;engine;Geschwindigkeiten;Erstschichttempo – Innenwände;First-layer speed – inner perimeters;firstLayerSpeed
+first_layer_external_perimeter_speed;engine;Geschwindigkeiten;Erstschichttempo – Außenwand;First-layer speed – external perimeter;firstLayerSpeed
+first_layer_infill_speed;engine;Geschwindigkeiten;Erstschichttempo – Füllung;First-layer speed – sparse infill;firstLayerSpeed
+first_layer_solid_infill_speed;engine;Geschwindigkeiten;Erstschichttempo – massive Füllung;First-layer speed – solid infill;firstLayerSpeed
+first_layer_top_solid_infill_speed;engine;Geschwindigkeiten;Erstschichttempo – Oberseite;First-layer speed – top solid infill;firstLayerSpeed
+first_layer_gap_fill_speed;engine;Geschwindigkeiten;Erstschichttempo – Lückenfüllung;First-layer speed – gap fill;firstLayerSpeed
+first_layer_support_material_speed;engine;Geschwindigkeiten;Erstschichttempo – Stützen;First-layer speed – support body;firstLayerSpeed
+first_layer_speed_over_raft;engine;Geschwindigkeiten;Erstschichttempo über Raft;First-layer speed over raft;supportSpeed
+enable_dynamic_overhang_speeds;engine;Geschwindigkeiten;Dynamische Überhanggeschwindigkeiten;Dynamic overhang speeds;overhangSpeed
+overhang_speed_0;engine;Geschwindigkeiten;Überhangtempo bei 0 % Auflage;Overhang speed at 0% overlap;overhangSpeed
+overhang_speed_1;engine;Geschwindigkeiten;Überhangtempo bei 25 % Auflage;Overhang speed at 25% overlap;overhangSpeed
+overhang_speed_2;engine;Geschwindigkeiten;Überhangtempo bei 50 % Auflage;Overhang speed at 50% overlap;overhangSpeed
+overhang_speed_3;engine;Geschwindigkeiten;Überhangtempo bei 75 % Auflage;Overhang speed at 75% overlap;overhangSpeed
+default_acceleration;engine;Beschleunigung;Standardbeschleunigung;Default acceleration;acceleration
+perimeter_acceleration;engine;Beschleunigung;Beschleunigung – Innenwände;Acceleration – inner perimeters;acceleration
+external_perimeter_acceleration;engine;Beschleunigung;Beschleunigung – Außenwand;Acceleration – external perimeter;acceleration
+infill_acceleration;engine;Beschleunigung;Beschleunigung – Füllung;Acceleration – sparse infill;acceleration
+solid_infill_acceleration;engine;Beschleunigung;Beschleunigung – massive Füllung;Acceleration – solid infill;acceleration
+top_solid_infill_acceleration;engine;Beschleunigung;Beschleunigung – Oberseite;Acceleration – top solid infill;acceleration
+bridge_acceleration;engine;Beschleunigung;Beschleunigung – Brücken;Acceleration – bridges;acceleration
+over_support_interface_acceleration;engine;Beschleunigung;Beschleunigungslimit über Stützkontakt;Acceleration limit above support interface;acceleration
+first_layer_acceleration;engine;Beschleunigung;Beschleunigung der ersten Schicht;First-layer acceleration;acceleration
+first_layer_acceleration_over_raft;engine;Beschleunigung;Beschleunigung der ersten Lage über Raft;First-layer acceleration over raft;acceleration
+travel_acceleration;engine;Beschleunigung;Leerfahrtbeschleunigung;Travel acceleration;acceleration
+travel_short_distance_acceleration;engine;Beschleunigung;Beschleunigung kurzer Leerfahrten;Short travel acceleration;acceleration
+max_print_speed;engine;Beschleunigung;Maximale Druckgeschwindigkeit;Maximum print speed;speed
+max_volumetric_speed;engine;Beschleunigung;Maximaler Prozess-Volumenfluss;Maximum process volumetric speed;volume
+max_volumetric_extrusion_rate_slope_positive;engine;Beschleunigung;Maximaler Anstieg des Volumenflusses;Maximum volumetric flow increase rate;flowSlope
+max_volumetric_extrusion_rate_slope_negative;engine;Beschleunigung;Maximaler Abfall des Volumenflusses;Maximum volumetric flow decrease rate;flowSlope
+machine_limits_usage;engine;Geschwindigkeiten;Verwendung der Maschinengrenzen;Machine limits usage;none
+machine_max_feedrate_x;engine;Geschwindigkeiten;Maximaler Vorschub X;Maximum machine feed rate X;axisSpeed
+machine_max_feedrate_y;engine;Geschwindigkeiten;Maximaler Vorschub Y;Maximum machine feed rate Y;axisSpeed
+machine_max_feedrate_z;engine;Geschwindigkeiten;Maximaler Vorschub Z;Maximum machine feed rate Z;axisSpeed
+machine_max_feedrate_e;engine;Geschwindigkeiten;Maximaler Vorschub E;Maximum machine feed rate E;axisSpeed
+machine_min_extruding_rate;engine;Geschwindigkeiten;Minimale Maschinen-Druckgeschwindigkeit;Minimum machine extrusion feed rate;speed
+machine_min_travel_rate;engine;Geschwindigkeiten;Minimale Maschinen-Leerfahrtgeschwindigkeit;Minimum machine travel feed rate;travelSpeed
+machine_max_acceleration_x;engine;Geschwindigkeiten;Maximale Beschleunigung X;Maximum machine acceleration X;acceleration
+machine_max_acceleration_y;engine;Geschwindigkeiten;Maximale Beschleunigung Y;Maximum machine acceleration Y;acceleration
+machine_max_acceleration_z;engine;Geschwindigkeiten;Maximale Beschleunigung Z;Maximum machine acceleration Z;acceleration
+machine_max_acceleration_e;engine;Geschwindigkeiten;Maximale Beschleunigung E;Maximum machine acceleration E;acceleration
+machine_max_acceleration_extruding;engine;Geschwindigkeiten;Maximale Maschinenbeschleunigung beim Drucken;Maximum machine acceleration during extrusion;acceleration
+machine_max_acceleration_retracting;engine;Geschwindigkeiten;Maximale Maschinenbeschleunigung beim Einzug;Maximum machine acceleration during retraction;acceleration
+machine_max_acceleration_travel;engine;Geschwindigkeiten;Maximale Maschinenbeschleunigung bei Leerfahrten;Maximum machine acceleration during travel;acceleration
+machine_max_jerk_x;engine;Geschwindigkeiten;Maximaler Ruck X;Maximum machine jerk X;corner
+machine_max_jerk_y;engine;Geschwindigkeiten;Maximaler Ruck Y;Maximum machine jerk Y;corner
+machine_max_jerk_z;engine;Geschwindigkeiten;Maximaler Ruck Z;Maximum machine jerk Z;corner
+machine_max_jerk_e;engine;Geschwindigkeiten;Maximaler Ruck E;Maximum machine jerk E;corner
+machine_max_junction_deviation;engine;Geschwindigkeiten;Junction Deviation;Junction deviation;corner
+gcode_flavor;engine;Drucker;Firmware und G-Code-Dialekt;Firmware and G-code flavor;none
+use_relative_e_distances;engine;Drucker;Relative Extrusion;Relative extrusion;none
+use_volumetric_e;engine;Drucker;Volumetrisches E;Volumetric E;none
+binary_gcode;engine;Drucker;Binärer G-Code;Binary G-code;none
+gcode_comments;engine;Drucker;Ausführliche G-Code-Kommentare;Verbose G-code comments;none
+gcode_label_objects;engine;Drucker;Objekte im G-Code kennzeichnen;Label objects in G-code;none
+remaining_times;engine;Drucker;Restzeit ausgeben;Emit remaining times;none
+z_offset;engine;Drucker;Z-Versatz der Druckkoordinaten;Z offset;zOffset
+output_filename_format;engine;Drucker;Ausgabedateiname;Output filename format;none
+thumbnails;engine;Drucker;Miniaturbilder;Thumbnails;none
+thumbnails_format;engine;Drucker;Miniaturbildformat;Thumbnail format;none
+bed_shape;engine;Drucker;Druckbettkontur;Bed shape;bedShape
+max_print_height;engine;Drucker;Maximale Druckhöhe;Maximum print height;buildVolume
+bed_custom_model;engine;Drucker;Benutzerdefiniertes Bettmodell;Custom bed model;none
+bed_custom_texture;engine;Drucker;Benutzerdefinierte Betttextur;Custom bed texture;none
+extruder_clearance_radius;engine;Drucker;Freiraumradius des Druckkopfs;Extruder clearance radius;clearance
+extruder_clearance_height;engine;Drucker;Freiraumhöhe des Druckkopfs;Extruder clearance height;clearance
+silent_mode;engine;Drucker;Leisemodus berücksichtigen;Silent mode;none
+stuck_filament_detection;engine;Drucker;Filamentstau-Erkennung;Stuck filament detection;none
+prefer_clockwise_movements;engine;Drucker;Uhrzeigersinn bevorzugen;Prefer clockwise movements;direction
+start_gcode;engine;Skripte;Drucker-Start-G-Code;Printer start G-code;none
+start_filament_gcode;engine;Skripte;Filament-Start-G-Code;Filament start G-code;none
+before_layer_gcode;engine;Skripte;G-Code vor Schichtwechsel;Before layer change G-code;none
+layer_gcode;engine;Skripte;G-Code nach Schichtwechsel;After layer change G-code;none
+toolchange_gcode;engine;Skripte;Werkzeugwechsel-G-Code;Tool-change G-code;none
+between_objects_gcode;engine;Skripte;G-Code zwischen Objekten;Between-objects G-code;none
+end_filament_gcode;engine;Skripte;Filament-End-G-Code;Filament end G-code;none
+end_gcode;engine;Skripte;Drucker-End-G-Code;Printer end G-code;none
+pause_print_gcode;engine;Skripte;Pause-G-Code;Pause G-code;none
+color_change_gcode;engine;Skripte;Farbwechsel-G-Code;Color-change G-code;none
+template_custom_gcode;engine;Skripte;Eigene G-Code-Vorlage;Custom G-code template;none
+post_process;engine;Skripte;Externe Nachbearbeitungsskripte;External post-processing scripts;none
+gcode_substitutions;engine;Skripte;G-Code-Ersetzungen;G-code substitutions;none
+filament_type;engine;Material;Filamenttyp;Filament type;none
+filament_vendor;engine;Material;Filamenthersteller;Filament vendor;none
+filament_colour;engine;Material;Filamentfarbe;Filament color;swatch
+filament_density;engine;Material;Materialdichte;Filament density;none
+filament_cost;engine;Material;Filamentkosten;Filament cost;none
+filament_spool_weight;engine;Material;Leergewicht der Filamentspule;Empty spool weight;none
+filament_soluble;engine;Material;Lösliches Material;Soluble filament;none
+filament_abrasive;engine;Material;Abrasives Material;Abrasive filament;none
+notes;engine;Fortgeschritten;Prozessnotizen;Process notes;none
+filament_notes;engine;Fortgeschritten;Filamentnotizen;Filament notes;none
+printer_notes;engine;Fortgeschritten;Druckernotizen;Printer notes;none
+printer_vendor;engine;Drucker;Druckerhersteller;Printer vendor;none
+printer_model;engine;Drucker;Druckermodell;Printer model;none
+printer_variant;engine;Drucker;Druckervariante;Printer variant;none
+default_print;engine;Drucker;Standard-Prozessprofil;Default print profile;none
+default_tool_print;engine;Drucker;Standard-Werkzeugprozess;Default tool print profile;none
+default_material;engine;Drucker;Standardmaterial;Default material;none
+xy_size_compensation;engine;Fortgeschritten;Maßausgleich XY;XY size compensation;xyComp
+elefant_foot_compensation;engine;Fortgeschritten;Elefantenfuß-Kompensation;Elephant foot compensation;elephant
+slicing_mode;engine;Fortgeschritten;Slicing-Modus;Slicing mode;sliceMode
+slice_closing_radius;engine;Fortgeschritten;Schließradius der Schnittkonturen;Slice closing radius;gapFill
+complete_objects;engine;Fortgeschritten;Objekte nacheinander drucken;Complete objects sequentially;clearance
+resolution;engine;Fortgeschritten;Slicing-Auflösung;Slicing resolution;resolution
+gcode_resolution;engine;Fortgeschritten;G-Code-Auflösung;G-code resolution;resolution
+arc_fitting;engine;Fortgeschritten;Kreisbögen G2/G3;Arc fitting G2/G3;arc
+avoid_crossing_perimeters;engine;Fortgeschritten;Wände bei Leerfahrten nicht queren;Avoid crossing perimeters;travelCross
+avoid_crossing_perimeters_max_detour;engine;Fortgeschritten;Maximaler Umweg;Maximum perimeter avoidance detour;travelCross
+avoid_crossing_curled_overhangs;engine;Fortgeschritten;Gewölbte Überhänge umfahren;Avoid curled overhangs;travelCross
+perimeter_generator;engine;Wände;Perimetergenerator;Perimeter generator;thinWall
+min_bead_width;engine;Wände;Minimale Linienbreite;Minimum bead width;width
+min_feature_size;engine;Wände;Kleinstes druckbares Detail;Minimum feature size;thinWall
+wall_transition_angle;engine;Wände;Wand-Übergangswinkel;Wall transition angle;thinWall
+wall_transition_length;engine;Wände;Wand-Übergangslänge;Wall transition length;thinWall
+wall_transition_filter_deviation;engine;Wände;Wand-Übergangsfilter;Wall transition filter deviation;thinWall
+wall_distribution_count;engine;Wände;Verteilung variabler Wandbreiten;Wall distribution count;thinWall
+custom_parameters_print;engine;Fortgeschritten;Freie Prozessparameter für Makros;Custom print macro parameters;none
+custom_parameters_printer;engine;Fortgeschritten;Freie Druckerparameter für Makros;Custom printer macro parameters;none
+custom_parameters_filament;engine;Fortgeschritten;Freie Filamentparameter für Makros;Custom filament macro parameters;none
+useProcess;support;Eigene Stützen;Werte aus dem Prozess übernehmen;Use process support settings;none
+detectSurfaces;support;Eigene Stützen;Überhangflächen erkennen;Detect overhang surfaces;overhang
+overhangAngle;support;Eigene Stützen;Überhangwinkel eigener Stützen;Own support overhang angle;overhang
+printableExtra;support;Eigene Stützen;Zusatzwinkel;Additional printable angle;overhang
+printableAuto;support;Eigene Stützen;Zusatzwinkel aus Prozess ableiten;Derive printable angle allowance;none
+minArea;support;Eigene Stützen;Minimale Überhangfläche;Minimum overhang area;area
+heatmap;support;Eigene Stützen;Überhang farbig anzeigen;Show overhang heatmap;none
+detectEdges;support;Eigene Stützen;Freie Unterkanten stützen;Support free lower edges;edge
+detectMinima;support;Eigene Stützen;Tiefste Punkte stützen;Support local minima;minima
+placement;support;Eigene Stützen;Platzierung eigener Stützen;Own support placement;supportPlacement
+minHeight;support;Eigene Stützen;Minimale Stützenhöhe;Minimum support height;supportHeight
+miniBelow;support;Eigene Stützen;Mini-Stütze bis Höhe;Mini support height threshold;supportHeight
+pillarArea;support;Eigene Stützen;Pfeiler ab Überhangfläche;Pillar area threshold;area
+boreMax;support;Eigene Stützen;Bohrungen frei bis Ø;Skip bores up to diameter;bore
+chamferMax;support;Eigene Stützen;Fasen frei bis Breite;Skip chamfers up to width;chamfer
+chamferTol;support;Eigene Stützen;Fasen steiler als;Chamfer angle tolerance;chamfer
+style;support;Eigene Stützen;Stützstil;Own support style;nativeStyle
+bodyWidth;support;Eigene Stützen;Astbreite;Branch width;branch
+branchAngle;support;Eigene Stützen;Astwinkel;Branch angle;treeAngle
+thicken;support;Eigene Stützen;Verdickung je Spitze;Branch thickening per tip;taper
+fanCount;support;Eigene Stützen;Spitzen je Fächer;Tips per fan;fanSupport
+contactWidth;support;Eigene Stützen;Kontaktbreite;Contact width;contactHead
+tipWidth;support;Eigene Stützen;Halsbreite;Neck width;tip
+tipHeight;support;Eigene Stützen;Spitzenhöhe;Tip height;tipHeight
+baseWidth;support;Eigene Stützen;Fußbreite;Base width;supportBase
+baseHeight;support;Eigene Stützen;Fußhöhe;Base height;supportBaseHeight
+spacing;support;Eigene Stützen;Stützen-Abstand;Support spacing;supportSpacing
+miniWidth;support;Eigene Stützen;Mini-Stützenbreite;Mini support width;supportMini
+build;support;Eigene Stützen;Pfeiler-Stil;Pillar construction style;supportStyle
+contactPattern;support;Eigene Stützen;Kontaktflächenmuster;Contact interface pattern;pattern
+contactLayers;support;Eigene Stützen;Kontaktlagen eigener Stützen;Contact layers of own supports;interface
+contactDensity;support;Eigene Stützen;Kontaktlagendichte;Contact interface density;density
+contactAngle;support;Eigene Stützen;Kontaktlagenwinkel;Contact interface angle;angle
+contactLoops;support;Eigene Stützen;Kontaktschleifen eigener Stützen;Own contact loops;interface
+contactSpeed;support;Eigene Stützen;Tempo der Kontaktlagen;Contact interface speed;supportSpeed
+contactZ;support;Eigene Stützen;Oberer Z-Abstand eigener Stützen;Own top contact Z gap;supportZ
+xyGap;support;Eigene Stützen;Seitlicher Abstand eigener Stützen;Own XY clearance;supportXY
+bodySpeed;support;Eigene Stützen;Tempo der Stützkörper;Support body speed;supportSpeed
+lineWidth;support;Eigene Stützen;Bahnbreite eigener Stützen;Own support line width;width
+bodyWalls;support;Eigene Stützen;Wände der Stützkörper;Support body wall count;branchWall
+bodyLikePrusa;support;Eigene Stützen;Füllung wie Prusa-Stützen;Use Prusa support infill and pattern;none
+bodyInfill;support;Eigene Stützen;Füllung der Stützkörper;Support body infill;density
+bodyPattern;support;Eigene Stützen;Füllmuster der Stützkörper;Support body infill pattern;pattern
+existing;support;Eigene Stützen;Vorhandene Stützen behandeln;Existing supports behavior;none
+optimizeGoal;support;Eigene Stützen;Automatische Optimierung;Automatic optimisation;none
+gussetReach;support;Eigene Stützen;Knotenblech bis Wand;Gusset up to wall distance;gusset
+fanArea;support;Eigene Stützen;Fächer bis Fläche;Fan up to area;fanArea
+repairFloating;support;Eigene Stützen;Schwebende Bahnen reparieren;Repair floating paths;none
+ui:tool;ui;Extruder;Extruder-Werkzeugkopfnummer;Extruder tool number;none

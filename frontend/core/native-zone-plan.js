@@ -1,4 +1,4 @@
-// Simpliy: compile S3D-like process zones to native Prusa 3.x height-range VolumeSettings.
+// Simpliy: compile process zones to native Prusa 3.x height-range VolumeSettings.
 // All planning is pure; never modify the workspace or Prusa's profiles.
 import {compileConfig, baseValues} from './engine-config.js';
 
@@ -21,6 +21,17 @@ export const POST_KEYS={temperature:'temperature',bed_temperature:'bedTemperatur
 // Beschleunigungen brauchen einen Wert im Hauptprozess: Nach der Zone muss darauf zurückgeschaltet werden können (0 = Firmware-Standard).
 const ACCELERATION=/_acceleration$/;
 const postNumber=v=>{const raw=Array.isArray(v)?v[0]:v;const n=numeric(raw?.value??raw);return Number.isFinite(n)?n:undefined};
+/** Kontakttempo in mm/s: absolut, als Anteil des Stützentempos, 0 = Stützentempo. */
+export function contactSpeed(config) {
+  const print=config?.configuration?.print_settings||{};
+  const first=v=>Array.isArray(v)?v[0]:v;
+  const read=v=>{const raw=v?.value??v;return numeric(typeof raw==='string'?raw.replace(/%\s*$/,''):raw)};
+  const support=read(first(print.support_material_speed)), entry=first(print.support_material_interface_speed), value=read(entry);
+  if (!finite(value)) return undefined;
+  const percent=entry?.is_percent===true||(typeof entry==='string'&&entry.trim().endsWith('%'));
+  const speed=percent?(finite(support)?support*value/100:undefined):value;
+  return speed===0?(finite(support)?support:undefined):speed;
+}
 const featureTools=['perimeter_extruder','infill_extruder','solid_infill_extruder'];
 // Global physical controls and object-level support parameters are not VolumeSettings.
 const notLocal = key => key==='first_layer_height' || key==='post_process' || key.startsWith('support_') || key.startsWith('raft_');
@@ -58,6 +69,7 @@ export function planNativeZones({base, byKey, models, layers, zones, heightOf, t
       if (original.some((r,i)=>i>0&&r.from<original[i-1].to-epsilon)) throw Error('Vorhandene Schichthöhenbereiche überlappen');
       const entries=[];
       const mainTool=Number(model.tool||main.process.tool||0);
+      const mainContact=contactSpeed(mainC.config);
       for (const id of [...new Set(model.zone_processes)]) {
         const z=zones.find(l=>l.process.id===id);
         if (!z) throw Error(`Zonen-Prozess ${id} fehlt oder hat keinen aktiven Höhenbereich`);
@@ -82,6 +94,9 @@ export function planNativeZones({base, byKey, models, layers, zones, heightOf, t
           } else if (POST_KEYS[key] && postNumber(b)!==undefined && (!ACCELERATION.test(key) || (postNumber(a)>0 && postNumber(b)>0))) postValues[POST_KEYS[key]]=postNumber(b);
           else unsupported.push(key);
         }
+        // Das Kontakttempo darf ein Anteil des Stützentempos sein: Die Nachbearbeitung braucht mm/s.
+        const contact=contactSpeed(zc.config);
+        if (contact!==undefined&&mainContact!==undefined&&Math.abs(contact-mainContact)>1e-9) postValues.supportInterfaceSpeed=contact; else delete postValues.supportInterfaceSpeed;
         // Nozzle diameter is represented in hardware configuration rather than print_settings.
         if (!equal(mainC.flat.nozzle_diameter,zc.flat.nozzle_diameter)) unsupported.push('nozzle_diameter');
         // Compare non-engine / ignored values too: a zone must never silently drop a setting.
@@ -126,6 +141,7 @@ export function planNativeZones({base, byKey, models, layers, zones, heightOf, t
       if (entries.some(e=>Object.keys(e.post).length)) {
         const base={};
         for (const [key,field] of Object.entries(POST_KEYS)) { const spec=byKey.get(key); const v=postNumber(valueOf(mainC.config,key,spec)); if (v!==undefined) base[field]=v; }
+        if (mainContact!==undefined) base.supportInterfaceSpeed=mainContact; else delete base.supportInterfaceSpeed;
         result.post.set(model.id,{base,baseTemperatures:(()=>{const t=mainC.config.configuration?.filament_settings?.temperature;return Array.isArray(t)?t.map(postNumber).filter(Number.isFinite):[]})(),
           zones:entries.filter(e=>Object.keys(e.post).length).map(e=>({from:e.from,to:e.to,name:e.zone,values:e.post}))});
       }

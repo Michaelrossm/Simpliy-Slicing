@@ -210,7 +210,9 @@ pub fn contact_head(ctx: &Context, tip: HeadInput) -> Option<Head> {
     let diagonal = size * 0.71;
     let mut top = vec![0usize; cells]; // Anzahl freier Schichten je Zelle
     let from = (start + 0.001).max(0.001);
-    let side = diagonal.max(env.xy_gap + size / 4.0);
+    // Prusa zieht die Bahn bis an den Blockrand, die Raupe ragt eine halbe Bahnbreite darüber hinaus. An Schrägen lag sie so
+    // seitlich auf der Bauteilschicht darüber (am G-Code nachgewiesen). Deshalb zählt die Raupenkante, nicht die Zellmitte.
+    let side = diagonal.max(env.xy_gap + size / 4.0).max(size / 2.0 + line_width / 2.0 - 0.05);
     for j in 0..n {
         for i in 0..n {
             let at = j * n + i;
@@ -490,7 +492,17 @@ pub fn resting_foot(ctx: &Context, foot: Point) -> Option<Vec<Block>> {
     let mut slabs = Vec::new();
     let mut z = lowest;
     while z < bottom - 1e-6 {
-        slabs.push(Slab { low: z, high: bottom.min(z + env.layer), mask: starts.iter().map(|v| *v <= z + 1e-6).collect() });
+        let high = bottom.min(z + env.layer);
+        let middle = (z + high) / 2.0;
+        // Auf Schrägen liegt eine Ecke der Zelle sonst in derselben Schicht im Teil, die Bahn verschmölze dort.
+        let mask = starts.iter().enumerate().map(|(at, v)| {
+            *v <= z + 1e-6 && {
+                // Die Füllung der Fußkörper ragt bis knapp eine halbe Bahn über den Quader hinaus.
+                let (px, py, half) = (x + raster.middle(at % n), y + raster.middle(at / n), size / 2.0 + env.line_width / 2.0 - 0.08);
+                [(-half, -half), (half, -half), (half, half), (-half, half)].iter().all(|&(a, b)| !field.inside(px + a, py + b, middle))
+            }
+        }).collect();
+        slabs.push(Slab { low: z, high, mask });
         z += env.layer;
     }
     Some(boxes_of(slabs, raster, x - wide, y - wide))

@@ -14,6 +14,18 @@ const field = (key, label, value, {type = 'text', unit = '', placeholder = '', a
 const select = (key, label, options, current) =>
   `<div class="form-field"><label for="wiz-${key}">${label}</label><select id="wiz-${key}" data-wiz="${key}">${options.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(current) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
 
+/** Standardmaterial und Temperaturen der gewählten eigenen Materialien. */
+function materialChecks({answers: a, checks = [], standard = '', materialItems = []}) {
+  const picked = a.materials || [];
+  if (!picked.length) return '';
+  const names = new Map(materialItems.map(m => [m.id, m.name]));
+  const temp = v => (Number.isFinite(v) ? v : '?'); // null und NaN: unbekannt
+  const rows = checks.map(c => `<tr><th>${esc(c.name)}</th><td>Düse ${temp(c.firstNozzle)} / ${temp(c.nozzle)} °C, Heizbett ${temp(c.firstBed)} / ${temp(c.bed)} °C${[...c.errors, ...c.warnings].map(t => `<br><span class="bad">${esc(t)}</span>`).join('')}</td></tr>`).join('');
+  return `<div class="form-field"><label for="wiz-defaultMaterial">Standardmaterial (wird sofort eingestellt)</label><select id="wiz-defaultMaterial" data-wiz="defaultMaterial">${picked.map(id => `<option value="${esc(id)}" ${id === standard ? 'selected' : ''}>${esc(names.get(id) || id)}</option>`).join('')}</select></div>
+    ${rows ? `<table class="wizard-summary">${rows}</table><p class="hint">Temperaturen: erste Schicht / weitere Schichten. Bitte mit der Angabe auf der Spule vergleichen.</p>` : ''}
+    ${picked.length > checks.length ? '<p class="hint">Materialien aus der Datenbank werden beim Anlegen geladen; ihre Temperaturen nennt die Abschlussmeldung.</p>' : ''}`;
+}
+
 /** Inhalt des Dialogs (ohne Rahmen). `model`: {step, answers, first, error, test}. */
 /** Startseite: drei Wege (neuen Drucker einrichten, vorhandene verwalten, Prusa-Engine). */
 function renderHub(model) {
@@ -21,7 +33,7 @@ function renderHub(model) {
   const tile = (action, title, text, extra = '') => `<button class="wizard-card wizard-tile" data-action="${action}"><b>${title}</b><div class="meta">${text}</div>${extra}</button>`;
   return `<p>${model.first ? 'Willkommen bei Simpliy Slicing. ' : ''}Was möchtest du tun?</p>
     <div class="wizard-cards wizard-hub">
-      ${tile('wizard-view" data-view="wizard', 'Drucker einrichten', 'Neuen Drucker aus dem Katalog (157 Modelle) oder von Hand anlegen: Bauraum, Düse, Verbindung.')}
+      ${tile('wizard-view" data-view="wizard', 'Drucker einrichten', `Neuen Drucker aus dem Katalog${model.catalog?.length ? ` (${model.catalog.length} Modelle)` : ''} oder von Hand anlegen: Bauraum, Düse, Verbindung.`)}
       ${tile('open-printers', 'Drucker verwalten und Materialien zuweisen', model.printerCount ? `${model.printerCount} vorhandene Drucker bearbeiten, löschen, Materialien freigeben.` : 'Noch keine eigenen Drucker. Hier lassen sich Drucker und ihre Materialien später verwalten.')}
       ${tile('wizard-view" data-view="engine', 'Prusa-Engine einrichten', engineOk ? 'Installiert. Version wechseln, neu installieren oder nach Updates suchen.' : '<b class="bad">Fehlt noch.</b> PrusaSlicer-Engine herunterladen und installieren.')}
       ${tile('open-filaments', 'Materialbibliothek verwalten', 'Materialien ansehen, importieren und exportieren.')}
@@ -68,6 +80,7 @@ export function renderWizard(model) {
     const chosen = new Set(a.materials || []);
     body = `<p>Welche Materialien soll dieser Drucker anbieten? Deine eigenen Materialien und die Materialdatenbank (CR-3D, Prusa) stehen zur Auswahl. Herstellerprofile werden für diesen Drucker übernommen; deine Materialbibliothek bleibt unverändert.</p>
       <p class="hint">${chosen.size ? `${chosen.size} gewählt.` : 'Nichts gewählt: Der Drucker bietet zunächst keine Materialien an (später unter „Drucker verwalten“ oder über die Materialdatenbank).'}</p>
+      ${materialChecks(model)}
       ${renderMaterialPicker({items: model.materialItems || [], selected: chosen, query: model.matQuery, maker: model.matMaker || '', loading: model.dbLoading, names: WIZ_NAMES})}`;
   } else if (step === 4) {
     body = `<p>Mit einer Verbindung kann Simpliy G-Code direkt zum Drucker senden. Das ist optional und lässt sich später ergänzen.</p>
@@ -84,11 +97,11 @@ export function renderWizard(model) {
       ${(a.compat?.disabled || []).length ? `<tr><th>Abgeschaltet</th><td>${esc(a.compat.disabled.join(', '))}: von Simpliy nicht unterstützt, im Skript deaktiviert (ein Dateiname kann sie nicht einschalten)</td></tr>` : ''}
       <tr><th>Herstellerskripte</th><td>${Object.values(a.scripts || {}).some(Boolean) ? `${Object.values(a.scripts).filter(Boolean).length} Skripte (Start, Ende, Schicht …) in die Schreibweise der Prusa-Engine übertragen` : 'keine'}</td></tr>
       ${Object.keys(a.process || {}).length ? `<tr><th>Rückzug/Hub</th><td>${Object.keys(a.process).length} Vorgaben des Herstellers werden auf den aktiven Prozess gelegt</td></tr>` : ''}
-      <tr><th>Materialien</th><td>${(a.materials || []).length ? `${a.materials.length} freigegeben` : 'alle'}</td></tr>
+      <tr><th>Materialien</th><td>${(a.materials || []).length ? `${a.materials.length} freigegeben` : 'keine'}</td></tr>
       <tr><th>Verbindung</th><td>${a.connect ? esc(a.address) : 'später'}</td></tr></table>
       ${a.compat?.level === 'eingeschraenkt' ? `<div class="note-banner" role="alert"><b>Nur eingeschränkt übernommen:</b><ul>${(a.compat.notes || []).concat(a.catalogNotes || []).map(n => `<li>${esc(n)}</li>`).join('')}</ul>
         <label class="check"><input type="checkbox" data-wiz="ackLimited" ${a.ackLimited ? 'checked' : ''}> Ich habe das gelesen und lege den Drucker trotzdem an.</label></div>` : (a.compat ? '<p class="hint">Alle Skripte des Herstellers wurden übernommen.</p>' : '')}
-      <p class="hint">Der Drucker wird sofort aktiv. Schichthöhen und Materialien findest du danach im Prozess.${Object.keys(a.params || {}).length ? ' Start- und Endcode des Herstellers sind nicht enthalten (sie nutzen fremde Variablen); bei Bedarf unter „Drucker verwalten“ eintragen.' : ''}</p>`;
+      <p class="hint">Der Drucker wird sofort aktiv. Schichthöhen und Materialien findest du danach im Prozess.${Object.keys(a.params || {}).length && !a.scripts?.start_gcode ? ' Start- und Endcode des Herstellers sind nicht enthalten (sie nutzen fremde Variablen); bei Bedarf unter „Drucker verwalten“ eintragen.' : ''}</p>`;
   }
   return `${dots}${body}${error ? `<p class="bad" role="alert">${esc(error)}</p>` : ''}`;
 }

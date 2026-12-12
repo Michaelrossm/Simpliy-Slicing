@@ -127,6 +127,7 @@ pub fn from_ascii(text: &str) -> Vec<u8> {
 
 pub struct Block {
     pub kind: u16,
+    pub start: usize,
     pub end: usize,
 }
 
@@ -167,30 +168,40 @@ pub fn blocks(data: &[u8]) -> Result<(bool, Vec<Block>), String> {
         if crc && crc32fast::hash(&data[start..body]) != u32_at(data, body)? {
             return Err(format!("bgcode-Prüfsumme falsch (Block bei {start})"));
         }
-        list.push(Block { kind, end });
+        list.push(Block { kind, start, end });
         at = end;
     }
     Ok((crc, list))
 }
 
-/// G-Code-Text aus einer bgcode-Datei zurücklesen (unkomprimierte Blöcke, wie `from_ascii` sie schreibt). Prüft dabei alle Blöcke.
-#[allow(dead_code)]
+/// G-Code-Text aus einer bgcode-Datei zurücklesen. Prüft alle Blöcke (Prüfsummen) und liest unkomprimierte wie komprimierte Blöcke
+/// (Deflate, Heatshrink 11/4 und 12/4) mit ASCII-, MeatPack- und MeatPackComments-Kodierung (Referenz: libbgcode, siehe `bgcode_decode.rs`).
+/// Unbekannte Kompression oder Kodierung wird gemeldet; die Größe jedes entpackten Blocks wird gegen die Angabe im Block geprüft.
 pub fn gcode_text(data: &[u8]) -> Result<String, String> {
-    let (crc, list) = blocks(data)?;
+    let (_crc, list) = blocks(data)?;
     let mut out = Vec::new();
-    let mut start = 10;
     for block in &list {
-        let kind = block.kind;
+        if block.kind != GCODE {
+            continue;
+        }
+        let start = block.start;
         let compression = u16_at(data, start + 2)?;
         let size = u32_at(data, start + 4)? as usize;
-        if kind == GCODE {
-            if compression != 0 {
-                return Err("Komprimierte G-Code-Blöcke werden hier nicht gelesen.".into());
-            }
-            out.extend_from_slice(&data[start + 8 + 2..start + 8 + 2 + size]);
+        let (header, stored) = if compression == 0 { (8, size) } else { (12, u32_at(data, start + 8)? as usize) };
+        let encoding = u16_at(data, start + header)?;
+        let payload = data.get(start + header + 2..start + header + 2 + stored).ok_or("bgcode-Block unvollständig")?;
+        let raw: Vec<u8> = match compression {
+            0 => payload.to_vec(),
+            1 => crate::bgcode_decode::inflate(payload, size)?,
+            2 => crate::bgcode_decode::heatshrink(payload, 11, 4, size)?,
+            3 => crate::bgcode_decode::heatshrink(payload, 12, 4, size)?,
+            other => return Err(format!("bgcode: unbekannte Kompression {other}")),
+        };
+        match encoding {
+            0 => out.extend_from_slice(&raw),
+            1 | 2 => out.extend_from_slice(&crate::bgcode_decode::meatpack(&raw)),
+            other => return Err(format!("bgcode: unbekannte Kodierung {other}")),
         }
-        let _ = crc;
-        start = block.end;
     }
     String::from_utf8(out).map_err(|e| e.to_string())
 }
@@ -279,6 +290,67 @@ mod tests {
         // Grosse Dateien: mehrere G-Code-Bloecke, an Zeilenenden getrennt.
         let many = from_ascii(&format!("G1 X1 Y1{nl}").repeat(20000));
         assert!(blocks(&many).unwrap().1.iter().filter(|b| b.kind == 1).count() > 1);
+    }
+
+    /// Echte, von PrusaSlicer (2.9-alpha, mit Heatshrink und MeatPackComments) geschriebene Datei aus den Testdaten von PrusaSlicer.
+    #[test]
+    fn real_prusaslicer_file_with_compressed_meatpack_blocks_is_read() {
+        let data = include_bytes!("../../tests/fixtures/prusa-test_colors.bgcode");
+        let text = gcode_text(data).expect("echte bgcode-Datei lesbar");
+        assert!(text.contains(";LAYER_CHANGE") && text.contains("
+G1 X") && text.contains("M104"), "{}", &text[..text.len().min(400)]);
+        let preview = crate::gcode::parse(&text, |_| {}).expect("Vorschau aus dekodiertem Text");
+        assert!(preview.layers.len() > 5 && preview.count() > 1000, "{} Schichten, {} Wege", preview.layers.len(), preview.count());
+        // Zeilen sind vollständig lesbar: keine NUL- oder Steuerzeichen, jede G-Code-Zeile beginnt mit einem Befehl oder Kommentar
+        assert!(!text.contains(' '));
+        let bad = text.lines().filter(|l| !l.is_empty()).filter(|l| !(l.starts_with(';') || l.starts_with('G') || l.starts_with('M') || l.starts_with('T') || l.starts_with('S') || l.starts_with('O') || l.chars().next().is_some_and(|c| c.is_ascii_uppercase()))).count();
+        assert_eq!(bad, 0, "unlesbare Zeilen");
+    }
+
+    /// Fester Vergleich mit der Referenz: Die Ausgabe der Originalbibliothek libbgcode (Commit 167c8e19…, wie in PrusaSlicer 3.0) für diese Datei
+    /// hat 2850762 Bytes und die CRC32-Prüfsumme 7fd12356 (SHA-256 c477e3f06dc7429f924274302ac3c9b5bff6b76886b08fc24a8696b04aed02f8).
+    #[test]
+    fn decoded_text_is_byte_identical_to_the_libbgcode_reference() {
+        let data = include_bytes!("../../tests/fixtures/prusa-test_colors.bgcode");
+        let text = gcode_text(data).unwrap();
+        assert_eq!(text.len(), 2_850_762);
+        assert_eq!(crc32fast::hash(text.as_bytes()), 0x7fd1_2356, "CRC32 der Referenzausgabe");
+    }
+
+    /// Alle zwölf Kombinationen aus Kompression (keine, Deflate, Heatshrink 11/4, Heatshrink 12/4) und Kodierung (ASCII, MeatPack, MeatPackComments):
+    /// Die Dateien wurden mit der Originalbibliothek libbgcode geschrieben; Länge und CRC32 der dekodierten Texte stammen von deren Dekoder (tests/fixtures/bgcode/referenz.json).
+    #[test]
+    fn all_compression_and_encoding_modes_match_the_libbgcode_reference() {
+        let reference: serde_json::Value = serde_json::from_str(include_str!("../../tests/fixtures/bgcode/referenz.json")).unwrap();
+        let files: [(&str, &[u8]); 12] = [
+            ("0_0", include_bytes!("../../tests/fixtures/bgcode/probe_0_0.bgcode")),
+            ("0_1", include_bytes!("../../tests/fixtures/bgcode/probe_0_1.bgcode")),
+            ("0_2", include_bytes!("../../tests/fixtures/bgcode/probe_0_2.bgcode")),
+            ("1_0", include_bytes!("../../tests/fixtures/bgcode/probe_1_0.bgcode")),
+            ("1_1", include_bytes!("../../tests/fixtures/bgcode/probe_1_1.bgcode")),
+            ("1_2", include_bytes!("../../tests/fixtures/bgcode/probe_1_2.bgcode")),
+            ("2_0", include_bytes!("../../tests/fixtures/bgcode/probe_2_0.bgcode")),
+            ("2_1", include_bytes!("../../tests/fixtures/bgcode/probe_2_1.bgcode")),
+            ("2_2", include_bytes!("../../tests/fixtures/bgcode/probe_2_2.bgcode")),
+            ("3_0", include_bytes!("../../tests/fixtures/bgcode/probe_3_0.bgcode")),
+            ("3_1", include_bytes!("../../tests/fixtures/bgcode/probe_3_1.bgcode")),
+            ("3_2", include_bytes!("../../tests/fixtures/bgcode/probe_3_2.bgcode")),
+        ];
+        for (mode, data) in files {
+            let text = gcode_text(data).unwrap_or_else(|e| panic!("Modus {mode}: {e}"));
+            let want = &reference["dateien"][mode];
+            assert_eq!(text.len() as u64, want["length"].as_u64().unwrap(), "Länge im Modus {mode}");
+            assert_eq!(u64::from(crc32fast::hash(text.as_bytes())), want["crc32"].as_u64().unwrap(), "CRC32 im Modus {mode}");
+        }
+    }
+
+    /// Hilfswerkzeug (kein Test): SIMPLIY_BGCODE_IN=<Datei.bgcode> SIMPLIY_BGCODE_OUT=<Ausgabe.gcode> cargo test bgcode_dump -- --ignored
+    #[test]
+    #[ignore]
+    fn bgcode_dump() {
+        let input = std::env::var("SIMPLIY_BGCODE_IN").expect("SIMPLIY_BGCODE_IN");
+        let text = gcode_text(&std::fs::read(input).unwrap()).unwrap();
+        std::fs::write(std::env::var("SIMPLIY_BGCODE_OUT").expect("SIMPLIY_BGCODE_OUT"), text).unwrap();
     }
 
     #[test]

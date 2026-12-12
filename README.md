@@ -4,9 +4,9 @@
 
 **Modelle vorbereiten, Stützen gestalten und Druckbahnen kontrollieren – in einer Windows-Anwendung.** Simpliy Slicing kombiniert eine eigene Oberfläche mit der separat installierten Slicing-Engine von PrusaSlicer. Das Projekt befindet sich in einer frühen Alpha-Phase.
 
-[**Windows-Alpha herunterladen**](../../releases/tag/v0.0.0-alpha.1) · [Alle Releases](../../releases) · [Bedienungsanleitung](ANLEITUNG.md) · [Ersteinrichtung mit Bildern](ersteinrichtung/) · [Fehler melden](../../issues)
+[**Windows-Alpha herunterladen**](../../releases/tag/v0.0.2-alpha.1) · [Release Notes](docs/RELEASE-0.0.2-alpha.1.md) · [Alle Releases](../../releases) · [Bedienungsanleitung](ANLEITUNG.md) · [Ersteinrichtung mit Bildern](ersteinrichtung/) · [Fehler melden](../../issues)
 
-**Quellcode Alpha 1:** [Simpliy-Quellcode herunterladen](../../releases/download/v0.0.0-alpha.1/Simpliy-Slicing-0.0.0-alpha.1-Source.zip) · [Öffentlicher Alpha-1-Quellstand](../../tree/alpha1-source-snapshot/alpha1-source). [MPL-2.0-Quelltexte](../../releases/download/v0.0.0-alpha.1/Simpliy-Slicing-0.0.0-alpha.1-MPL-Sources.zip) · [Lizenzhinweise](OPEN-SOURCE-QUELLCODE.md). Die eigenen Simpliy-Komponenten bleiben unter den im Archiv dokumentierten Bedingungen lizenziert; die Quellenveröffentlichung ist keine pauschale Open-Source-Freigabe.
+**Quellcode:** Dieses Repository enthält den vollständigen Quellcode (AGPL-3.0-or-later, siehe [LICENSE](LICENSE) und [legal/](legal/)). Bauanleitung: [docs/BAUEN.md](docs/BAUEN.md). Zu jedem Release gehört ein Quellcodearchiv mit Prüfsumme.
 
 ![G-Code-Vorschau mit Modell und Stützen](bilder/vorschau.png)
 
@@ -57,7 +57,7 @@ G-Code wird nach der Vorbereitung ausdrücklich gespeichert oder an einen entspr
 ## Download und Start
 
 1. Unter [Releases](../../releases) das ZIP für Windows herunterladen und vollständig entpacken.
-2. **Microsoft Edge WebView2 Runtime** und eine kompatible PrusaSlicer-Version installieren. Getestet wurde die Engine **3.0.0-alpha14**; PrusaSlicer ist nicht im Paket enthalten und kann vom [offiziellen Projekt](https://github.com/prusa3d/PrusaSlicer/releases) bezogen werden.
+2. **Microsoft Edge WebView2 Runtime** und eine kompatible PrusaSlicer-Version installieren. Für den Entwicklungsstand geprüft ist die Engine **3.0.0-alpha15** (veröffentlichte Alpha 1: alpha14); PrusaSlicer ist nicht im Paket enthalten und kann vom [offiziellen Projekt](https://github.com/prusa3d/PrusaSlicer/releases) bezogen werden.
 3. `simpliy-slicing.exe` starten. Falls erforderlich, den Pfad zur installierten Engine im Programm auswählen.
 4. Drucker- und Materialprofil prüfen, Modell importieren, Stützen einstellen und slicen.
 5. Schichten, Kontaktstellen und Druckparameter prüfen; danach G-Code speichern oder hochladen.
@@ -70,4 +70,20 @@ Simpliy Slicing ist ein eigenständiges Projekt und kein offizielles Produkt von
 
 ## Feedback und Quellcode
 
-Fehler und Verbesserungsvorschläge sind unter [Issues](../../issues) willkommen. Bitte Version, Schritte zur Reproduktion und gegebenenfalls geeignete Bilder angeben; keine Zugangsdaten oder privaten Druckerinformationen veröffentlichen. Der zur veröffentlichten Alpha 1 gehörende [Quellcode ist als ZIP erhältlich](../../releases/download/v0.0.0-alpha.1/Simpliy-Slicing-0.0.0-alpha.1-Source.zip); die laufende Entwicklung erfolgt weiterhin im privaten Repository. Die [Herkunfts- und Lizenzhinweise](../../tree/alpha1-source-snapshot/alpha1-source) im Quellcodearchiv einschließlich offener Prüfpunkte sind zu beachten. Hinweise zu Drittanbieterkomponenten liegen dem Release bei.
+Fehler und Verbesserungsvorschläge sind unter [Issues](../../issues) willkommen. Bitte Version, Schritte zur Reproduktion und gegebenenfalls geeignete Bilder angeben; keine Zugangsdaten oder privaten Druckerinformationen veröffentlichen. Herkunfts- und Lizenzhinweise einschließlich offener Prüfpunkte stehen in [legal/THIRD-PARTY-NOTICES.md](legal/THIRD-PARTY-NOTICES.md).
+
+## Aus dem Quellcode bauen
+
+`npm ci`, dann `npx tauri build --no-bundle`. Voraussetzungen, Tests und Release-Prüfung: [docs/BAUEN.md](docs/BAUEN.md). Aufbau und Engine-Anbindung: [docs/ENTWICKLER-LEITFADEN.md](docs/ENTWICKLER-LEITFADEN.md). Stand und Grenzen: [docs/ENTWICKLUNGSUEBERSICHT.md](docs/ENTWICKLUNGSUEBERSICHT.md).
+
+## Profile importieren
+
+Beim ersten Start legt die Einrichtung Drucker, Düse und Material an (Druckerkatalog). Im Prozessdialog lädt „Profil importieren…“ Simpliy-Profile (`.simpliyprofile`) und „Konfiguration / G-Code laden…“ vorhandene PrusaSlicer-Konfigurationen. Prusa-Originalprofile werden nicht verändert.
+
+## Experimentell
+
+Automatische Knotenblech- und Fächerauswahl (standardmäßig aus, bis Probedrucke vorliegen), benutzerdefinierte Zonen und die Düsen-Richtwerte für Drucker ohne Herstellerwerte.
+
+## Lizenz
+
+Simpliy Slicing ist freie Software unter [AGPL-3.0-or-later](LICENSE). Ältere Veröffentlichungen behalten die ihnen beigelegten Hinweise.

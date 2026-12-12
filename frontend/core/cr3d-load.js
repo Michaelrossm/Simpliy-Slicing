@@ -32,7 +32,7 @@ export function loadMaterials({state, materials, printerIds, byKey, pick, explic
       const nozzle = nozzleOf(printer);
       const pressure = source.pressureByNozzle?.[String(nozzle)] ?? source.pressureByNozzle?.[nozzle.toFixed(1)];
       if (pressure !== undefined) Object.assign(settings, {pressure_advance: 'enabled', pressure_advance_value: pressure});
-      printer.material_profiles.push({id: source.id, name: source.name, manufacturer: source.manufacturer, type: source.type, colour: source.colour, colors: structuredClone(source.colors || []), source_kind: 'manufacturer', settings});
+      printer.material_profiles.push({id: source.id, name: source.name, manufacturer: source.manufacturer, type: source.type, colour: source.colour, colors: structuredClone(source.colors || []), source_kind: 'manufacturer', settings, ...(source.vendor ? {vars: {...source.vendor.values, ...(source.vendor.byPrinter?.[printer.variant] || {}), ...(nozzle !== 0.4 ? source.vendor.byPrinter?.[`${printer.variant} ${nozzle}`] || {} : {})}, vendor_source: source.vendor.source} : {})});
       added.push(source.id);
       resolved.push(source.id);
     }

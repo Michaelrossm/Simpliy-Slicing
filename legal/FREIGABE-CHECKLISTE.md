@@ -1,3 +1,6 @@
+> **Überholt seit 5. Dezember 2026:** Simpliy steht unter AGPL-3.0-or-later (siehe `LICENSE`). Die Punkte zu proprietären Komponenten und zum Weiterverkaufsverbot entfallen.
+> Vor einer Veröffentlichung offen: zugehörigen Quellcode zum Build mitveröffentlichen; Drittanbieterliste zum Build neu erzeugen; Weitergaberecht der Herstellerprofile bestätigen (CR-3D: geklärt, 2026-12-11).
+
 # Simpliy Slicer – Checkliste vor öffentlicher Veröffentlichung
 
 **Lizenzgeber eigener proprietärer Komponenten: Michael Roßmann**  

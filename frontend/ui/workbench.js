@@ -109,7 +109,7 @@ const PANELS = {
 
   move({position}) {
     return box('Position der Mitte', axes('position', position, 'mm'))
-      + `<p class="d-note">Alle XYZ-Werte beziehen sich auf das Druckbett (wie bei Simplify3D). Das Modell kann auch direkt gezogen werden; Z=0 ist die Bettoberfläche.</p>`
+      + `<p class="d-note">Alle XYZ-Werte beziehen sich auf das Druckbett. Das Modell kann auch direkt gezogen werden; Z=0 ist die Bettoberfläche.</p>`
       + `<div class="stack"><button data-action="center-model">Auf Bett zentrieren</button>`
       + `<button data-action="arrange-models">Alle anordnen</button></div>`;
   },
@@ -183,6 +183,13 @@ const PANELS = {
     const list = (model.volumes || []).map((volume, i) => {
       if (volume.shape === 'text') return '';
       const at = `data-index="${i}"`;
+      if (volume.shape === 'mesh') return `<section class="d-group">
+        <h4>${esc(volume.name)}<button class="undo" data-action="remove-volume" ${at}>×</button></h4>
+        <div class="d-box">
+          <div class="d-row"><label>Typ</label><select data-volume="kind" ${at}>${Object.entries({...VOLUME_KINDS, ModelPart: 'Zusätzliches Teil'}).map(([k, v]) => option(k, v, k === volume.kind)).join('')}</select><span></span></div>
+          ${volume.kind === 'ParameterModifier' ? settingPairs('volume', i, volume.settings, VOLUME_KEYS, byKey) : ''}
+          <button class="full" data-action="restore-volume" ${at}>Wieder eigenes Modell</button>
+        </div></section>`;
       return `<section class="d-group">
         <h4>${esc(VOLUME_KINDS[volume.kind])}<button class="undo" data-action="remove-volume" ${at}>×</button></h4>
         <div class="d-box">
@@ -270,15 +277,18 @@ export function renderDock(tool, ctx) {
     + `<div class="dock-scroll" data-keep-scroll="dock:${esc(tool)}">${body}</div>`;
 }
 
-const RAIL_LABELS={supports:'St\u00fctzen',section:'Querschn.',select:'Wahl',move:'Position',scale:'Gr\u00f6\u00dfe',rotate:'Drehen',flat:'Ablegen',paint:'Bemalen',volumes:'Modifier',layers:'Schicht',cut:'Schnitt',text:'Text',measure:'Messen',repair:'Reparatur',object:'Parameter',machine:'Drucker',view:'Ansicht'};
+const RAIL_LABELS={supports:'St\u00fctzen',section:'Querschn.',select:'Wahl',move:'Position',scale:'Gr\u00f6\u00dfe',rotate:'Drehen',flat:'Ablegen',paint:'Bemalen',volumes:'Modifier',layers:'Schicht',cut:'Schnitt',text:'Text',measure:'Messen',repair:'Netz',object:'Werte',machine:'Drucker',view:'Ansicht'};
+// Diese Werkzeuge liegen in der unteren Schnellleiste; die rechte Leiste zeigt sie nicht noch einmal.
+const QUICK_TOOLS=['select','move','scale','rotate','flat','paint','cut','section','supports'];
 export function renderRail(active, open) {
   // Ansichten gibt es nur noch oben als Textleiste.
-  return TOOLS.filter(([key])=>key!=='view').map(([key,name,svg])=>`<button class="rail-icon ${open&&key===active?'active':''}" data-action="select-tool" data-tool="${key}" title="${esc(name)}" aria-label="${esc(name)}" aria-pressed="${open&&key===active}">${svg}<span class="rail-label">${esc(RAIL_LABELS[key]||name)}</span></button>`).join('');
+  return TOOLS.filter(([key])=>key!=='view'&&!QUICK_TOOLS.includes(key)).map(([key,name,svg])=>`<button class="rail-icon ${open&&key===active?'active':''}" data-action="select-tool" data-tool="${key}" title="${esc(name)}" aria-label="${esc(name)}" aria-pressed="${open&&key===active}">${svg}<span class="rail-label">${esc(RAIL_LABELS[key]||name)}</span></button>`).join('');
 }
 
+const QUICK_LABELS={select:'Wählen',move:'Verschieben',scale:'Größe',rotate:'Drehen',flat:'Ablegen',paint:'Bemalen',cut:'Schneiden',section:'Querschnitt',supports:'Stützen'};
 export function renderQuickbar(active,open,preview,supportMode='none'){
   const byKey=new Map(TOOLS.map(([key,name,svg])=>[key,{name,svg}]));
-  const tool=(key)=>{const item=byKey.get(key),disabled=preview&&!['section','view'].includes(key);return `<button class="quick-tool ${open&&active===key?'active':''}" data-action="select-tool" data-tool="${key}" title="${esc(item.name)}" aria-label="${esc(item.name)}" ${disabled?'disabled':''}>${item.svg}</button>`};
+  const tool=(key)=>{const item=byKey.get(key),disabled=preview&&!['section','view'].includes(key);return `<button class="quick-tool ${open&&active===key?'active':''}" data-action="select-tool" data-tool="${key}" title="${esc(item.name)}" aria-label="${esc(item.name)}" ${disabled?'disabled':''}>${item.svg}<span class="quick-label">${esc(QUICK_LABELS[key]||item.name)}</span></button>`};
   const mirror=['X','Y','Z'].map((axis,i)=>`<button class="quick-axis" data-action="mirror-model" data-axis="${i}" title="An ${axis} spiegeln" ${preview?'disabled':''}>${axis}&#8596;</button>`).join('');
   return `<nav class="quickbar" aria-label="Schnellwerkzeuge">${['select','move','scale','rotate','flat'].map(tool).join('')}<span class="quick-sep"></span>${mirror}<span class="quick-sep"></span>${['paint','cut','section','supports'].map(tool).join('')}<button class="quick-support ${open&&active==='supports'&&supportMode==='add'?'active':''}" data-action="support-add" title="Gerade Stütze setzen" ${preview?'disabled':''}>+ Stütze</button><button class="quick-support ${open&&active==='supports'&&supportMode==='remove'?'active':''}" data-action="support-remove" title="Gerade Stütze entfernen" ${preview?'disabled':''}>− Stütze</button><span class="quick-sep"></span><button data-action="camera" data-view="bottom" title="Unterseite anzeigen">Unten</button><button data-action="camera" data-view="fit" title="Ansicht einpassen">Einpassen</button></nav>`;
 }
@@ -293,6 +303,7 @@ function modelBadges(model, processes = []) {
   if (texts) marks.push('Text');
   if (bodies) marks.push(`${bodies} Körper`);
   if (model.original_path) marks.push('repariert');
+  if (model.group) marks.push('gruppiert');
   if (model.tool) marks.push(`T${model.tool - 1}`);
   if (model.ranges?.length) marks.push('var. Schicht');
   const straight=(model.straightSupports?.automatic?.length||0)+(model.straightSupports?.manual?.length||0);
@@ -301,21 +312,36 @@ function modelBadges(model, processes = []) {
   return marks.join(', ');
 }
 
-export function renderSidebar({models, assignment = '', usage = new Map(), selected, meshErrors, processes, activeProcess, slicing, collapsed}) {
+/**
+ * Prozesse nach Drucker getrennt: je Drucker eine Gruppe, Prozesse ohne vorhandenen Drucker zuletzt („bitte zuordnen“).
+ * Bei nur einer Gruppe und ohne verwaiste Prozesse bleibt die Liste ohne Überschriften.
+ */
+export function processGroups(processes, printers = []) {
+  const known = new Set(printers.map(p => p.id));
+  const groups = printers.map(p => ({title: p.name, items: processes.filter(x => x.printer_id === p.id)})).filter(g => g.items.length);
+  const orphans = processes.filter(x => !known.has(x.printer_id));
+  if (orphans.length) groups.push({title: 'Ohne Drucker – bitte zuordnen', items: orphans, orphan: true});
+  if (groups.length < 2 && !orphans.length) return [{title: null, items: processes}];
+  return groups;
+}
+
+export function renderSidebar({models, assignment = '', usage = new Map(), selected, markedModels = [selected], markedProcesses, meshErrors, processes, activeProcess, slicing, collapsed, printers = []}) {
   const modelRows = models.map(model => {
     const problem = meshErrors.get(model.path) || (model.path ? '' : 'Datei neu importieren');
-    return `<div class="list-row ${model.id === selected ? 'selected' : ''}" data-action="pick-model" data-id="${esc(model.id)}" title="${esc(problem || model.path)}">
+    return `<div class="list-row ${markedModels.includes(model.id) ? 'selected' : ''}" data-action="pick-model" data-id="${esc(model.id)}" title="${esc(problem || model.path)}">
       <input type="checkbox" data-model-enabled="${esc(model.id)}" ${model.enabled === false ? '' : 'checked'} title="Mitdrucken">
-      <span class="truncate grow">${esc(model.name)}<small class="${problem ? 'bad' : ''}">${esc(problem || modelBadges(model, processes))}</small></span></div>`;
+      <span class="order-no" title="Position in der Druckreihenfolge (beim sequentiellen Druck druckt die Engine in dieser Reihenfolge)">${esc(String(models.indexOf(model) + 1))}</span><span class="truncate grow">${esc(model.name)}<small class="${problem ? 'bad' : ''}">${esc(problem || modelBadges(model, processes))}</small></span></div>`;
   }).join('');
-  const processRows = processes.map(proc =>
-    `<div class="list-row ${proc.id === activeProcess ? 'selected' : ''}" data-action="pick-process" data-edit="process" data-id="${esc(proc.id)}" title="Doppelklick: Einstellungen"><span class="truncate grow">${esc(proc.name)}</span>${usage.has(proc.id) ? `<small>${usage.get(proc.id)}</small>` : ''}</div>`).join('');
+  const processRow = proc =>
+    `<div class="list-row ${(markedProcesses || [activeProcess]).includes(proc.id) ? 'selected' : ''}" data-action="pick-process" data-edit="process" data-id="${esc(proc.id)}" title="Doppelklick: Einstellungen"><span class="truncate grow">${esc(proc.name)}</span>${usage.has(proc.id) ? `<small>${usage.get(proc.id)}</small>` : ''}</div>`;
+  const processRows = processGroups(processes, printers).map(g => (g.title === null ? '' : `<div class="list-group ${g.orphan ? 'bad' : ''}" title="${g.orphan ? 'Diese Prozesse haben keinen Drucker. Im Prozessdialog unter „Drucker“ zuordnen.' : ''}">${esc(g.title)}</div>`) + g.items.map(processRow).join('')).join('');
 
   return `<aside class="sidebar ${collapsed ? 'collapsed' : ''}">
     <div class="left-group">
       <div class="left-title">Modelle</div>
       <div class="left-items" data-keep-scroll="models">${modelRows || '<div class="mini-empty">Kein Modell geladen</div>'}</div>
       <div class="button-row"><button data-action="model-upload">Importieren</button><button data-action="delete-model">Entfernen</button></div>
+      <div class="button-row"><button data-action="model-order-up" title="Früher drucken (Reihenfolge beim sequentiellen Druck)">▲ Früher</button><button data-action="model-order-down" title="Später drucken (Reihenfolge beim sequentiellen Druck)">▼ Später</button></div>
       <button class="full" data-action="arrange-models">Zentrieren und anordnen</button>
       <button class="full" data-action="auto-orient" title="Dreht das ausgewählte Modell so, dass möglichst wenig Überhang entsteht">Beste Lage (automatisch)</button>
       ${assignment}
@@ -330,7 +356,7 @@ export function renderSidebar({models, assignment = '', usage = new Map(), selec
   </aside>`;
 }
 
-const ROLE_NAMES = {
+export const ROLE_NAMES = {
   'Perimeter': 'Innenwand', 'External perimeter': 'Außenwand', 'Overhang perimeter': 'Überhang',
   'Internal infill': 'Füllung', 'Solid infill': 'Massiv', 'Top solid infill': 'Oberseite',
   'Bridge infill': 'Brücke', 'Gap fill': 'Lücke', 'Ironing': 'Bügeln', 'Skirt/Brim': 'Skirt/Brim',

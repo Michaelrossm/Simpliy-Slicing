@@ -42,7 +42,7 @@ test('Katalog-Zusammenführung: Prusa 3.0 hat Vorrang, 2.9 liefert nur Neues und
 test('CR-3D-Materialien: nur bekannte Felder, richtige Typen, Druckvorsteuerung je Düse', () => {
   assert.ok(MATERIALS.length >= 25);
   for (const m of MATERIALS) {
-    assert.match(m.id, /^cr3d-/);
+    assert.match(m.id, /^(cr3d|bambu)-/);
     for (const [key, value] of Object.entries(m.settings)) {
       assert.equal(byKey.get(key)?.box, 'filament', `${m.name}: ${key} ist kein Filamentfeld`);
       if (['Int', 'Float'].includes(byKey.get(key).type)) assert.equal(typeof value, 'number', `${m.name}: ${key}`);

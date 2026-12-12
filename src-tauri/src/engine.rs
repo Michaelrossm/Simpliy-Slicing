@@ -90,6 +90,10 @@ pub struct Sliced {
     pub effective: Value,
     /// Gedruckte Unterkante des Bauteils über dem Bett (Raft-Höhe), aus dem G-Code der Engine.
     pub part_bottom: f64,
+    /// Druckreihenfolge der Objekte (nur beim sequentiellen Druck), aus dem G-Code der Engine.
+    pub print_order: Vec<String>,
+    /// Hinweise der Nachbearbeitung für den Nutzer (z. B. Coasting).
+    pub notes: Vec<String>,
 }
 
 /// Neutrales Engine-Paket „Simpliy“ (ohne Druckermodell und Herstellerwerte) in Simpliys eigenem Engine-Datenordner.
@@ -141,7 +145,7 @@ pub fn with_summary(text: &str, summary: &[(String, String)], config: &[String],
         let line: String = line.chars().filter(|c| !c.is_control()).take(400).collect();
         if line.starts_with(';') {
             head.push_str(&line);
-            head.push_str("\n");
+            head.push('\n');
         }
     }
     head + rest
@@ -322,15 +326,19 @@ impl Engine {
         set_job_status("Hauptprozess wird gesliced");
         let main = self.slice(&as_text(job), &main_out)?;
         let base = read(&main_out)?;
+        let mut notes = main.notes;
         let mut parts = Vec::new();
         for (i, part) in job.parts.iter().enumerate() {
             set_job_status(&format!("Zone {} von {} wird gesliced", i + 1, job.parts.len()));
             let out = scratch.file(&format!("zone{i}.gcode"));
-            self.slice(&as_text(&part.job), &out)?;
+            notes.extend(self.slice(&as_text(&part.job), &out)?.notes);
             parts.push((part.zone.clone(), read(&out)?));
         }
         set_job_status("Zonen werden zusammengesetzt");
         let merged = crate::zones::merge(&base, &parts)?;
+        // Auch das Zusammengesetzte wird geprüft; die Einzelläufe haben nur ihre eigenen Dateien gesehen.
+        set_job_status("Endkontrolle des zusammengesetzten G-Codes");
+        crate::endcheck::gcode(&merged.text, &job.config)?;
         let temporary = scratch.file("merged.out");
         if binary {
             fs::write(&temporary, crate::bgcode::from_ascii(&merged.text)).map_err(|e| e.to_string())?;
@@ -342,7 +350,7 @@ impl Engine {
 Zonen-Protokoll:
 {}", main.log, merged.log.join("
 "));
-        Ok(Sliced { output: output.to_path_buf(), log, effective: main.effective, part_bottom: 0.0 })
+        Ok(Sliced { output: output.to_path_buf(), log, effective: main.effective, part_bottom: 0.0, print_order: Vec::new(), notes })
     }
 
     pub fn slice(&self, job: &project::Job, output: &Path) -> Result<Sliced, String> {
@@ -353,7 +361,7 @@ Zonen-Protokoll:
         let extension = if binary { "bgcode" } else { "gcode" };
         require_new(output, &[extension])?;
         // Diese Option startet beim Export fremde Programme.
-        if job.config["configuration"]["print_settings"]["post_process"].as_array().map_or(false, |a| !a.is_empty()) {
+        if job.config["configuration"]["print_settings"]["post_process"].as_array().is_some_and(|a| !a.is_empty()) {
             return Err("Externe Nachbearbeitungsskripte sind gesperrt.".into());
         }
 
@@ -370,6 +378,8 @@ Zonen-Protokoll:
         if !lost.is_empty() {
             return Err(format!("Die Engine hat diese Werte nicht übernommen: {}", lost.join(", ")));
         }
+
+        crate::endcheck::config(&job.config)?;
 
         advance_progress(9);
         set_job_status("Projekt wird vorbereitet");
@@ -412,26 +422,52 @@ Zonen-Protokoll:
         // Die Engine meldet Eingabefehler mit Rueckgabecode 0 und ohne Datei.
         let written = fs::metadata(&temporary).map_or(0, |m| m.len());
         if !status.success() || written == 0 {
-            return Err(explain(if err_log.trim().is_empty() { &out_log } else { &err_log }));
+            let code = status.code().map_or_else(|| "unbekannt".to_owned(), |c| format!("{c} / 0x{:X}", c as u32));
+            // 0xC0000409 (Fail-Fast): die Engine ist abgestürzt, bei Mehrwerkzeug-Aufträgen mit Reinigungsturm und vielen Werkzeugwechseln
+            // wurde ein stark wachsender Speicherverbrauch beobachtet. Der Kern bleibt unverändert, also nur der Hinweis.
+            let crashed = status.code().is_some_and(|c| c as u32 == 0xC000_0409);
+            let hint = if crashed { "\nDie Prusa-Engine ist abgestürzt. Bei vielen Werkzeugen mit Reinigungsturm und Höhenbereichen hilft meist: weniger Werkzeugwechsel, Höhenbereiche zusammenfassen oder den Reinigungsturm ausschalten." } else { "" };
+            return Err(format!("{}{hint}\n(Engine-Exit-Code: {code})", explain(if err_log.trim().is_empty() { &out_log } else { &err_log })));
         }
         advance_progress(98);
         // Die Engine schreibt auch fuer binaeren G-Code Text. Erst kennzeichnen, dann selbst in bgcode wandeln.
         let raw = fs::read(&temporary).map_err(|e| e.to_string())?;
-        let mut part_bottom = 0.0;
-        if !raw.starts_with(b"GCDE") {
-            let mut text = String::from_utf8_lossy(&raw).into_owned();
+        let part_bottom;
+        let print_order: Vec<String>;
+        let mut notes: Vec<String> = Vec::new();
+        {
+            // Text und binärer G-Code laufen durch denselben Prüfpfad: Liefert die Engine doch binär, wird zuerst dekodiert.
+            // Lässt sich das nicht dekodieren, entsteht keine Datei.
+            let mut text = engine_text(&raw)?;
             part_bottom = crate::zonepost::part_bottom(&text);
+            print_order = crate::sequential::print_order(&text);
+            if let Some(hint) = crate::layer_gaps::note(&text) { notes.push(hint); }
+            crate::sequential::check(&text)?; // Kollisionsprüfung für „Objekte nacheinander drucken“ mit den Druckerwerten der Engine
             text = with_summary(&text, &job.summary, &job.restore, now_utc());
             text = crate::fans::apply(&text, &job.fans);
             text = crate::temps::apply(&text, &job.temps);
             if !job.zone_post.is_empty() {
                 set_job_status("Zonenwerte werden gesetzt");
-                text = crate::zonepost::apply(&text, &job.zone_post)?;
+                let marks = crate::contact_roles::classify(&text, &contact_bodies(job));
+                text = crate::zonepost::apply_marked(&text, &job.zone_post, &marks)?;
+            }
+            if job.coasting.enabled {
+                set_job_status("Coasting wird angewendet");
+                let (coasted, report) = crate::coasting::apply(&text, &job.coasting)?;
+                text = coasted;
+                notes.push(format!("Coasting (experimentell): {} Bahnen gekürzt, {:.2} mm Filament weniger{}", report.paths, report.removed, if report.skipped_arcs > 0 { format!(", {} Bahnen mit Bögen unverändert", report.skipped_arcs) } else { String::new() }));
             }
             if job.models.iter().any(|m| m.inline.is_some()) {
                 set_job_status("Stützen werden gekennzeichnet");
-                text = label_support_bodies(&text);
+                // Nach dem Coasting erneut zugeordnet: Es kann Bahnen kürzen und Zeilen verschieben.
+                let marks = crate::contact_roles::classify(&text, &contact_bodies(job));
+                if marks.unsure > 0 {
+                    notes.push(format!("{} Bahnen eigener Stützen liegen nur teilweise in einer Kontaktfläche; sie werden als normales Stützmaterial geführt.", marks.unsure));
+                }
+                text = label_marked(&text, &marks);
             }
+            set_job_status("Endkontrolle des G-Codes");
+            crate::endcheck::gcode(&text, &job.config)?;
             if binary {
                 set_job_status("Binären G-Code schreiben");
                 fs::write(&temporary, crate::bgcode::from_ascii(&text)).map_err(|e| e.to_string())?;
@@ -441,7 +477,35 @@ Zonen-Protokoll:
         }
         copy_new(&temporary, output)?;
         advance_progress(100);
-        Ok(Sliced { output: output.to_path_buf(), log: err_log, effective, part_bottom })
+        Ok(Sliced { output: output.to_path_buf(), log: err_log, effective, part_bottom, print_order, notes })
+    }
+}
+
+/// G-Code der Engine als Text für den einen Prüfpfad: binärer G-Code wird dekodiert, sonst gibt es keine Ausgabe.
+fn engine_text(raw: &[u8]) -> Result<String, String> {
+    if raw.starts_with(b"GCDE") {
+        crate::bgcode::gcode_text(raw).map_err(|e| format!("Binären G-Code der Engine nicht prüfbar, keine Ausgabe: {e}"))
+    } else {
+        Ok(String::from_utf8_lossy(raw).into_owned())
+    }
+}
+
+#[cfg(test)]
+mod engine_text_tests {
+    #[test]
+    fn binary_engine_output_goes_through_the_same_checks_as_text() {
+        let text = "; generated\nM83\nG1 X1 Y1 E1\n";
+        let decoded = super::engine_text(&crate::bgcode::from_ascii(text)).unwrap();
+        assert!(decoded.contains("G1 X1 Y1 E1"));
+        // dekodierter Text erreicht die Endkontrolle: Bahn außerhalb des Betts wird erkannt
+        let config = serde_json::json!({"configuration": {"printer_settings": {"bed_shape": [[0, 0], [100, 0], [100, 100], [0, 100]]}}});
+        let off = super::engine_text(&crate::bgcode::from_ascii("M83\n;LAYER_CHANGE\nG1 X10 Y10 Z0.2\nG1 X300 Y10 E2\n")).unwrap();
+        assert!(crate::endcheck::gcode(&off, &config).is_err());
+        // beschädigter binärer G-Code: keine Ausgabe statt ungeprüfter Weitergabe
+        let mut broken = crate::bgcode::from_ascii(text);
+        let n = broken.len() - 8;
+        broken[n] ^= 1;
+        assert!(super::engine_text(&broken).is_err());
     }
 }
 
@@ -490,6 +554,18 @@ fn require_new(output: &Path, extensions: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+/// Schreibt bereits gelesene (geprüfte) Bytes als neue Datei, überschreibt nie.
+pub(crate) fn write_new(bytes: &[u8], to: &Path) -> Result<(), String> {
+    use std::io::Write;
+    let mut target = fs::OpenOptions::new().write(true).create_new(true).open(to).map_err(|e| format!("Speichern fehlgeschlagen: {e}"))?;
+    if let Err(e) = target.write_all(bytes).and_then(|_| target.sync_all()) {
+        drop(target);
+        let _ = fs::remove_file(to); // selbst angelegt, unvollstaendig
+        return Err(format!("Speichern fehlgeschlagen: {e}"));
+    }
+    Ok(())
+}
+
 /// Veroeffentlicht erst das fertige Ergebnis und ueberschreibt nie.
 pub(crate) fn copy_new(from: &Path, to: &Path) -> Result<(), String> {
     let mut source = fs::File::open(from).map_err(|e| e.to_string())?;
@@ -513,7 +589,7 @@ fn same(a: &Value, b: &Value) -> bool {
             (x - y).abs() <= 1e-5 * x.abs().max(1.0)
         }
         (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y)),
-        (Value::Object(x), Value::Object(y)) => x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).map_or(false, |w| same(v, w))),
+        (Value::Object(x), Value::Object(y)) => x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w))),
         _ => a == b,
     }
 }
@@ -598,18 +674,42 @@ const SUPPORT_OBJECT: &str = "Simpliy-Stuetze";
 
 /// Stuetzkoerper sind fuer die Engine Objekte. Nur ihre Typ-Kommentare werden umbenannt, kein Fahrbefehl.
 pub(crate) fn label_support_bodies(text: &str) -> String {
+    label_marked(text, &crate::contact_roles::Marks::default())
+}
+
+fn contact_bodies(job: &project::Job) -> Vec<&crate::contact_roles::Body> {
+    job.models.iter().filter_map(|m| m.contact.as_deref()).collect()
+}
+
+/// Wie `label_support_bodies`; für Bahnen mit bekannter Zugehörigkeit (`marks`) entscheidet diese statt der Engine-Rolle.
+fn label_marked(text: &str, marks: &crate::contact_roles::Marks) -> String {
+    let known = marks.lines.iter().any(Option::is_some);
+    // Mit bekannter Geometrie ist eine volle Lage (z. B. der Boden eines Körpers) nicht von selbst Kontaktlage.
+    let inside_role = |role: &str| -> String {
+        let found = support_role(role);
+        if known && found == "Support material interface" { "Support material".to_owned() } else { found.to_owned() }
+    };
+    let mut written = String::new(); // zuletzt ausgegebene Stützrolle im Stützkörper
     let mut out = String::with_capacity(text.len() + 4096);
     let mut ids = std::collections::HashSet::<String>::new();
     let mut inside = false;
     let mut role = String::new();
-    for raw in text.split_inclusive('\n') {
+    for (number, raw) in text.split_inclusive('\n').enumerate() {
         let line = raw.trim_end();
+        if let Some(mark) = marks.get(number) {
+            let wanted = if mark.contact { "Support material interface" } else { "Support material" };
+            if written != wanted {
+                out.push_str(&format!(";TYPE:{wanted}\n"));
+                written = wanted.to_owned();
+            }
+        }
         if let Some(name) = line.strip_prefix("; printing object ") {
             let now = name.starts_with(SUPPORT_OBJECT);
             out.push_str(raw);
             // Die Rolle gilt weiter, bis die Engine eine neue schreibt. Beim Wechsel daher wiederholen.
             if now != inside && !role.is_empty() {
-                out.push_str(&format!(";TYPE:{}\n", if now { support_role(&role) } else { role.as_str() }));
+                written = if now { inside_role(&role) } else { String::new() };
+                out.push_str(&format!(";TYPE:{}\n", if now { written.as_str() } else { role.as_str() }));
             }
             inside = now;
             continue;
@@ -623,7 +723,8 @@ pub(crate) fn label_support_bodies(text: &str) -> String {
                 let now = ids.contains(id);
                 out.push_str(raw);
                 if now != inside && !role.is_empty() {
-                    out.push_str(&format!(";TYPE:{}\n", if now { support_role(&role) } else { role.as_str() }));
+                    written = if now { inside_role(&role) } else { String::new() };
+                    out.push_str(&format!(";TYPE:{}\n", if now { written.as_str() } else { role.as_str() }));
                 }
                 inside = now;
                 continue;
@@ -640,7 +741,8 @@ pub(crate) fn label_support_bodies(text: &str) -> String {
         if let Some(found) = line.strip_prefix(";TYPE:") {
             role = found.to_owned();
             if inside {
-                out.push_str(&format!(";TYPE:{}\n", support_role(found)));
+                written = inside_role(found);
+                out.push_str(&format!(";TYPE:{written}\n"));
                 continue;
             }
         }
@@ -843,6 +945,270 @@ mod neutral_tests {
         assert!(layers >= 50 && extrusions > 1000, "G-Code unvollständig: {layers} Schichten, {extrusions} Extrusionen");
         let _ = fs::remove_dir_all(root);
     }
+
+    /// Misst, wie die Engine `layer_num` je Skriptfeld zählt: Zwei Werkzeuge, zwei Würfel (Werkzeug 1 und 2), Sonde in jedem Feld.
+    /// Ausgabe je Feld: Versatz = layer_num − 0-basierter Index der Schicht (aus layer_z). Aufruf: SIMPLIY_TEST_ENGINE=<exe> cargo test layer_num_probe_real_engine -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn layer_num_probe_real_engine() {
+        let engine = Engine::open(&std::env::var("SIMPLIY_TEST_ENGINE").expect("Pfad zur PrusaSlicer-3.x-EXE fehlt")).unwrap();
+        let scratch = Scratch::new().unwrap();
+        let tools: usize = std::env::var("SIMPLIY_PROBE_TOOLS").ok().and_then(|v| v.parse().ok()).unwrap_or(2);
+        let preset = json!({"printer": neutral_printer(tools), "print": "Simpliy", "tool": "Simpliy", "filament": "Simpliy"});
+        let mut config = engine.base_config(&preset).unwrap();
+        {
+            let p = &mut config["configuration"]["printer_settings"];
+            p["binary_gcode"] = json!(false);
+            // Werkzeuglisten des Basisprofils auf zwei Werkzeuge bringen (wie fitToolLists im Programm)
+            for key in ["extruder_offset", "nozzle_diameter", "retract_length", "retract_speed", "retract_lift", "retract_before_travel", "retract_layer_change", "wipe", "retract_before_wipe", "deretract_speed", "retract_restart_extra", "retract_length_toolchange", "retract_restart_extra_toolchange", "min_layer_height", "max_layer_height"] {
+                if let Some(list) = p.get(key).and_then(Value::as_array).cloned() { if list.len() == 1 && tools == 2 { p[key] = json!([list[0].clone(), list[0].clone()]); } }
+            }
+            p["start_gcode"] = json!("M117 PROBE start");
+            p["end_gcode"] = json!("M117 PROBE end");
+            p["before_layer_gcode"] = if std::env::var("SIMPLIY_PROBE_COMMENT").is_ok() { json!("; PROBE-K before comment L{layer_num}
+M117 PROBE before L{layer_num} Z{layer_z}
+; PROBE-K after comment") } else { json!("M117 PROBE before L{layer_num} Z{layer_z}") };
+            p["layer_gcode"] = if std::env::var("SIMPLIY_PROBE_NO_LAYER").is_ok() { json!("") } else { json!("M117 PROBE layer L{layer_num} Z{layer_z}") };
+            p["toolchange_gcode"] = json!("M117 PROBE toolchange L{layer_num} Z{layer_z}");
+            if std::env::var("SIMPLIY_PROBE_G92").is_ok() {
+                p["use_relative_e_distances"] = json!(true);
+                p["before_layer_gcode"] = json!("; PROBE-K before comment L{layer_num}
+G92 E0
+M117 PROBE before L{layer_num} Z{layer_z}");
+                p["layer_gcode"] = json!("G92 E0
+M117 PROBE layer L{layer_num} Z{layer_z}");
+            }
+        }
+        for (key, value) in [("layer_height", json!(0.2)), ("first_layer_height", json!(0.2)), ("perimeters", json!(2)), ("support_material", json!("none"))] {
+            config["configuration"]["print_settings"][key] = value.clone();
+        }
+        let cube = json!({"vertices": [[0,0,0],[20,0,0],[20,20,0],[0,20,0],[0,0,6],[20,0,6],[20,20,6],[0,20,6]],
+            "triangles": [[0,2,1],[0,3,2],[4,5,6],[4,6,7],[0,1,5],[0,5,4],[1,2,6],[1,6,5],[2,3,7],[2,7,6],[3,0,4],[3,4,7]]});
+        let model = |id: &str, x: i32, tool: i32| json!({"id":id, "path":"", "inline":cube, "name":id, "signature":null, "matrix":[1,0,0,0,1,0,0,0,1,x,80,0], "ranges":[], "settings":{"extruder": tool}});
+        let job: project::Job = serde_json::from_value(json!({"config":config,"models":[model("a", 60, 1), model("b", 120, tools as i32)]})).unwrap();
+        let output = scratch.file("probe.gcode");
+        engine.slice(&job, &output).expect("Sonde konnte nicht gesliced werden");
+        let text = fs::read_to_string(&output).unwrap();
+        let raw: Vec<&str> = text.lines().filter(|l| l.starts_with("; PROBE-K") || l.starts_with("M117 PROBE") || l.starts_with(";LAYER_CHANGE") || l.starts_with(";Z:") || l.starts_with("T0") || l.starts_with("T1")).take(26).collect();
+        println!("LAYERNUM-ROH {raw:?}");
+        let head: Vec<&str> = text.lines().skip_while(|l| !l.starts_with("M117 PROBE start")).take(46).collect();
+        println!("LAYERNUM-KOPF {head:?}");
+        // Welche Platzhalter kennt die Engine im start_gcode? (für die Nachbildung der ersten Schicht)
+        for name in ["layer_z", "max_layer_z", "total_layer_count", "current_extruder", "initial_extruder", "toolchange_count", "first_layer_height", "layer_height", "previous_extruder", "next_extruder", "initial_tool", "is_extruder_used[0]", "filament_type[0]"] {
+            let mut alone: project::Job = serde_json::from_value(json!({"config": job.config.clone(), "models": [model("a", 60, 1)]})).unwrap();
+            alone.config["configuration"]["printer_settings"]["start_gcode"] = json!(format!("M117 PROBEN {{{name}}}"));
+            let out = scratch.file("probe-name.gcode");
+            let _ = fs::remove_file(&out);
+            match engine.slice(&alone, &out) {
+                Ok(_) => { let l: Vec<String> = fs::read_to_string(&out).unwrap().lines().filter(|l| l.starts_with("M117 PROBEN")).map(str::to_owned).collect(); println!("LAYERNUM-NAME {name}: OK {l:?}"); }
+                Err(_) => println!("LAYERNUM-NAME {name}: nicht definiert"),
+            }
+        }
+        // start_gcode / end_gcode einzeln: ist layer_num dort überhaupt definiert?
+        for field in ["start_gcode", "end_gcode"] {
+            for syntax in ["{layer_num}", "[layer_num]"] {
+                let mut alone: project::Job = serde_json::from_value(json!({"config": job.config.clone(), "models": [model("a", 60, 1)]})).unwrap();
+                alone.config["configuration"]["printer_settings"][field] = json!(format!("M117 PROBEF {field} {syntax}"));
+                let out = scratch.file(&format!("probe-{field}.gcode"));
+                match engine.slice(&alone, &out) {
+                    Ok(_) => { let l: Vec<String> = fs::read_to_string(&out).unwrap().lines().filter(|l| l.starts_with("M117 PROBEF")).map(str::to_owned).collect(); println!("LAYERNUM-FELD {field} {syntax}: OK {l:?}"); }
+                    Err(e) => println!("LAYERNUM-FELD {field} {syntax}: FEHLER {}", e.replace('\n', " | ")),
+                }
+            }
+        }
+        let mut seen: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        for line in text.lines().filter(|l| l.starts_with("M117 PROBE")) {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let field = words[2].to_owned();
+            let num: i64 = words.get(3).and_then(|w| w.trim_start_matches('L').parse().ok()).unwrap_or(-999);
+            let z: Option<f64> = words.get(4).and_then(|w| w.trim_start_matches('Z').parse().ok());
+            let entry = z.map_or(format!("L{num}"), |z| format!("L{num}@Z{z:.2}=idx{}→Δ{}", (z / 0.2).round() as i64 - 1, num - ((z / 0.2).round() as i64 - 1)));
+            seen.entry(field).or_default().push(entry);
+        }
+        for (field, list) in &seen {
+            let mut unique: Vec<&String> = Vec::new();
+            for e in list { if !unique.contains(&e) { unique.push(e); } }
+            println!("LAYERNUM {field}: {} Aufrufe; {:?}", list.len(), unique.iter().take(8).collect::<Vec<_>>());
+        }
+    }
+
+
+    /// Bambu-Profile gegen die echte Engine: Matrix aus `node tools/bambu-slice-matrix.mjs DATEI` (Drucker × Material × Druckplatte, Skripte bereits
+    /// durch die Simpliy-Resolver aufgelöst). Prüft aufgelöste Ausdrücke, Extrusionsmodus, Temperaturen, Beschleunigungen, Bewegungsgrenzen,
+    /// Sperrflächen und Werkzeugnummern. Ergebnis ist „erfolgreich gesliced“, nicht „druckgetestet“.
+    /// Aufruf: SIMPLIY_TEST_ENGINE=<PrusaSlicer.exe> SIMPLIY_BAMBU_MATRIX=<Datei> cargo test vendor_scripts_real_engine -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn vendor_scripts_real_engine() {
+        let engine = Engine::open(&std::env::var("SIMPLIY_TEST_ENGINE").expect("Pfad zur PrusaSlicer-3.x-EXE fehlt")).unwrap();
+        let cases: Vec<Value> = serde_json::from_str(&fs::read_to_string(std::env::var("SIMPLIY_BAMBU_MATRIX").expect("SIMPLIY_BAMBU_MATRIX fehlt")).unwrap()).unwrap();
+        let only = std::env::var("SIMPLIY_ONLY").ok();
+        let (mut tested, mut failures) = (0, Vec::<String>::new());
+        let mut tools: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> = Default::default();
+        for case in cases.iter().filter(|c| c["resolved"] == json!(true)) {
+            let id = case["id"].as_str().unwrap();
+            if only.as_deref().is_some_and(|o| o != id) { continue; }
+            let name = format!("{id} / {} / {}", case["material"].as_str().unwrap(), case["plate"].as_str().unwrap());
+            let scratch = Scratch::new().unwrap();
+            let tool_count = case["tools"].as_u64().unwrap_or(1) as usize;
+            let preset = json!({"printer": neutral_printer(tool_count), "print": "Simpliy", "tool": "Simpliy", "filament": "Simpliy"});
+            let mut config = engine.base_config(&preset).unwrap();
+            let corners: Vec<(f64, f64)> = case["shape"].as_str().unwrap().split(',').map(|p| { let v: Vec<f64> = p.trim().split('x').map(|n| n.trim().parse().unwrap()).collect(); (v[0], v[1]) }).collect();
+            let (min_x, max_x) = (corners.iter().map(|c| c.0).fold(f64::MAX, f64::min), corners.iter().map(|c| c.0).fold(f64::MIN, f64::max));
+            let (min_y, max_y) = (corners.iter().map(|c| c.1).fold(f64::MAX, f64::min), corners.iter().map(|c| c.1).fold(f64::MIN, f64::max));
+            {
+                let printer = &mut config["configuration"]["printer_settings"];
+                printer["binary_gcode"] = json!(false);
+                // Mehrere Werkzeuge: Werkzeuglisten des Basisprofils auf die Anzahl bringen (wie fitToolLists im Programm)
+                if tool_count > 1 {
+                    for key in ["extruder_offset", "nozzle_diameter", "retract_length", "retract_speed", "retract_lift", "retract_before_travel", "retract_layer_change", "wipe", "retract_before_wipe", "deretract_speed", "retract_restart_extra", "retract_length_toolchange", "retract_restart_extra_toolchange", "min_layer_height", "max_layer_height"] {
+                        if let Some(list) = printer.get(key).and_then(Value::as_array).cloned() { if list.len() == 1 { printer[key] = json!(vec![list[0].clone(); tool_count]); } }
+                    }
+                }
+                // Dialekt und Extrusionsmodus des Katalogprofils (wie der Assistent sie setzt)
+                if let Some(flavor) = case["flavor"].as_str() { if printer.get("gcode_flavor").is_some() { printer["gcode_flavor"] = json!(flavor); } }
+                if let Some(relative) = case["relativeE"].as_bool() { if printer.get("use_relative_e_distances").is_some() { printer["use_relative_e_distances"] = json!(relative); } }
+                // Düsengröße des Falls (die Skripte lesen nozzle_diameter)
+                if let Some(size) = case["nozzle"].as_f64() {
+                    if let Some(list) = printer["nozzle_diameter"].as_array().cloned() { printer["nozzle_diameter"] = json!(vec![size; list.len().max(1)]); }
+                }
+                if printer["bed_shape"].as_array().and_then(|p| p.first()).is_some_and(Value::is_array) {
+                    printer["bed_shape"] = json!(corners.iter().map(|c| json!([c.0, c.1])).collect::<Vec<_>>());
+                }
+                if let Some(h) = case["height"].as_f64() { if printer.get("max_print_height").is_some() { printer["max_print_height"] = json!(h); } }
+                for (key, text) in case["scripts"].as_object().unwrap() { if matches!(key.as_str(), "start_gcode" | "end_gcode" | "before_layer_gcode" | "layer_gcode" | "pause_print_gcode" | "template_custom_gcode") || (key == "toolchange_gcode" && tool_count > 1) { printer[key] = text.clone(); } }
+                // Fehlersuche: SIMPLIY_SCRIPT_FILE=<Datei> und SIMPLIY_SCRIPT_KEY=<Feld> ersetzen ein Skript
+                if let (Ok(file), Ok(key)) = (std::env::var("SIMPLIY_SCRIPT_FILE"), std::env::var("SIMPLIY_SCRIPT_KEY")) { printer[key.as_str()] = json!(fs::read_to_string(file).unwrap()); }
+            }
+            // Materialwerte in der Form des Basisprofils setzen (Einzelwert oder Liste)
+            for (key, value) in [("temperature", &case["filament"]["temperature"]), ("first_layer_temperature", &case["filament"]["first"]), ("bed_temperature", &case["filament"]["bed"]),
+                ("first_layer_bed_temperature", &case["filament"]["bedFirst"]), ("filament_max_volumetric_speed", &case["filament"]["flow"])] {
+                if value.is_null() { continue; }
+                for section in ["filament_settings", "print_settings"] {
+                    if let Some(old) = config["configuration"][section].get(key).cloned() {
+                        config["configuration"][section][key] = match old { Value::Array(items) => json!(vec![value.clone(); items.len().max(1)]), _ => value.clone() };
+                    }
+                }
+            }
+            if let Some(layer) = case["layer"].as_f64() {
+                for key in ["layer_height", "first_layer_height"] { config["configuration"]["print_settings"][key] = json!(layer); }
+            }
+            let cube = json!({"vertices": [[0,0,0],[20,0,0],[20,20,0],[0,20,0],[0,0,20],[20,0,20],[20,20,20],[0,20,20]],
+                "triangles": [[0,2,1],[0,3,2],[4,5,6],[4,6,7],[0,1,5],[0,5,4],[1,2,6],[1,6,5],[2,3,7],[2,7,6],[3,0,4],[3,4,7]]});
+            let (cx, cy) = ((min_x + max_x) / 2.0, (min_y + max_y) / 2.0);
+            let make = |id: &str, x: f64, tool: u64| json!({"id":id, "path":"", "inline":cube, "name":id, "signature":null, "matrix":[1,0,0,0,1,0,0,0,1,x,cy,0], "ranges":[], "settings":{"extruder": tool}});
+            // mehrere Werkzeuge: zwei Würfel mit Werkzeug 1 und 2 (Werkzeugwechsel in jeder Schicht)
+            let models = if tool_count > 1 { vec![make("a", cx - 25.0, 1), make("b", cx + 25.0, 2)] } else { vec![make("cube", cx, 1)] };
+            let job: project::Job = serde_json::from_value(json!({"config":config,"models":models})).unwrap();
+            let output = scratch.file("bambu.gcode");
+            if let Err(e) = engine.slice(&job, &output) { failures.push(format!("{name}: Slicing fehlgeschlagen: {e}")); continue; }
+            let text = fs::read_to_string(&output).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            let first_layer = lines.iter().position(|l| l.starts_with(";LAYER_CHANGE")).unwrap_or(0);
+            let (start, body) = lines.split_at(first_layer);
+            let code = |l: &&str| !l.trim_start().starts_with(';');
+            let bad: Vec<&&str> = start.iter().filter(|l| code(l)).filter(|l| l.contains('{') || l.contains('}') || l.contains("@orca") || l.contains("@mat:") || l.to_ascii_lowercase().contains("nan")).take(2).collect();
+            if !bad.is_empty() { failures.push(format!("{name}: unaufgelöste Ausdrücke {bad:?}")); }
+            let bad_all: Vec<&&str> = lines.iter().filter(|l| code(l)).filter(|l| l.contains('{') || l.contains('}') || l.contains("@orca") || l.contains("@mat:")).take(2).collect();
+            if !bad_all.is_empty() && bad.is_empty() { failures.push(format!("{name}: unaufgelöste Ausdrücke im G-Code {bad_all:?}")); }
+            if tool_count > 1 && !lines.iter().any(|l| l.starts_with('T') && l[1..].chars().all(|c| c.is_ascii_digit()) && l.len() > 1 && &l[1..] != "0") { failures.push(format!("{name}: Werkzeugwechsel fehlt im G-Code ({tool_count} Werkzeuge)")); }
+            let value_after = |line: &str, letter: char| line.split_whitespace().find_map(|w| w.strip_prefix(letter).and_then(|n| n.parse::<f64>().ok()));
+            // Extrusionsmodus: vor der ersten Extrusion muss relativ (M83) oder absolut (M82) gesetzt sein
+            let mode = lines.iter().position(|l| l.starts_with("M83") || l.starts_with("M82")).unwrap_or(usize::MAX);
+            // Extrusionen direkt nach „G92 E0“ sind in beiden Modi gleich (Nullpunkt gesetzt, Original-Reinigungsfahrten) und zählen nicht
+            let mut after_reset = false;
+            let first_extrusion = lines.iter().position(|l| {
+                if l.starts_with("G92 E0") { after_reset = true; return false; }
+                let extrudes = (l.starts_with("G1") || l.starts_with("G0")) && value_after(l, 'E').is_some_and(|e| e != 0.0);
+                let relevant = extrudes && !after_reset;
+                if extrudes { after_reset = false; }
+                relevant
+            }).unwrap_or(usize::MAX);
+            if case["bambu"] != json!(false) && mode > first_extrusion { failures.push(format!("{name}: Extrusionsmodus (M82/M83) fehlt vor der ersten Extrusion")); }
+            for l in lines.iter().filter(|l| code(l)) {
+                let temp = value_after(l, 'S');
+                if (l.starts_with("M104 ") || l.starts_with("M109 ")) && temp.is_some_and(|t| !(0.0..=350.0).contains(&t)) { failures.push(format!("{name}: Düsentemperatur außerhalb 0–350 °C: {l}")); }
+                if (l.starts_with("M140 ") || l.starts_with("M190 ")) && temp.is_some_and(|t| !(0.0..=130.0).contains(&t)) { failures.push(format!("{name}: Betttemperatur außerhalb 0–130 °C: {l}")); }
+                if l.starts_with("M204 ") && temp.is_some_and(|a| !(0.0..=20000.0).contains(&a)) { failures.push(format!("{name}: Beschleunigung außerhalb 0–20000: {l}")); }
+                if l.starts_with('T') && l[1..].chars().all(|c| c.is_ascii_digit()) { tools.entry(id.to_owned()).or_default().insert((*l).to_owned()); }
+            }
+            // Bewegungsgrenzen im Druckteil: nur Bahnen mit Extrusion
+            let exclude: Vec<Vec<f64>> = case["exclude"].as_array().unwrap().iter().map(|e| e.as_array().unwrap().iter().map(|n| n.as_f64().unwrap()).collect()).collect();
+            let (mut x, mut y) = (f64::NAN, f64::NAN);
+            for l in body.iter().filter(|l| code(l) && (l.starts_with("G1 ") || l.starts_with("G0 "))) {
+                x = value_after(l, 'X').unwrap_or(x);
+                y = value_after(l, 'Y').unwrap_or(y);
+                if value_after(l, 'E').is_some_and(|e| e > 0.0) && x.is_finite() && y.is_finite() {
+                    if x < min_x - 0.5 || x > max_x + 0.5 || y < min_y - 0.5 || y > max_y + 0.5 { failures.push(format!("{name}: Druckbahn außerhalb des Bauraums: {l}")); break; }
+                    if exclude.iter().any(|e| x > e[0] && x < e[2] && y > e[1] && y < e[3]) { failures.push(format!("{name}: Druckbahn in Sperrfläche: {l}")); break; }
+                }
+            }
+            if case["bambu"] != json!(false) && !text.contains("G28") && !text.contains("M1002") { failures.push(format!("{name}: Bambu-Startcode fehlt")); }
+            if std::env::var("SIMPLIY_SHOW").as_deref() == Ok("@LAYER2") {
+                let idx: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| l.starts_with(";LAYER_CHANGE")).map(|(i, _)| i).take(2).collect();
+                if let Some(&second) = idx.get(1) { println!("{name}: ZWEITE-SCHICHT {:?}", &lines[second.saturating_sub(3)..(second + 14).min(lines.len())]); }
+            }
+            if let Ok(show) = std::env::var("SIMPLIY_SHOW") { println!("{name}: {:?}", lines.iter().filter(|l| l.trim_start().starts_with(show.as_str())).take(3).collect::<Vec<_>>()); }
+            if let (true, Some(first)) = (case["bambu"] != json!(false), case["filament"]["bedFirst"].as_f64()) {
+                let wanted = [format!("M140 S{first}"), format!("M190 S{first}")];
+                if !start.iter().any(|l| wanted.iter().any(|w| l.trim_start().starts_with(w.as_str()))) { failures.push(format!("{name}: Betttemperatur {first} °C der Platte fehlt im Startcode")); }
+            }
+            // Nachbildung der ersten Schicht: je Feld Sonde im Startcode (layer_num 0, layer_z = erste Schicht) und im ersten echten Aufruf (layer_num 1, zweite Schicht)
+            for field in case["probe"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                let begin = format!("; PROBE {field} BEGIN ");
+                let end = format!("; PROBE {field} END");
+                let in_start: Vec<usize> = start.iter().enumerate().filter(|(_, l)| l.starts_with(&begin)).map(|(i, _)| i).collect();
+                if in_start.len() != 1 { failures.push(format!("{name}: {field}: Nachbildung im Startcode {}-mal statt einmal", in_start.len())); continue; }
+                let first_height = case["firstLayerHeight"].as_f64().unwrap_or(0.2);
+                let header = start[in_start[0]];
+                let expected = format!("{begin}L0 Z{first_height}");
+                if header.trim() != expected { failures.push(format!("{name}: {field}: Sonde der ersten Schicht \"{header}\" statt \"{expected}\"")); }
+                if start.get(in_start[0].wrapping_sub(1)).is_none_or(|l| !l.contains(&format!("Erste Schicht: {field} (nachgebildet)"))) { failures.push(format!("{name}: {field}: Kennzeile der Nachbildung fehlt")); }
+                let block_end = start.iter().skip(in_start[0]).position(|l| l.trim() == end).map(|p| p + in_start[0]);
+                let body_begin = body.iter().position(|l| l.starts_with(&begin));
+                let body_end = body_begin.and_then(|b| body.iter().skip(b).position(|l| l.trim() == end).map(|p| p + b));
+                let (Some(block_end), Some(body_begin), Some(body_end)) = (block_end, body_begin, body_end) else { failures.push(format!("{name}: {field}: Sonde im Startcode oder im ersten echten Aufruf fehlt")); continue };
+                let layer_height = case["layer"].as_f64().unwrap_or(0.2);
+                let body_header = body[body_begin].trim();
+                if !body_header.starts_with(&format!("{begin}L1 Z")) { failures.push(format!("{name}: {field}: erster echter Aufruf \"{body_header}\" statt layer_num 1")); }
+                let z: f64 = body_header.rsplit('Z').next().and_then(|v| v.parse().ok()).unwrap_or(-1.0);
+                if (z - (first_height + layer_height)).abs() > 0.001 { failures.push(format!("{name}: {field}: layer_z des ersten echten Aufrufs {z} statt {}", first_height + layer_height)); }
+                // Zähler (Fortschrittsanzeige o. Ä.): gleiche Zeilenform in Nachbildung und erstem Aufruf, Zahl +1 (Ganzzahl) bzw. +Schichthöhe (Höhe)
+                let shape = |l: &str| -> (String, Vec<f64>) { let mut s = String::new(); let mut nums = Vec::new(); let mut cur = String::new(); for c in l.trim().chars() { if c.is_ascii_digit() || (c == '.' && !cur.is_empty()) { cur.push(c); } else { if !cur.is_empty() { nums.push(cur.parse().unwrap_or(0.0)); s.push('#'); cur.clear(); } s.push(c); } } if !cur.is_empty() { nums.push(cur.parse().unwrap_or(0.0)); s.push('#'); } (s, nums) };
+                for line in start[in_start[0] + 1..block_end].iter().filter(|l| l.contains("layer") || l.contains("LAYER") || l.starts_with("M73 L") || l.starts_with("M991")) {
+                    let (template, numbers) = shape(line);
+                    if let Some(other) = body[body_begin + 1..body_end].iter().find(|l| shape(l).0 == template) {
+                        let others = shape(other).1;
+                        for (a, b) in numbers.iter().zip(others.iter()) {
+                            let diff = b - a;
+                            let counter = (diff - 1.0).abs() < 1e-6 || diff.abs() < 1e-6 || (diff - layer_height).abs() < 1e-3;
+                            if !counter { failures.push(format!("{name}: {field}: Zähler springt: \"{}\" → \"{}\"", line.trim(), other.trim())); }
+                        }
+                    }
+                }
+            }
+            // Erwartete Zeilen aus Expertenregeln (Zusatzzeilen, Zuordnungen): vorhanden, mit aufgelöstem Wert
+            for prefix in case["expect"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                let found = lines.iter().any(|l| l.starts_with(prefix) && l[prefix.len()..].chars().next().is_some_and(|c| c.is_ascii_digit()) && !l.contains('{'));
+                if !found { failures.push(format!("{name}: erwartete Zeile „{prefix}…“ mit Zahl fehlt")); }
+            }
+            tested += 1;
+        }
+        println!("{tested} Kombinationen gesliced; Werkzeugnummern im G-Code: {tools:?}");
+        // Zusammenfassung: je Drucker und Art der Abweichung nur eine Zeile mit Anzahl (Material und Platte stehen im ersten Fall)
+        let mut grouped: std::collections::BTreeMap<String, (usize, String)> = Default::default();
+        for f in &failures {
+            let (case, what) = f.split_once(": ").unwrap_or(("", f));
+            let kind = format!("{} – {}", case.split(" / ").next().unwrap_or(""), what.split(['\n', ':']).next().unwrap_or(""));
+            let entry = grouped.entry(kind).or_insert((0, f.clone()));
+            entry.0 += 1;
+        }
+        let summary: Vec<String> = grouped.iter().map(|(k, (n, first))| format!("{n}× {k}  (erster Fall: {})", first.chars().take(260).collect::<String>().replace('\n', " | "))).collect();
+        assert!(failures.is_empty(), "{} Abweichungen:\n{}", failures.len(), summary.join("\n"));
+        let expected = cases.iter().filter(|c| c["resolved"] == json!(true)).count();
+        assert!(only.is_some() || tested == expected, "nur {tested} von {expected} Kombinationen geprüft");
+    }
+
 
     /// Native Zonen gegen die unveränderte Windows-Engine prüfen. Es wird nur eine temporäre Datei gesliced.
     /// Aufruf: SIMPLIY_TEST_ENGINE=<PrusaSlicer.exe> cargo test native_zones_real_engine_smoke -- --ignored --nocapture
@@ -1111,6 +1477,98 @@ mod neutral_tests {
         assert!(changes >= 1, "Werkzeug T1 (zweiter Extruder) wurde nie gewählt");
         assert!(text.lines().any(|l| l.contains("TYPE:Wipe tower")), "Reinigungsturm fehlt");
         println!("Zwei Werkzeuge: {changes} Wechsel auf T1, Reinigungsturm vorhanden.");
+    }
+
+    /// Werkzeugversatz-Konvention an der echten Engine: Prusa schreibt G-Code-Position = Bettposition − extruder_offset
+    /// (`GCodeGenerator::point_to_gcode`). Gleicher Würfel, Werkzeug 1 (Versatz 10|5) gegen Werkzeug 0 (Versatz 0|0):
+    /// Der Mittelpunkt der Außenwände steht unter T1 um (−10|−5) verschoben im G-Code. `sequential::printed_paths` rechnet mit +Versatz zurück.
+    /// Aufruf: SIMPLIY_TEST_ENGINE=<PrusaSlicer.exe> cargo test tool_offset_convention_real_engine -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn tool_offset_convention_real_engine() {
+        let engine = Engine::open(&std::env::var("SIMPLIY_TEST_ENGINE").expect("Pfad zur PrusaSlicer-3.x-EXE fehlt")).unwrap();
+        let scratch = Scratch::new().unwrap();
+        let (dx, dy) = (10.0f64, 5.0f64);
+        let mut config = zone_test_config(&engine, 2, &[("wipe_tower", json!(true)), ("wipe_tower_x", json!(170)), ("wipe_tower_y", json!(140))]);
+        config["configuration"]["printer_settings"]["use_relative_e_distances"] = json!(true);
+        config["configuration"]["printer_settings"]["layer_gcode"] = json!("G92 E0");
+        config["configuration"]["printer_settings"]["extruder_offset"] = json!([[0.0, 0.0], [dx, dy]]);
+        let model = json!({"id": "o", "path": "", "inline": cube_mesh(), "name": "o", "signature": null, "matrix": [1,0,0,0,1,0,0,0,1,80,80,0],
+            "ranges": [{"from": 5.0, "to": 10.0, "height": 0.2, "settings": {"perimeter_extruder": 2}}]});
+        let job: project::Job = serde_json::from_value(json!({"config": config, "models": [model]})).unwrap();
+        let output = scratch.file("tool-offset.gcode");
+        engine.slice(&job, &output).expect("Slicing mit Werkzeugversatz fehlgeschlagen");
+        let text = fs::read_to_string(&output).unwrap();
+        assert!(text.contains("; extruder_offset = 0x0,10x5"), "Versatz kam nicht in der Engine an");
+        // Außenwand-Extrusionen je Werkzeug: Hüllquader der Endpunkte
+        let (mut tool, mut external) = (0usize, false);
+        let (mut x, mut y) = (0.0f64, 0.0f64);
+        let mut boxes = [(f64::MAX, f64::MAX, f64::MIN, f64::MIN); 2];
+        for raw in text.lines() {
+            let code = raw.split(';').next().unwrap_or("").trim();
+            if code.is_empty() {
+                if let Some(kind) = raw.strip_prefix(";TYPE:") { external = kind.trim() == "External perimeter"; }
+                continue;
+            }
+            let word = |letter: char| code.split_whitespace().find_map(|t| t.strip_prefix(letter).and_then(|v| v.parse::<f64>().ok()));
+            if code.starts_with('T') && code.len() > 1 && code[1..].chars().all(|d| d.is_ascii_digit()) { tool = code[1..].parse().unwrap_or(0); }
+            if code.starts_with("G1") || code.starts_with("G0") {
+                let (nx, ny) = (word('X').unwrap_or(x), word('Y').unwrap_or(y));
+                if external && word('E').is_some_and(|e| e > 0.0) && tool < 2 {
+                    let b = &mut boxes[tool];
+                    for (px, py) in [(x, y), (nx, ny)] { b.0 = b.0.min(px); b.1 = b.1.min(py); b.2 = b.2.max(px); b.3 = b.3.max(py); }
+                }
+                x = nx; y = ny;
+            }
+        }
+        assert!(boxes[0].0 < boxes[0].2 && boxes[1].0 < boxes[1].2, "Außenwände für beide Werkzeuge nötig: {boxes:?}");
+        let centre = |b: (f64, f64, f64, f64)| ((b.0 + b.2) / 2.0, (b.1 + b.3) / 2.0);
+        let (c0, c1) = (centre(boxes[0]), centre(boxes[1]));
+        println!("Außenwand-Mitte T0 {c0:?}, T1 {c1:?}; Differenz ({:.3}|{:.3}), erwartet ({}|{})", c1.0 - c0.0, c1.1 - c0.1, -dx, -dy);
+        assert!((c1.0 - c0.0 + dx).abs() < 0.2 && (c1.1 - c0.1 + dy).abs() < 0.2, "G-Code-Position = Bettposition − Versatz ist nicht bestätigt: T0 {c0:?}, T1 {c1:?}");
+    }
+
+    /// Sequentieller Druck (complete_objects) zusammen mit nativen Höhenbereichen: Zone nur an Teil A (5..10 mm, 0,1 mm Schichten, 6 Perimeter).
+    /// Erwartung an der unveränderten Engine: erst Teil A komplett (Z läuft bis 20), dann Teil B (Z beginnt neu); Zone wirkt nur an A.
+    /// Aufruf: SIMPLIY_TEST_ENGINE=<PrusaSlicer.exe> cargo test sequential_with_zones_real_engine -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn sequential_with_zones_real_engine() {
+        let engine = Engine::open(&std::env::var("SIMPLIY_TEST_ENGINE").expect("Pfad zur PrusaSlicer-3.x-EXE fehlt")).unwrap();
+        let scratch = Scratch::new().unwrap();
+        let config = zone_test_config(&engine, 1, &[("complete_objects", json!(true)), ("extruder_clearance_radius", json!(20)), ("extruder_clearance_height", json!(30)),
+            ("gcode_label_objects", json!("firmware")), ("perimeters", json!(2))]);
+        let zone = json!([{"from": 5.0, "to": 10.0, "height": 0.1, "settings": {"perimeters": 6}}]);
+        let model = |id: &str, x: i32, ranges: Value| json!({"id": id, "path": "", "inline": cube_mesh(), "name": id, "signature": null,
+            "matrix": [1,0,0,0,1,0,0,0,1,x,80,0], "ranges": ranges});
+        let job: project::Job = serde_json::from_value(json!({"config": config, "models": [model("A", 50, zone), model("B", 130, json!([]))]})).unwrap();
+        let output = scratch.file("sequential-zones.gcode");
+        engine.slice(&job, &output).expect("Slicing sequentiell mit Zone fehlgeschlagen");
+        let text = fs::read_to_string(&output).unwrap();
+        assert!(text.contains("; complete_objects = 1"), "complete_objects kam nicht an");
+        // Z-Folge je Objekt (M486-Markierung). Die Engine vergibt die Nummern nicht immer in Auftragsreihenfolge: Zuordnung über den Namen.
+        let marks: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("M486 ")).collect();
+        let names: std::collections::HashMap<i32, String> = marks.windows(2).filter_map(|w| Some((w[0].strip_prefix('S')?.trim().parse().ok()?, w[1].strip_prefix('A')?.trim().to_owned()))).collect();
+        let slot = |i: i32| names.get(&i).and_then(|n| match n.as_str() { "A" => Some(0), "B" => Some(1), _ => None });
+        let (mut object, mut zs): (Option<i32>, [Vec<f64>; 2]) = (None, [Vec::new(), Vec::new()]);
+        let mut order: Vec<i32> = Vec::new();
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("M486 S") {
+                let digits: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '-').collect();
+                if !rest.contains("A\"") { object = digits.parse().ok().filter(|i| *i >= 0).and_then(slot); }
+            } else if let (Some(i), Some(v)) = (object, line.strip_prefix(";Z:")) {
+                if let (true, Ok(z)) = ((0..2).contains(&i), v.trim().parse::<f64>()) { if !order.contains(&i) { order.push(i); } if zs[i as usize].last() != Some(&z) { zs[i as usize].push(z); } }
+            }
+        }
+        println!("Objekt 0: {} Schichten, Z {:?}..{:?}; Objekt 1: {} Schichten, Z {:?}..{:?}", zs[0].len(), zs[0].first(), zs[0].last(), zs[1].len(), zs[1].first(), zs[1].last());
+        assert_eq!(order, [0, 1], "Druckreihenfolge des Auftrags: A vor B");
+        let fine = |z: &[f64]| z.windows(2).filter(|w| ((w[1] - w[0]) - 0.1).abs() < 0.006).count();
+        assert!(zs[0].len() > 10 && zs[1].len() > 10, "beide Objekte brauchen Schichten");
+        assert!((zs[0].last().unwrap() - 20.0).abs() < 0.01 && (zs[1].last().unwrap() - 20.0).abs() < 0.01, "jedes Teil wird bis 20 mm gedruckt");
+        assert!(zs[1].first().unwrap() < &1.0, "Z beginnt beim zweiten Teil neu (sequentiell)");
+        assert!(fine(&zs[0]) >= 40, "Zone an Teil A: feine Schichten fehlen ({} feine Schritte)", fine(&zs[0]));
+        assert_eq!(fine(&zs[1]), 0, "Zone darf Teil B nicht ändern");
+        crate::sequential::check(&text).expect("Kollisionsprüfung meldet bei 80 mm Abstand und 20 mm Höhe nichts");
     }
 
     /// Raft: Die feinen Schichten der Zone liegen auf dem Teil (Zone 5..10 mm), nicht um die Raft-Höhe verschoben.

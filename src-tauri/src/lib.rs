@@ -4,12 +4,20 @@ pub mod temps;
 pub mod zones;
 pub mod updates;
 pub mod engine_texts;
+mod bed_visual;
+mod contact_roles;
+mod endcheck;
+mod gcode_motion;
 mod engine;
+mod flash;
 mod gcode;
 mod instance;
 mod mesh;
+mod mesh_export;
+mod recovery;
 mod meshes;
 mod packet;
+mod plugins;
 mod plates;
 mod project;
 mod projects;
@@ -20,6 +28,11 @@ mod shading;
 mod supports;
 mod upload;
 mod zonepost;
+mod sequential;
+mod coasting;
+mod layer_gaps;
+mod gcode_edit;
+mod bgcode_decode;
 mod serial_control; // --simpliy-usb-monitor-alpha2
 mod util;
 mod workspace;
@@ -29,6 +42,7 @@ mod platform;
 mod flatpak;
 mod holes;
 mod printer_net;
+mod release;
 mod dialogs;
 mod thumbnails;
 #[cfg(test)]
@@ -184,7 +198,7 @@ fn export_profile(profile_id: String) -> Result<String, String> {
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     for key in ["manifest", "profile"] {
-        writer.start_file(format!("{key}.json"),options.clone()).map_err(|e|e.to_string())?;
+        writer.start_file(format!("{key}.json"),options).map_err(|e|e.to_string())?;
         writer.write_all(&serde_json::to_vec_pretty(&b[key]).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
     }
     let result = writer.finish().map_err(|e|e.to_string())?.into_inner();
@@ -330,6 +344,34 @@ async fn read_preview(path: String) -> Result<tauri::ipc::Response, String> {
         .map(tauri::ipc::Response::new)
 }
 
+/// G-Code-Editor: Text laden (nur .gcode/.bgcode bis 30 MB), prüfen, neu analysieren und als neue Datei speichern (Original bleibt unberührt).
+#[tauri::command]
+async fn gcode_read_text(path: String) -> Result<String, String> {
+    blocking(move || gcode_edit::read_text(&path)).await
+}
+
+#[tauri::command]
+async fn gcode_validate(text: String) -> Result<Vec<gcode_edit::Issue>, String> {
+    blocking(move || Ok(gcode_edit::validate(&text))).await
+}
+
+#[tauri::command]
+async fn gcode_preview_text(text: String) -> Result<tauri::ipc::Response, String> {
+    blocking(move || gcode::parse(&text, |_| {})?.packet()).await.map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+async fn gcode_save_new(text: String, target: String, source: Option<String>) -> Result<String, String> {
+    blocking(move || {
+        let record = release::assess_edit(source.as_deref(), &text)?;
+        // Ohne neuen Prüfstand wird die Kennzeile entfernt: Die Datei gilt dann ausdrücklich als ungeprüft.
+        let text = if record.is_some() { text } else { release::without_marker(&text) };
+        let saved = gcode_edit::save_new(&text, &target, source.as_deref())?;
+        if let Some(record) = record { release::register(std::path::Path::new(&saved), &record)?; }
+        Ok(saved)
+    }).await
+}
+
 #[tauri::command]
 async fn query_prusa_profiles(engine_path: String, printer: Option<String>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || query_profiles(&engine_path, printer)).await.map_err(|e|e.to_string())?
@@ -470,6 +512,10 @@ async fn download_app_update(url: String, name: String) -> Result<String, String
     tauri::async_runtime::spawn_blocking(move || updates::download_app(&url, &name, &download_step)).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
+async fn bed_visual(engine_path: String, names: Vec<String>, custom_texture: String, custom_model: String) -> Result<Value, String> {
+    blocking(move || Ok(bed_visual::visual(&engine_path, &names, &custom_texture, &custom_model))).await
+}
+#[tauri::command]
 async fn engine_releases() -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(updates::engine_releases).await.map_err(|e| e.to_string())?
 }
@@ -501,11 +547,13 @@ fn serial_disconnect() -> Result<serial_control::SerialSnapshot, String> { seria
 fn serial_snapshot() -> Result<serial_control::SerialSnapshot, String> { serial_control::snapshot() }
 #[tauri::command]
 fn serial_query(command: String) -> Result<(), String> { serial_control::send_query(command) }
+#[tauri::command]
+fn serial_control(control: serial_control::Control) -> Result<(), String> { serial_control::send_control(control) }
 
 #[tauri::command]
 fn legal_texts() -> Value {
     json!({
-        "license": include_str!("../../legal/LIZENZ.md"),
+        "license": concat!(include_str!("../../legal/LIZENZ.md"), "\n---\n\n", include_str!("../../LICENSE")),
         "notices": include_str!("../../legal/THIRD-PARTY-NOTICES.md"),
         "inventory": include_str!("../../legal/KOMPONENTEN.md"),
         "version": env!("CARGO_PKG_VERSION"),
@@ -543,6 +591,7 @@ pub fn run() {
             use tauri::Manager;
             // Version im Titel, damit zwei offene Programmstaende unterscheidbar sind.
             for (_, window) in app.webview_windows() {
+                recovery::watch(&window);
                 let _ = window.set_title(concat!("Simpliy Slicing ", env!("CARGO_PKG_VERSION")));
             }
             Ok(())
@@ -556,7 +605,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![serial_ports,serial_connect,serial_disconnect,serial_snapshot,serial_query,workspace::get_workspace,workspace::save_workspace,import_profile,export_profile,detect_engine,dialogs::choose_models,dialogs::choose_output,load_mesh,read_preview,query_prusa_profiles,prusa_import,thumbnails::add_thumbnails,set_unsaved,close_app,printer_net::printer_view_show,printer_net::printer_view_hide,engine_base_config,slicing::slicing_status,slicing::slicing_progress,slicing::slice_project,slicing::slice_preview,slicing::export_preview,slicing::export_project,slicing::cancel_slicing,printer_net::open_printer_web,dialogs::choose_project,dialogs::choose_folder,dialogs::choose_gcode,save_project,open_project,workspace::backup_workspace,fonts::list_fonts,holes::hole_scan,holes::hole_adjust,fonts::read_font,check_mesh,repair_mesh,calibration_save,support_schema,support_plate,support_edit,support_hover,support_stl,support_prepare,printer_net::printer_test,printer_net::printer_upload,download_progress,check_app_update,download_app_update,engine_releases,engine_auto_update,install_engine,legal_texts,set_app_icon,engine_texts])
+        .invoke_handler(tauri::generate_handler![bed_visual,gcode_read_text,gcode_validate,gcode_preview_text,gcode_save_new,serial_ports,serial_connect,serial_disconnect,serial_snapshot,serial_query,serial_control,workspace::get_workspace,workspace::save_workspace,import_profile,export_profile,detect_engine,dialogs::choose_models,dialogs::choose_output,load_mesh,read_preview,query_prusa_profiles,prusa_import,thumbnails::add_thumbnails,set_unsaved,close_app,printer_net::printer_view_show,printer_net::printer_view_hide,engine_base_config,slicing::slicing_status,slicing::slicing_progress,slicing::slice_project,slicing::keep_previews, slicing::slice_preview,slicing::export_preview,slicing::export_project,slicing::cancel_slicing,printer_net::open_printer_web,dialogs::choose_project,dialogs::choose_folder,dialogs::choose_gcode,mesh_export::export_mesh,flash::flash_boards,flash::flash_check,flash::flash_run,flash::choose_flash_file,plugins::plugins_list,plugins::plugin_inspect,plugins::plugin_install,plugins::plugin_enable,plugins::plugins_disable_all,plugins::plugin_rollback,plugins::plugin_remove,plugins::plugin_settings,plugins::plugin_export_settings,plugins::plugin_import_settings,plugins::choose_plugin_file,meshes::file_stamps,recovery::ui_step,save_project,open_project,workspace::backup_workspace,fonts::list_fonts,holes::hole_scan,holes::hole_adjust,fonts::read_font,check_mesh,repair_mesh,calibration_save,support_schema,support_plate,support_edit,support_hover,support_stl,support_prepare,printer_net::printer_test,printer_net::printer_upload,download_progress,check_app_update,download_app_update,engine_releases,engine_auto_update,install_engine,legal_texts,set_app_icon,engine_texts])
         .run(tauri::generate_context!())
         .expect("Simpliy Slicing: nativer Tauri-Start fehlgeschlagen");
 }

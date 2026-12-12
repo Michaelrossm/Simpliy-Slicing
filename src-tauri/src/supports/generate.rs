@@ -162,6 +162,104 @@ pub fn styled(mut support: Support, s: &Settings, area: f64) -> Support {
     support
 }
 
+/// „Gemischt“, zweiter Durchgang: Wo es die Geometrie hergibt, ersetzen Knotenblech und Fächer den Baum.
+/// Knotenblech: eine Wand steht nah genug, um die Spitze schräg abzufangen (spart den Weg bis unten und Narben auf Oberseiten).
+/// Fächer: wenige dicht beieinander liegende Punkte unter einer kleinen Fläche, hoch genug für einen gemeinsamen Stamm.
+fn refine(world: &World, lookup: &Lookup, supports: &mut [Support], areas: &[f64], s: &Settings) {
+    let set = |support: &mut Support, style: &str| {
+        support.size = None;
+        support.shape = Some(s.shape().to_map());
+        support.style = Some(style.to_owned());
+        support.mixed = Some(true);
+    };
+    let tree = |p: &Support| p.style.as_deref() == Some("tree");
+    if s.gusset_reach > 0.0 && s.placement != "buildplate" {
+        for support in supports.iter_mut().filter(|p| tree(p)) {
+            let height = support.surface_z - support.bottom_z;
+            let Some(reach) = wall_distance(world, lookup, support, s) else { continue };
+            // Über dem Bett lohnt es nur, wenn der Weg zur Wand deutlich kürzer ist als nach unten.
+            if support.landing.as_deref() == Some("model") || reach <= height * GUSSET_SHARE {
+                set(support, "gusset");
+            }
+        }
+    }
+    let most = s.fan_count.ceil() as usize;
+    if s.fan_area <= 0.0 || most < FAN_LEAST {
+        return;
+    }
+    let fits = |p: &Support, area: f64| tree(p) && p.landing.as_deref() == Some("bed") && area > 0.0 && area <= s.fan_area && p.surface_z - p.bottom_z >= FAN_HEIGHT;
+    let open: Vec<usize> = (0..supports.len()).filter(|&i| fits(&supports[i], areas.get(i).copied().unwrap_or(0.0))).collect();
+    let mut taken = vec![false; supports.len()];
+    for &first in &open {
+        if taken[first] {
+            continue;
+        }
+        let a = &supports[first];
+        let mut group: Vec<(f64, usize)> = open
+            .iter()
+            .filter(|&&i| !taken[i])
+            .map(|&i| ((supports[i].x - a.x).hypot(supports[i].y - a.y), i))
+            .filter(|&(d, i)| d <= FAN_RADIUS && (supports[i].surface_z - a.surface_z).abs() <= 2.0)
+            .collect();
+        if group.len() < FAN_LEAST {
+            continue;
+        }
+        group.sort_by(|p, q| p.0.total_cmp(&q.0).then(p.1.cmp(&q.1)));
+        for &(_, i) in group.iter().take(most) {
+            taken[i] = true;
+            set(&mut supports[i], "fan");
+        }
+    }
+}
+
+/// Über dem Bett: Knotenblech nur, wenn der Weg zur Wand höchstens diesen Anteil der Höhe beträgt (sonst teilen sich Bäume einen Stamm).
+const GUSSET_SHARE: f64 = 0.35;
+const FAN_LEAST: usize = 3;
+const FAN_RADIUS: f64 = 9.0;
+const FAN_HEIGHT: f64 = 10.0;
+
+/// Waagerechter Weg (zugleich Höhenverlust bei 45°) von der Spitze zu einer Wand, an der ein Knotenblech ankern kann.
+fn wall_distance(world: &World, lookup: &Lookup, support: &Support, s: &Settings) -> Option<f64> {
+    let inside = |x: f64, y: f64, z: f64| {
+        let faces: Vec<&Face> = world.faces_at(lookup, x, y).collect();
+        inside_before_surface(&faces, x, y, z)
+    };
+    // Wie der Stützenbauer: unter der Spitze beginnen und höchstens im Astwinkel (bis 45°) zur Wand laufen.
+    let shape = s.shape();
+    let tan = (shape.branch_angle.min(45.0) * PI / 180.0).tan();
+    let start = support.top_z - shape.tip_height;
+    let side = shape.body_width / 2.0;
+    let mut best: Option<f64> = None;
+    for step in 0..16 {
+        let angle = f64::from(step) * PI / 8.0;
+        let (ux, uy) = (angle.cos(), angle.sin());
+        let mut d = 0.8;
+        while d <= s.gusset_reach && best.is_none_or(|b| d < b) {
+            let z = start - d / tan;
+            if z < s.bed_z + 1.0 {
+                break;
+            }
+            // Der Ast braucht seitlich Platz, sonst findet der Stützenbauer keinen Weg.
+            let open = d < side + 0.8 || ![-1.0, 1.0].iter().any(|n| inside(support.x + ux * (d - side - 0.8) - uy * side * n, support.y + uy * (d - side - 0.8) + ux * side * n, z + (side + 0.8) / tan));
+            if !open {
+                break;
+            }
+            if inside(support.x + ux * d, support.y + uy * d, z) {
+                // Wand, keine Oberseite: sie reicht weiter hinauf, und kurz davor ist darunter noch Luft.
+                let beyond = d + 0.6;
+                let before = (d - 1.0).max(0.0);
+                let wall = z - 0.6 / tan;
+                if inside(support.x + ux * beyond, support.y + uy * beyond, z + 1.0) && !inside(support.x + ux * before, support.y + uy * before, z - 0.8) && inside(support.x + ux * beyond, support.y + uy * beyond, wall) {
+                    best = Some(d);
+                }
+                break;
+            }
+            d += 0.8;
+        }
+    }
+    best
+}
+
 /// Liegt der Punkt schon in einem anderen Koerper? Beide Seiten fragen: Genau auf einer Aussenkante zaehlt er als innen.
 fn inside_before_surface(faces: &[&Face], x: f64, y: f64, surface: f64) -> bool {
     [(1.3, 0.7), (-1.3, -0.7), (0.7, -1.3), (-0.7, 1.3)].iter().any(|(a, b)| {
@@ -231,6 +329,7 @@ fn assemble(faces: &[&Face], spot: &Spot, s: &Settings, source: &str, id: String
         size: None,
         shape: None,
         placed: None,
+        mixed: None,
         slim: false,
         extra: serde_json::Map::new(),
     })
@@ -339,6 +438,7 @@ pub fn automatic(world: &World, s: &Settings, only: Option<usize>) -> Generated 
     }
 
     let mut supports: Vec<Support> = Vec::new();
+    let mut areas: Vec<f64> = Vec::new();
     let limit = s.max_supports as usize;
     'cells: for ((ix, iy), levels) in &mut cells {
         levels.sort_by(|a, b| a.z.total_cmp(&b.z));
@@ -358,6 +458,7 @@ pub fn automatic(world: &World, s: &Settings, only: Option<usize>) -> Generated 
                     .copied()
                     .unwrap_or(0.0);
                 supports.push(styled(support, s, area));
+                areas.push(area);
             }
             if supports.len() >= limit {
                 truncated = true;
@@ -391,6 +492,9 @@ pub fn automatic(world: &World, s: &Settings, only: Option<usize>) -> Generated 
                 supports.push(made);
             }
         }
+    }
+    if s.style == "auto" {
+        refine(world, &lookup, &mut supports, &areas, s);
     }
     Generated { supports, truncated }
 }
@@ -552,6 +656,32 @@ mod tests {
         assert_eq!((centre[1].bottom_z, centre[1].surface_z), (14.0, 20.0));
         let bed_only = Settings { placement: "buildplate".into(), ..settings() };
         assert!(automatic(&world, &bed_only, None).supports.iter().all(|p| p.landing.as_deref() != Some("model")));
+    }
+
+    fn styles(world: &World, s: &Settings) -> Vec<String> {
+        automatic(world, s, None).supports.into_iter().filter_map(|p| p.style).collect()
+    }
+
+    #[test]
+    fn mixed_uses_gussets_beside_a_wall_and_fans_under_small_high_plates() {
+        // Knotenblech und Fächer sind zuschaltbar, voreingestellt aus (noch nicht freigegeben)
+        assert_eq!((settings().gusset_reach, settings().fan_area), (0.0, 0.0));
+        let auto = Settings { style: "auto".into(), gusset_reach: 12.0, fan_area: 120.0, ..settings() };
+        // Sims an einer hohen Wand
+        let ledge = boxes(&[[4.0, 30.0, 40.0, 10.0, 20.0, 20.0], [8.0, 30.0, 2.0, 16.0, 20.0, 31.0]]);
+        let made = styles(&ledge, &auto);
+        assert!(!made.is_empty() && made.iter().all(|s| s == "gusset"), "{made:?}");
+        let bed_only = Settings { placement: "buildplate".into(), ..auto.clone() };
+        assert!(!styles(&ledge, &bed_only).iter().any(|s| s == "gusset"), "nur Druckbett: nichts an der Wand");
+        // Kleine Platte hoch in der Luft, keine Wand
+        let plate = boxes(&[[10.0, 10.0, 2.0, 50.0, 50.0, 31.0]]);
+        let made = styles(&plate, &auto);
+        assert!(made.iter().filter(|s| *s == "fan").count() >= 3 && !made.iter().any(|s| s == "gusset"), "{made:?}");
+        let off = Settings { gusset_reach: 0.0, fan_area: 0.0, ..auto.clone() };
+        assert!(styles(&plate, &off).iter().chain(styles(&ledge, &off).iter()).all(|s| s == "tree"));
+        // Große Fläche über dem Bett bleibt Pfeiler, niedrige bleibt Mini
+        assert!(styles(&boxes(&[[30.0, 30.0, 2.0, 50.0, 50.0, 31.0]]), &auto).iter().all(|s| s == "pillar"));
+        assert!(styles(&boxes(&[[10.0, 10.0, 2.0, 50.0, 50.0, 4.0]]), &auto).iter().all(|s| s == "mini"));
     }
 
     #[test]

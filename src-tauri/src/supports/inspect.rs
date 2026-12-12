@@ -10,7 +10,7 @@ const JOINED: f64 = 0.8; // mm, so nah gehoeren Proben zu einer Insel
 const HELD: f64 = 0.15; // Anteil einer Insel, der mindestens aufliegt
 const BED: f64 = 0.03;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Check {
     /// Von Prusa gebauter Pfeiler.
     Pillar {
@@ -44,6 +44,8 @@ pub enum Check {
         samples: Vec<[f64; 3]>,
         underside: Vec<[f64; 3]>,
     },
+    /// Gewollter Wandkontakt eines Knotenblechs: nur hier und nur bis zu dieser Tiefe ist Überlappung kein Fehler.
+    Anchor { x: f64, y: f64, z: f64, r: f64, height: f64, depth: f64, layer: f64 },
     /// Stichprobe an einem Ast.
     Branch { x: f64, y: f64, z: f64, r: f64, layer: f64 },
 }
@@ -52,8 +54,25 @@ impl Check {
     fn place(&self) -> [f64; 3] {
         match self {
             Check::Pillar { x, y, surface, .. } | Check::Tip { x, y, surface, .. } => [*x, *y, *surface],
-            Check::Branch { x, y, z, .. } => [*x, *y, *z],
+            Check::Branch { x, y, z, .. } | Check::Anchor { x, y, z, .. } => [*x, *y, *z],
         }
+    }
+}
+
+impl Report {
+    /// Nicht freigabefähig: schwebende oder fehlende Stützbahnen oder unbeabsichtigtes Verschmelzen.
+    pub fn blocking(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if !self.floating.is_empty() { out.push(format!("{} schwebende Stellen", self.floating.len())); }
+        if !self.missing.is_empty() { out.push(format!("{} fehlende Stützen", self.missing.len())); }
+        if self.fused_count > 0 { out.push(format!("{} verschmolzene Bahnen (bis {:.2} mm)", self.fused_count, self.deepest)); }
+        out
+    }
+
+    /// Keine andere Fehlerart hat zugenommen.
+    pub fn not_worse_than(&self, before: &Report) -> bool {
+        self.missing.len() <= before.missing.len() && self.broken.len() <= before.broken.len() && self.weak.len() <= before.weak.len()
+            && self.fused_count <= before.fused_count && self.too_close_count <= before.too_close_count
     }
 }
 
@@ -74,6 +93,18 @@ pub struct Report {
     pub plain: usize,
     /// Stuetzbahnen ohne Material darunter.
     pub floating: Vec<[f64; 3]>,
+    /// Zu jeder Stelle in `floating`: Ausdehnung, Herkunft und nächstes Material darunter (für die örtliche Reparatur).
+    pub islands: Vec<Island>,
+    /// Alle unbeabsichtigt verschmolzenen bzw. zu nahen Bahnen; die Listen unten halten nur Beispiele.
+    pub fused_count: usize,
+    pub too_close_count: usize,
+    /// Quader um verschmolzene eigene Bahnen (x0, y0, z0, x1, y1, z1): dort kann der Stützkörper ausgeschnitten werden.
+    pub trims: Vec<[f64; 6]>,
+    /// Bahnen an gekennzeichneten Wandkontakten innerhalb der erlaubten Tiefe.
+    pub intended: usize,
+    /// Eindringtiefe je Beispiel in `fused` (mm) und die größte aller unbeabsichtigten.
+    pub fused_depth: Vec<f64>,
+    pub deepest: f64,
     /// Eigene Stützbahnen, die mit einer Modellbahn derselben Schicht verschmelzen (Überlappung, nicht nur Berührung).
     pub fused: Vec<[f64; 3]>,
     /// Eigene Stützbahnen, über denen die nächste Modellbahn näher liegt als der eingestellte Kontaktabstand.
@@ -81,6 +112,30 @@ pub struct Report {
     /// Stützen ohne Unterseitenpunkte: Die Kontaktabdeckung konnte nicht geprüft werden (zählt nicht als erfüllt).
     pub unverified: usize,
 }
+
+/// Eine schwebende Bahninsel.
+#[derive(Clone, Debug)]
+pub struct Island {
+    pub at: [f64; 3],
+    /// [x0, y0, x1, y1] der Bahnmitten.
+    pub bounds: [f64; 4],
+    /// Unterseite der schwebenden Schicht.
+    pub bottom: f64,
+    /// Eigene Stützbahn (sonst von der Engine).
+    pub own: bool,
+    /// Oberkante des nächsten Materials senkrecht unter der Mitte (höchstens `PROP_DEPTH` tiefer).
+    pub base: Option<f64>,
+    /// Nächster Punkt des tragenden Materials in Höhe `base` (x, y): bis dorthin muss ein Stützblock reichen.
+    pub base_at: Option<[f64; 2]>,
+}
+
+/// So tief darf ein örtlicher Stützblock höchstens reichen (mm).
+const PROP_DEPTH: f64 = 2.0;
+/// So weit neben der Inselmitte darf das tragende Material eines Stützblocks liegen (mm). Der Block wird bis dorthin verbreitert;
+/// 1,6 mm deckt auch die Kante einer Kontaktplatte bei 0,6-mm-Linien (Düse 0,5) ab.
+const PROP_REACH: f64 = 1.6;
+/// Bauteilmaterial als Auflage nur so nah wie bisher (mm).
+const OLD_REACH: f64 = 1.0;
 
 struct Bead {
     ax: f64,
@@ -120,6 +175,14 @@ impl Bead {
 struct Beads {
     list: Vec<Bead>,
     cells: FastMap<(i32, i32), Vec<u32>>,
+}
+
+/// Nächster Punkt der Strecke a–b zu p.
+fn closest(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> [f64; 2] {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len = dx * dx + dy * dy;
+    let t = if len > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len).clamp(0.0, 1.0) } else { 0.0 };
+    [a[0] + t * dx, a[1] + t * dy]
 }
 
 fn segment_distance(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> f64 {
@@ -252,7 +315,7 @@ impl GapField {
         for check in checks {
             let (x, y, gap, layer) = match check {
                 Check::Pillar { x, y, gap, bottom_gap, layer, .. } | Check::Tip { x, y, gap, bottom_gap, layer, .. } => (*x, *y, gap.max(*bottom_gap), *layer),
-                Check::Branch { .. } => continue,
+                Check::Branch { .. } | Check::Anchor { .. } => continue,
             };
             let gap = gap.max((gap / layer - 1e-6).ceil() * layer);
             widest = Some(widest.map_or((gap, layer), |most: (f64, f64)| if gap > most.0 { (gap, layer) } else { most }));
@@ -269,7 +332,7 @@ impl GapField {
             for dy in -2..=2 {
                 for &([px, py], gap, layer) in self.points.get(&(cx + dx, cy + dy)).map_or(&[][..], Vec::as_slice) {
                     let d = (px - x).hypot(py - y);
-                    if d <= 2.0 * GAP_CELL && best.map_or(true, |(nearest, _)| d < nearest) {
+                    if d <= 2.0 * GAP_CELL && best.is_none_or(|(nearest, _)| d < nearest) {
                         best = Some((d, (gap, layer)));
                     }
                 }
@@ -284,7 +347,7 @@ impl GapField {
 }
 
 /// Zusammenhaengende Stuetzinseln einer Schicht, die fast nirgends aufliegen.
-fn floating(preview: &Preview, gaps: &GapField) -> Vec<[f64; 3]> {
+fn floating(preview: &Preview, gaps: &GapField) -> Vec<Island> {
     let counts: Vec<bool> = preview.roles.iter().map(|role| is_support(role) || is_model(role)).collect();
     let supports: Vec<bool> = preview.roles.iter().map(|role| is_support(role)).collect();
     let end = |list: &[f32], i: usize| [0, 1, 2].map(|a| f64::from(list[i * 3 + a]));
@@ -406,22 +469,90 @@ fn floating(preview: &Preview, gaps: &GapField) -> Vec<[f64; 3]> {
                     let bounds = [0,1].map(|axis| (island.iter().map(|&i| points[i].0[axis]).fold(f64::INFINITY, f64::min), island.iter().map(|&i| points[i].0[axis]).fold(f64::NEG_INFINITY, f64::max)));
                     println!("FLOATING z={z:.4} bounds={bounds:?} points={} held={held} ownrole={} ownwidth={} ownheight={} first={:?} nearest_below={nearest:?} allowed_radius={} gap={gap}", island.len(), preview.roles[preview.role[first.1 as usize] as usize], preview.width[first.1 as usize], preview.height[first.1 as usize], first.0, preview.width[first.1 as usize]*0.9);
                 }
-                found.push([centre(0), centre(1), points[start].0[2]]);
+                let range = |axis: usize| island.iter().map(|&i| points[i].0[axis]).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
+                let ((x0, x1), (y0, y1)) = (range(0), range(1));
+                let first = points[start];
+                let bottom = first.0[2] - f64::from(preview.height[first.1 as usize]);
+                let (x, y) = (centre(0), centre(1));
+                // Ein Stützblock ist mindestens 1,4 mm breit und findet auch seitlich versetztes Material.
+                let reach = PROP_REACH;
+                let mut base = None::<f64>;
+                let mut base_at = None::<(Option<[f64; 2]>, f64)>;
+                for iz in level(bottom - PROP_DEPTH)..=level(bottom) {
+                    for ix in coarse(x - reach)..=coarse(x + reach) {
+                        for iy in coarse(y - reach)..=coarse(y + reach) {
+                            for &other in below.get(&(ix, iy, iz)).map_or(&[][..], Vec::as_slice) {
+                                let (a, b) = (end(&preview.from, other as usize), end(&preview.to, other as usize));
+                                let away = segment_distance([a[0], a[1]], [b[0], b[1]], [x, y]);
+                                if b[2] < bottom - 0.02 && b[2] >= bottom - PROP_DEPTH && (away <= OLD_REACH || (away <= reach && is_support(&preview.roles[preview.role[other as usize] as usize]))) {
+                                    // Höchstes Material zuerst, bei gleicher Höhe das nächste.
+                                    let better = match base { None => true, Some(z) => b[2] > z + 1e-6 || ((b[2] - z).abs() <= 1e-6 && base_at.is_some_and(|(_, d)| away < d)) };
+                                    if better {
+                                        base = Some(b[2]);
+                                        // Nur zu Stützmaterial hin verbreitern; neben einer Bauteilwand würde der Block mit ihr verschmelzen.
+                                        let support = is_support(&preview.roles[preview.role[other as usize] as usize]);
+                                        base_at = Some((support.then(|| closest([a[0], a[1]], [b[0], b[1]], [x, y])), away));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                let own = preview.support_origin.get(first.1 as usize) == Some(&1);
+                found.push(Island { at: [x, y, first.0[2]], bounds: [x0, y0, x1, y1], bottom, own, base, base_at: base_at.and_then(|(p, _)| p) });
             }
         }
     }
     found
 }
 
-const MODEL_CONTACT_LIMIT: usize = 50;
+/// So viele Beispielstellen werden behalten; gezählt wird alles.
+const MODEL_CONTACT_EXAMPLES: usize = 50;
+const TRIM_LIMIT: usize = 600;
+/// Zusätzlicher Abstand zum Rand der Bauteilbahn beim Ausschneiden.
+const TRIM_CLEAR: f64 = 0.08;
+
+/// Kleine Quader entlang genau des Stücks der Bauteilbahn c–d, dem die Stützbahn a–b zu nahe kommt. Der übrige Stützkörper bleibt stehen.
+/// Halbe Kantenlänge = halbe Bauteilbahn + halbe Stützbahn + Abstand: Kontaktpolster ohne Umrandung druckt die Engine
+/// als Linien, deren Mitte auf dem Rand des Bereichs liegt. Ein Ausschnitt nur um die Bauteilbahn ließe die Linien eine
+/// halbe Breite in die Bauteilbahn ragen (gemessen 2026-12-08: tech-ygantry-x90, 38 → 38 Bahnen trotz 104 Ausschnitten).
+fn trim_along(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2], touch: f64, _other_width: f64, z: [f64; 2], out: &mut Vec<[f64; 6]>) {
+    let steps = ((d[0] - c[0]).hypot(d[1] - c[1]) / 0.15).ceil().clamp(1.0, 400.0) as usize;
+    let half = touch + TRIM_CLEAR;
+    for step in 0..=steps {
+        let t = step as f64 / steps as f64;
+        let p = [c[0] + (d[0] - c[0]) * t, c[1] + (d[1] - c[1]) * t];
+        if segment_distance(a, b, p) < touch && out.len() < 40 {
+            out.push([p[0] - half, p[1] - half, z[0], p[0] + half, p[1] + half, z[1]]);
+        }
+    }
+}
+
+#[derive(Default)]
+struct Contacts {
+    fused: Vec<[f64; 3]>,
+    fused_depth: Vec<f64>,
+    trims: Vec<[f64; 6]>,
+    too_close: Vec<[f64; 3]>,
+    fused_count: usize,
+    too_close_count: usize,
+    intended: usize,
+    deepest: f64,
+}
 
 /// Eigene Stützbahnen gegen Modellbahnen: Verschmelzen in derselben Schicht und zu kleiner Abstand nach oben.
 /// Berührung am Rand (XY-Abstand 0) ist erlaubt, gemeldet wird erst echte Überlappung.
-fn model_contact(preview: &Preview, gaps: Option<&GapField>) -> (Vec<[f64; 3]>, Vec<[f64; 3]>) {
-    let (mut fused, mut too_close) = (Vec::new(), Vec::new());
-    let Some(gaps) = gaps else { return (fused, too_close) };
+fn model_contact(preview: &Preview, gaps: Option<&GapField>, checks: &[Check]) -> Contacts {
+    let mut out = Contacts::default();
+    let Some(gaps) = gaps else { return out };
     if preview.support_origin.len() != preview.count() || !preview.support_origin.contains(&1) {
-        return (fused, too_close);
+        return out;
+    }
+    let mut anchors: FastMap<(i32, i32), Vec<[f64; 6]>> = FastMap::default();
+    for check in checks {
+        if let Check::Anchor { x, y, z, r, height, depth, layer } = check {
+            anchors.entry((cell(*x), cell(*y))).or_default().push([*x, *y, z - layer - 0.02, z + height + layer + 0.02, *r, *depth]);
+        }
     }
     let kinds: Vec<(bool, bool)> = preview.roles.iter().map(|role| (is_support(role), is_model(role))).collect();
     let point = |v: &[f32], i: usize| [f64::from(v[3 * i]), f64::from(v[3 * i + 1]), f64::from(v[3 * i + 2])];
@@ -434,9 +565,11 @@ fn model_contact(preview: &Preview, gaps: Option<&GapField>) -> (Vec<[f64; 3]>, 
             for k in 0..2 { min[k] = min[k].min(a[k].min(b[k])); max[k] = max[k].max(a[k].max(b[k])); }
         }
     }
-    if min[0] > max[0] { return (fused, too_close); }
+    if min[0] > max[0] { return out; }
     let near = |a: [f64; 3], b: [f64; 3]| a[0].max(b[0]) >= min[0] - 3.0 && a[0].min(b[0]) <= max[0] + 3.0 && a[1].max(b[1]) >= min[1] - 3.0 && a[1].min(b[1]) <= max[1] + 3.0;
-    let mut cells: FastMap<(i32, i32), Vec<usize>> = FastMap::default();
+    // Nach Ort und Höhe: Sonst würde jede Stützbahn alle Schichten darüber und darunter mit durchsuchen.
+    let level = |z: f64| (z * 2.0).floor() as i32;
+    let mut cells: FastMap<(i32, i32, i32), Vec<usize>> = FastMap::default();
     for i in 0..preview.count() {
         let (_, model) = kinds[preview.role[i] as usize];
         if !model || preview.support_origin[i] == 1 { continue; }
@@ -444,14 +577,13 @@ fn model_contact(preview: &Preview, gaps: Option<&GapField>) -> (Vec<[f64; 3]>, 
         if !near(a, b) { continue; }
         let radius = f64::from(preview.width[i]).max(0.0) / 2.0;
         for ix in grid(a[0].min(b[0]) - radius)..=grid(a[0].max(b[0]) + radius) {
-            for iy in grid(a[1].min(b[1]) - radius)..=grid(a[1].max(b[1]) + radius) { cells.entry((ix, iy)).or_default().push(i); }
+            for iy in grid(a[1].min(b[1]) - radius)..=grid(a[1].max(b[1]) + radius) { cells.entry((ix, iy, level(b[2]))).or_default().push(i); }
         }
     }
     let mut seen = vec![0u32; preview.count()];
     let mut stamp = 0u32;
     for i in 0..preview.count() {
         if preview.support_origin[i] != 1 || !kinds[preview.role[i] as usize].0 { continue; }
-        if fused.len() >= MODEL_CONTACT_LIMIT && too_close.len() >= MODEL_CONTACT_LIMIT { break; }
         stamp = stamp.wrapping_add(1);
         if stamp == 0 { seen.fill(0); stamp = 1; }
         let (a, b) = (point(&preview.from, i), point(&preview.to, i));
@@ -460,33 +592,63 @@ fn model_contact(preview: &Preview, gaps: Option<&GapField>) -> (Vec<[f64; 3]>, 
         // Gemessen wird an der Schichtgrenze: Brückenbahnen melden 0,4 mm Höhe, liegen aber in einer normalen Schicht.
         let (gap, layer) = gaps.at_with_layer(middle[0], middle[1]);
         let (top, low) = (b[2], b[2] - layer);
-        let mut done = (false, false);
+        // Tiefste Überlappung in derselben Schicht über alle Modellbahnen.
+        let (mut depth, mut near_above) = (0.0f64, false);
+        let mut cuts: Vec<[f64; 6]> = Vec::new();
+        // Ausschnitte, falls diese Stützbahn zu nahe unter einer Bauteilbahn liegt: nur ihre eigene (oberste) Schicht.
+        let mut close_cuts: Vec<[f64; 6]> = Vec::new();
         for ix in grid(a[0].min(b[0]) - width / 2.0)..=grid(a[0].max(b[0]) + width / 2.0) {
             for iy in grid(a[1].min(b[1]) - width / 2.0)..=grid(a[1].max(b[1]) + width / 2.0) {
-                for &j in cells.get(&(ix, iy)).map_or(&[][..], Vec::as_slice) {
+                // Nur Modellbahnen, die diese Schicht schneiden oder im Abstand darüber liegen.
+                for &j in (level(low - 0.05)..=level(top + gap + layer + 0.05)).flat_map(|iz| cells.get(&(ix, iy, iz)).map_or(&[][..], Vec::as_slice)) {
                     if seen[j] == stamp { continue; }
                     seen[j] = stamp;
                     let (c, d) = (point(&preview.from, j), point(&preview.to, j));
                     let other_width = f64::from(preview.width[j]).max(0.0);
                     let (other_top, other_low) = (d[2], d[2] - layer);
-                    let reach = (width + other_width) / 2.0 - 0.1;
-                    if reach <= 0.0 || segment_gap([a[0], a[1]], [b[0], b[1]], [c[0], c[1]], [d[0], d[1]]) >= reach { continue; }
-                    if !done.0 && top.min(other_top) - low.max(other_low) > 0.02 {
-                        fused.push([middle[0], middle[1], top]);
-                        done.0 = true;
-                    } else if !done.1 && other_low >= top - 0.02 {
-                        // Gemeldet wird, wenn weniger als die Hälfte des Abstands bleibt (also fast aufliegend). Prusa schneidet auf
-                        // Schichtmitte, daher kann der Abstand um bis zu eine halbe Schicht von der Einstellung abweichen.
-                        if other_low - top < 0.5 * gap - 0.02 {
-                            too_close.push([middle[0], middle[1], top]);
-                            done.1 = true;
+                    let touch = (width + other_width) / 2.0;
+                    let apart = segment_gap([a[0], a[1]], [b[0], b[1]], [c[0], c[1]], [d[0], d[1]]);
+                    if touch - 0.1 <= 0.0 || apart >= touch - 0.1 { continue; }
+                    if top.min(other_top) - low.max(other_low) > 0.02 {
+                        depth = depth.max(touch - apart);
+                    trim_along([a[0], a[1]], [b[0], b[1]], [c[0], c[1]], [d[0], d[1]], touch, other_width, [low, top], &mut cuts);
+                    } else if other_low >= top - 0.02 {
+                        // Prusa schneidet auf Schichtmitte, daher weicht der gemessene Abstand um bis zu eine halbe Schicht von der
+                        // Einstellung ab. Gemeldet wird nur, was unter dieser unvermeidbaren Grenze (Abstand − halbe Schicht) liegt.
+                        if other_low - top < gap - 0.5 * layer - 0.02 {
+                            near_above = true;
+                            // Gemessen 2026-12-08 an organisch-figur (X 103,3 Y 108,3 Z 46,6): Eine nach außen wandernde Wand
+                            // legt ihre Bahn eine Schicht höher 0,1–0,3 mm über das Ende der Kontaktbahn, ohne Höhenabstand.
+                            trim_along([a[0], a[1]], [b[0], b[1]], [c[0], c[1]], [d[0], d[1]], touch, other_width, [low, top], &mut close_cuts);
                         }
                     }
                 }
             }
         }
+        if depth <= 0.0 && !near_above { continue; }
+        let intended = (-1..=1).any(|dx| (-1..=1).any(|dy| anchors.get(&(cell(middle[0]) + dx, cell(middle[1]) + dy)).is_some_and(|list| list.iter().any(|&[x, y, from, to, r, allowed]|
+            top >= from && top <= to && depth <= allowed + 1e-6 && segment_distance([a[0], a[1]], [b[0], b[1]], [x, y]) <= r))));
+        if intended {
+            out.intended += 1;
+            continue;
+        }
+        let at = [middle[0], middle[1], top];
+        if depth > 0.0 {
+            out.fused_count += 1;
+            out.deepest = out.deepest.max(depth);
+            if out.trims.len() < TRIM_LIMIT { out.trims.append(&mut cuts); }
+            if out.fused.len() < MODEL_CONTACT_EXAMPLES {
+                out.fused.push(at);
+                out.fused_depth.push(depth);
+            }
+        }
+        if near_above {
+            if out.trims.len() < TRIM_LIMIT { out.trims.append(&mut close_cuts); }
+            out.too_close_count += 1;
+            if out.too_close.len() < MODEL_CONTACT_EXAMPLES { out.too_close.push(at); }
+        }
     }
-    (fused, too_close)
+    out
 }
 
 /// Return the first geometric overlap of native and Simpliy support extrusion paths.
@@ -552,15 +714,20 @@ fn segment_gap(a:[f64;2],b:[f64;2],c:[f64;2],d:[f64;2])->f64 {
 
 pub fn inspect(preview: &Preview, checks: &[Check]) -> Report {
     let (beads, model_base) = beads_of(preview);
-    let mut report = Report { total: checks.iter().filter(|c| !matches!(c, Check::Branch { .. })).count(), ..Report::default() };
+    let mut report = Report { total: checks.iter().filter(|c| !matches!(c, Check::Branch { .. } | Check::Anchor { .. })).count(), ..Report::default() };
     let mut model_probes: Vec<([f64; 3], f64, f64, f64, f64)> = Vec::new();
     let gaps = GapField::new(checks);
     if let Some(gaps) = &gaps {
-        report.floating = floating(preview, gaps);
+        report.islands = floating(preview, gaps);
+        report.floating = report.islands.iter().map(|i| i.at).collect();
     }
-    (report.fused, report.too_close) = model_contact(preview, gaps.as_ref());
+    let contacts = model_contact(preview, gaps.as_ref(), checks);
+    (report.fused, report.fused_depth, report.too_close) = (contacts.fused, contacts.fused_depth, contacts.too_close);
+    report.trims = contacts.trims;
+    (report.fused_count, report.too_close_count, report.intended, report.deepest) = (contacts.fused_count, contacts.too_close_count, contacts.intended, contacts.deepest);
     for check in checks {
         match check {
+            Check::Anchor { .. } => {}
             Check::Branch { x, y, z, r, layer } => {
                 let mut at = false;
                 beads.each(*x, *y, r + 0.7, |bead| {
@@ -578,19 +745,18 @@ pub fn inspect(preview: &Preview, checks: &[Check]) -> Report {
                     any = (bead.z - z).abs() <= 1.6 * layer;
                     any
                 });
-                // Dichte Bahn unter den einzelnen Punkten, eine Linie allein reicht nicht.
+                // Stützbahnen unter genügend Punkten, eine Linie allein reicht nicht. Die Rolle zählt nicht: Prusa meldet die
+                // dichte Füllung eigener Kontaktkörper als „Internal infill“, ihre obersten Einzelbahnen als Wand.
                 let reach = width.max(0.45);
                 let mut covered = 0usize;
                 for &[sx, sy, sz] in samples {
-                    let mut dense = false;
+                    let mut held = false;
                     beads.each(sx, sy, reach, |bead| {
-                        if (bead.z - sz).abs() <= 2.2 * layer {
-                            any = true;
-                            dense = bead.face;
-                        }
-                        dense
+                        held = (bead.z - sz).abs() <= 2.2 * layer;
+                        held
                     });
-                    covered += usize::from(dense);
+                    any |= held;
+                    covered += usize::from(held);
                 }
                 if !any {
                     report.missing.push(check.place());
@@ -727,10 +893,10 @@ impl Report {
             lines.push(format!("{} Stützbahnen hängen in der Luft: {}", self.floating.len(), places(&self.floating)));
         }
         if !self.fused.is_empty() {
-            lines.push(format!("{} eigene Stützbahnen verschmelzen mit dem Bauteil (Überlappung in derselben Schicht): {}", self.fused.len(), places(&self.fused)));
+            lines.push(format!("{} eigene Stützbahnen verschmelzen mit dem Bauteil (Überlappung in derselben Schicht, bis {:.2} mm): {}", self.fused_count, self.deepest, places(&self.fused)));
         }
         if !self.too_close.is_empty() {
-            lines.push(format!("{} eigene Stützbahnen liegen fast auf dem Bauteil (weniger als der halbe eingestellte Kontaktabstand): {}", self.too_close.len(), places(&self.too_close)));
+            lines.push(format!("{} eigene Stützbahnen liegen fast auf dem Bauteil (weniger als der halbe eingestellte Kontaktabstand): {}", self.too_close_count, places(&self.too_close)));
         }
         if self.unverified > 0 {
             lines.push(format!("Bei {} von {} Stützen konnte die Kontaktfläche nicht geprüft werden (keine Unterseitenpunkte).", self.unverified, self.total));
@@ -801,6 +967,44 @@ mod tests {
     }
 
     #[test]
+    fn marked_wall_contacts_are_only_intended_up_to_their_depth_and_place() {
+        // Bahnen 0,45 breit: Abstand 0,25 ergibt 0,2 mm Eindringen
+        let preview = own_and_model(5.25, 5.0);
+        let anchor = |x: f64, depth: f64| Check::Anchor { x, y: 5.0, z: 4.9, r: 1.2, height: 1.0, depth, layer: 0.2 };
+        let report = inspect(&preview, &[pillar_at(5.0, 0.2), anchor(5.0, 0.25)]);
+        assert_eq!((report.fused_count, report.intended), (0, 1));
+        let report = inspect(&preview, &[pillar_at(5.0, 0.2), anchor(5.0, 0.15)]);
+        assert_eq!((report.fused_count, report.intended), (1, 0), "tiefer als erlaubt");
+        assert!((report.deepest - 0.2).abs() < 1e-3 && !report.blocking().is_empty());
+        assert_eq!(inspect(&preview, &[pillar_at(5.0, 0.2), anchor(40.0, 0.25)]).fused_count, 1, "anderer Ort");
+    }
+
+    #[test]
+    fn every_fused_path_is_counted_but_only_some_are_kept() {
+        let mut p = own_and_model(5.1, 5.0);
+        for _ in 0..80 {
+            let (from, to) = (p.from[0..3].to_vec(), p.to[0..3].to_vec());
+            p.from.extend(from); p.to.extend(to); p.height.push(0.2); p.width.push(0.45); p.role.push(0); p.support_origin.push(1);
+        }
+        let report = inspect(&p, &[pillar_at(5.0, 0.2)]);
+        assert_eq!((report.fused_count, report.fused.len()), (81, 50));
+        assert!(report.warning().contains("81 eigene"));
+    }
+
+    #[test]
+    fn trim_keeps_a_support_line_centred_on_its_edge_clear_of_the_part_path() {
+        // Bauteilbahn 0,38 mm breit auf y = 0, Kontaktlinie 0,40 mm breit 0,27 mm daneben (Fall tech-ygantry-x90).
+        let (part_w, own_w) = (0.38, 0.40);
+        let touch = (part_w + own_w) / 2.0;
+        let mut cuts = Vec::new();
+        super::trim_along([0.0, 0.27], [4.0, 0.27], [0.0, 0.0], [4.0, 0.0], touch, part_w, [8.4, 8.6], &mut cuts);
+        assert!(!cuts.is_empty());
+        // Die Engine legt die Linienmitte auf den neuen Rand: Abstand zur Bauteilbahn muss dann mindestens `touch` sein.
+        let edge = cuts.iter().map(|c| c[4]).fold(f64::INFINITY, f64::min);
+        assert!(edge >= touch, "Rand {edge} < {touch}: Linie ragte {:.2} mm in die Bauteilbahn", touch - edge);
+    }
+
+    #[test]
     fn own_support_fused_with_the_part_is_reported_but_edge_contact_is_not() {
         assert_eq!(inspect(&own_and_model(5.1, 5.0), &[pillar_at(5.0, 0.2)]).fused.len(), 1, "Überlappung in derselben Schicht");
         assert!(inspect(&own_and_model(5.45, 5.0), &[pillar_at(5.0, 0.2)]).fused.is_empty(), "Berührung am Rand (XY-Abstand 0) ist erlaubt");
@@ -812,10 +1016,14 @@ mod tests {
         let report = inspect(&own_and_model(5.0, 5.2), &[pillar_at(5.0, 0.4)]);
         assert_eq!(report.too_close.len(), 1, "Modellbahn liegt direkt über der Stütze, verlangt sind 0,4 mm");
         assert!(report.warning().contains("Kontaktabstand"), "{}", report.warning());
+        // Reparatur: Ausschnitt nur in der Schicht der Stützbahn (5,0 − 0,2 … 5,0), nicht in der Bauteilbahn darüber.
+        assert!(!report.trims.is_empty(), "zu nahe Stützbahn bekommt einen Ausschnitt");
+        assert!(report.trims.iter().all(|c| c[2] >= 4.79 && c[5] <= 5.01), "{:?}", report.trims);
         assert!(inspect(&own_and_model(5.0, 5.8), &[pillar_at(5.0, 0.4)]).too_close.is_empty(), "0,6 mm Luft genügen");
         assert!(inspect(&own_and_model(5.0, 5.6), &[pillar_at(5.0, 0.4)]).too_close.is_empty(), "genau der Abstand genügt");
         assert_eq!(inspect(&own_and_model(5.0, 5.3), &[pillar_at(5.0, 0.4)]).too_close.len(), 1, "0,1 mm Luft sind weniger als der halbe Abstand");
-        assert!(inspect(&own_and_model(5.0, 5.4), &[pillar_at(5.0, 0.4)]).too_close.is_empty(), "0,2 mm = halber Abstand genügt noch");
+        assert_eq!(inspect(&own_and_model(5.0, 5.4), &[pillar_at(5.0, 0.4)]).too_close.len(), 1, "0,2 mm Luft liegen unter Abstand minus halber Schicht (0,3 mm)");
+        assert!(inspect(&own_and_model(5.0, 5.5), &[pillar_at(5.0, 0.4)]).too_close.is_empty(), "0,3 mm = Abstand minus halbe Schicht ist die unvermeidbare Grenze");
     }
 
     #[test]
@@ -895,14 +1103,20 @@ mod tests {
         assert!(warning.contains("Kontakt versetzen"));
     }
 
+    /// Echte Pipeline: automatische Prusa-Stützen und eigene Stützen zusammen; die Schutzkörper müssen Überlappungen verhindern.
+    /// Der ungeschützte Gegenfall (Überlappung wird erkannt) ist synthetisch durch `mixed_support_overlap_detects_crossings_but_not_nearby_or_different_layers` abgedeckt.
+    /// Aufruf: SIMPLIY_TEST_ENGINE=<PrusaSlicer.exe> SIMPLIY_TEST_SUPPORT_JOB=<support-job-gemischt.json> cargo test real_gcode_detects_overlap_and_protected_paths -- --ignored
     #[test]
-    #[ignore = "requires actual engine G-code comparison fixtures"]
+    #[ignore = "requires the local Prusa engine and a mixed support job"]
     fn real_gcode_detects_overlap_and_protected_paths() {
-        let root=std::env::var("SIMPLIY_SUPPORT_GCODE_DIR").unwrap();
-        let old=crate::gcode::load(&format!("{root}/auto-experiment.gcode"), |_|{}).unwrap();
-        let protected=crate::gcode::load(&format!("{root}/auto-narrow-blocker.gcode"), |_|{}).unwrap();
-        assert!(mixed_support_overlap(&old).unwrap().is_some(), "unprotected supports must overlap");
-        assert!(mixed_support_overlap(&protected).unwrap().is_none(), "protected case should avoid overlap");
+        let engine = std::env::var("SIMPLIY_TEST_ENGINE").unwrap();
+        let job: crate::project::Job = serde_json::from_slice(&std::fs::read(std::env::var("SIMPLIY_TEST_SUPPORT_JOB").unwrap()).unwrap()).unwrap();
+        let result = tauri::async_runtime::block_on(crate::slicing::slice_preview(engine, job)).expect("gemischter Stützenauftrag");
+        let output = result["output"].as_str().unwrap().to_owned();
+        let preview = crate::gcode::load(&output, |_| {}).unwrap();
+        let _ = std::fs::remove_file(&output);
+        assert!(preview.roles.iter().any(|r| r == "Support material"), "keine Stützen im G-Code");
+        assert!(mixed_support_overlap(&preview).unwrap().is_none(), "eigene und automatische Stützen überlappen: {}", result["supportInfo"]);
     }
 
     #[test]
@@ -918,12 +1132,57 @@ mod tests {
         assert!(mixed_support_overlap(&p).unwrap().is_none());
     }
 
+    /// Diagnose an einer fertigen G-Code-Datei: SIMPLIY_ANALYSE_GCODE=<Datei> [SIMPLIY_DEBUG_FLOATING=1] cargo test analyse_floating_in_gcode -- --ignored --nocapture
+    #[test]
+    #[ignore = "Diagnosewerkzeug (SIMPLIY_ANALYSE_GCODE)"]
+    fn analyse_floating_in_gcode() {
+        let preview = crate::gcode::load(&std::env::var("SIMPLIY_ANALYSE_GCODE").unwrap(), |_| {}).unwrap();
+        // Schichthöhe aus der Datei, Kontaktabstand gleich einer Schicht: sonst zählen Nachbarschichten mit.
+        let layer = preview.height.iter().map(|h| f64::from(*h)).filter(|h| *h > 0.04).fold(f64::INFINITY, f64::min);
+        let layer = (layer * 1000.0).round() / 1000.0;
+        let mut check = pillar_at(0.0, layer);
+        if let Check::Pillar { layer: l, .. } = &mut check { *l = layer; }
+        let gaps = GapField::new(&[check]).unwrap();
+        let found: Vec<[f64; 3]> = floating(&preview, &gaps).iter().map(|i| i.at).collect();
+        let contacts = model_contact(&preview, Some(&gaps), &[]);
+        println!("VERSCHMOLZEN {} (tiefste {:.3}) ZU_NAH {}", contacts.fused_count, contacts.deepest, contacts.too_close_count);
+        let fused = &contacts.fused;
+        let at = |v: &[f32], i: usize| [0, 1, 2].map(|k| f64::from(v[3 * i + k]));
+        for p in fused.iter().step_by(7) {
+            let own = (0..preview.count()).find(|&i| { let (a, b) = (at(&preview.from, i), at(&preview.to, i)); preview.support_origin[i] == 1 && ((a[0] + b[0]) / 2.0 - p[0]).abs() < 1e-6 && ((a[1] + b[1]) / 2.0 - p[1]).abs() < 1e-6 && (b[2] - p[2]).abs() < 1e-6 }).unwrap();
+            let (a, b) = (at(&preview.from, own), at(&preview.to, own));
+            let hit = (0..preview.count()).filter(|&j| preview.support_origin[j] != 1 && is_model(&preview.roles[preview.role[j] as usize]) && (at(&preview.to, j)[2] - b[2]).abs() < 0.02)
+                .map(|j| { let (c, d) = (at(&preview.from, j), at(&preview.to, j)); (segment_gap([a[0], a[1]], [b[0], b[1]], [c[0], c[1]], [d[0], d[1]]), j) }).min_by(|x, y| x.0.total_cmp(&y.0)).unwrap();
+            println!("  {p:.2?} eigen {} b={} / Modell {} b={} Abstand {:.3} Überlappung {:.3}", preview.roles[preview.role[own] as usize], preview.width[own], preview.roles[preview.role[hit.1] as usize], preview.width[hit.1], hit.0, f64::from(preview.width[own] + preview.width[hit.1]) / 2.0 - hit.0);
+        }
+        println!("SCHWEBEND {} {:?}", found.len(), &found[..found.len().min(40)]);
+    }
+
+    #[test]
+    fn closest_point_on_segment_is_clamped_to_its_ends() {
+        assert_eq!(closest([0.0, 0.0], [2.0, 0.0], [1.0, 1.0]), [1.0, 0.0]);
+        assert_eq!(closest([0.0, 0.0], [2.0, 0.0], [5.0, 1.0]), [2.0, 0.0]);
+        assert_eq!(closest([1.0, 1.0], [1.0, 1.0], [0.0, 0.0]), [1.0, 1.0]);
+    }
+
     #[test]
     fn a_skipped_layer_is_reported_as_floating() {
         let gapped: Vec<(f32, bool)> = (1..50).filter(|i| !(20..23).contains(i)).map(|i| (i as f32 * 0.2, false)).collect();
         let report = inspect(&column(&gapped), &[pillar()]);
         assert_eq!(report.floating.len(), 1);
         assert!(report.warning().contains("in der Luft"));
+    }
+
+    #[test]
+    fn dense_paths_count_as_contact_whatever_the_engine_calls_them() {
+        let samples: Vec<[f64; 3]> = (0..6).map(|i| [5.0, 3.0 + 0.4 * f64::from(i), 9.8]).collect();
+        let tip = Check::Tip { x: 5.0, y: 5.0, surface: 10.0, z: 9.8, r: 0.9, layer: 0.2, width: 0.4, gap: 0.2, bottom_gap: 0.2, underside: Vec::new(), samples };
+        let mut p = Preview { roles: vec!["Support material".into()], ..Preview::default() };
+        for i in 0..6 {
+            let y = 3.0 + 0.4 * i as f32;
+            p.from.extend([4.0, y, 9.6]); p.to.extend([6.0, y, 9.6]); p.width.push(0.4); p.height.push(0.2); p.role.push(0);
+        }
+        assert!(inspect(&p, &[tip]).weak.is_empty());
     }
 
     #[test]

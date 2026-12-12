@@ -1,6 +1,6 @@
 ﻿# Entwicklungsplan Simpliy Slicing
 
-Stand: 21.11.2026. Arbeitsordner: T:\Simply slicer\Entwicklung\Simpliy-Slicing.
+Stand: 21.11.2026. Arbeitsordner: Wurzel dieses Repositorys.
 
 ## Ziel und Grenzen
 

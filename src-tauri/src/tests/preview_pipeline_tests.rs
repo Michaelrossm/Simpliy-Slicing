@@ -44,13 +44,18 @@ fn real_internal_support_preview() {
 }
 #[test]
 #[ignore = "requires local engine and a mixed-automatic support job"]
-fn mixed_support_binary_is_rejected_before_slicing() {
+fn mixed_support_binary_is_checked_like_text() {
     let engine=env::var("SIMPLIY_TEST_ENGINE").unwrap();
     let data=fs::read(env::var("SIMPLIY_TEST_SUPPORT_JOB").unwrap()).unwrap();
     let mut job: project::Job=serde_json::from_slice(&data).unwrap();
     job.config["configuration"]["printer_settings"]["binary_gcode"]=json!(true);
-    let error=tauri::async_runtime::block_on(slice_preview(engine,job)).unwrap_err();
-    assert!(error.contains("Text-G-Code"),"{error}");
+    let result=tauri::async_runtime::block_on(slice_preview(engine,job)).expect("gemischter binärer Auftrag");
+    let (output,text)=(result["output"].as_str().unwrap().to_owned(),result["preview"].as_str().unwrap().to_owned());
+    assert!(fs::read(&output).unwrap().starts_with(b"GCDE"),"binäre Ausgabe");
+    assert!(result["supportInfo"]["floating"].is_number(),"Stützkontrolle fehlt: {}",result["supportInfo"]);
+    let preview=crate::gcode::load(&text,|_|{}).unwrap();
+    assert!(crate::supports::inspect::mixed_support_overlap(&preview).unwrap().is_none(),"eigene und automatische Stützen überlappen");
+    for f in [output,text] { fs::remove_file(f).unwrap(); }
 }
 
 #[test]

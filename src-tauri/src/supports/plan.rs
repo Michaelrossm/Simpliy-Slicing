@@ -15,6 +15,97 @@ const MAX_ROUNDS: usize = 16;
 const MAX_GIVE_UP_ROUNDS: usize = 1;
 const BRANCH_SIDES: u32 = 22;
 
+/// Nur für Vergleichsmessungen (Umgebungsvariable `SIMPLIY_SECTION`): Querschnittswahl je Astradius. Ohne die Variable
+/// bleibt alles wie bisher. Namen: c22 (Referenz), fine (Standard mit Ziel, `fine_sides`), p<n> (scharfes Vieleck),
+/// k<n>r<p>[q<m>] (n-Eck mit Abrundung p % der Linienbreite, m Punkte je Ecke), sl<Hundertstel mm> (Mindestseitenlänge),
+/// sq16, sq16r1, oct16, hex18, hyb, hyb3, hex18big (frühere Messungen), z<a>,<b>,<c> (örtliche Mischung je Astradius:
+/// a unter 1 mm, b unter 2 mm, c darüber). Suffixe: `+comp` gleiche Steifigkeit wie das 22-Eck, `+d<p>` Umkreis p %.
+fn section_experiment(line_width: f64) -> Option<(Box<dyn Fn(f64) -> super::meshes::Section>, bool, f64)> {
+    let mut name = std::env::var("SIMPLIY_SECTION").ok()?;
+    let mut scale = 1.0;
+    if let Some(i) = name.rfind("+d") {
+        scale = name[i + 2..].parse::<f64>().ok().filter(|v| (50.0..=200.0).contains(v))? / 100.0;
+        name.truncate(i);
+    }
+    let (name, comp) = match name.strip_suffix("+comp") { Some(n) => (n.to_owned(), true), None => (name, false) };
+    Some((named_section(&name, line_width)?, comp, scale))
+}
+
+fn named_section(name: &str, lw: f64) -> Option<Box<dyn Fn(f64) -> super::meshes::Section>> {
+    use super::meshes::Section::{Regular, Rounded};
+    Some(match name {
+        "c22" => Box::new(|_| Regular(22)),
+        "fine" => Box::new(|r| Regular(fine_sides(r))),
+        "sq16" => Box::new(move |_| Rounded { corners: 4, per_corner: 4, round: 0.25 * lw }),
+        "sq16r1" => Box::new(move |_| Rounded { corners: 4, per_corner: 4, round: lw }),
+        "oct16" => Box::new(move |_| Rounded { corners: 8, per_corner: 2, round: 0.25 * lw }),
+        "hex18" => Box::new(move |_| Rounded { corners: 6, per_corner: 3, round: lw }),
+        "hyb" => Box::new(move |r| if r >= 1.5 { Rounded { corners: 4, per_corner: 4, round: 0.25 * lw } } else { Regular(22) }),
+        "hyb3" => Box::new(move |r| if r >= 2.5 { Rounded { corners: 4, per_corner: 4, round: 0.25 * lw } } else { Regular(22) }),
+        "hex18big" => Box::new(move |r| if r >= 2.0 { Rounded { corners: 6, per_corner: 3, round: lw } } else { Regular(22) }),
+        // sl<Hundertstel mm>: Eckenzahl so, dass die Seite mindestens die Zielänge hat, nie unter 22 (Messlauf „Segmentlänge“).
+        other if other.starts_with("sl") => {
+            let target = other[2..].parse::<f64>().ok().filter(|v| *v >= 10.0)? / 100.0;
+            Box::new(move |r| {
+                let n = ((2.0 * std::f64::consts::PI * r / target).ceil() as u32).clamp(22, 64);
+                Regular(n + n % 2)
+            })
+        }
+        other if other.starts_with('z') => {
+            let parts: Vec<_> = other[1..].split(',').map(|part| named_section(part, lw)).collect::<Option<_>>()?;
+            let [thin, mid, thick]: [Box<dyn Fn(f64) -> super::meshes::Section>; 3] = parts.try_into().ok()?;
+            Box::new(move |r| if r < 1.0 { thin(r) } else if r < 2.0 { mid(r) } else { thick(r) })
+        }
+        other if other.starts_with('k') => {
+            let (corners, rest) = other[1..].split_once('r')?;
+            let (round, per) = match rest.split_once('q') { Some((a, b)) => (a, Some(b)), None => (rest, None) };
+            let corners = corners.parse::<u32>().ok().filter(|n| (3..=32).contains(n))?;
+            let round = round.parse::<f64>().ok().filter(|v| (0.0..=400.0).contains(v))? / 100.0 * lw;
+            let per_corner = match per { Some(v) => v.parse::<u32>().ok().filter(|v| (1..=8).contains(v))?, None => if corners >= 12 { 2 } else { 3 } };
+            Box::new(move |_| Rounded { corners, per_corner, round })
+        }
+        other => match other.strip_prefix('p').and_then(|n| n.parse::<u32>().ok()) {
+            Some(n) if (3..=64).contains(&n) => Box::new(move |_| Regular(n)),
+            _ => return None,
+        },
+    })
+}
+/// Größte Abweichung des Astquerschnitts vom geplanten Kreis, als Anteil der Linienbreite (adaptive Eckenzahl).
+/// 0 = aus. Gemessen 2026-12-07 (Testprotokolle/querschnitt-eckenzahl-2026-12-07, ⅛/¼/½): 16–55 % weniger
+/// Extrusionsbefehle, bis 23 % weniger Engine-Speicher, kaum Filamentersparnis, aber laut Engine 0,5–6 % längere
+/// Druckzeit (Abbremsen an den Vieleckecken). Nach Zeit+Material schlechter als der 22-eckige Körper, daher aus.
+const SIDES_TOLERANCE: f64 = 0.0;
+
+/// Kürzeste Seitenlänge (mm) des Astquerschnitts mit Optimierungsziel. Kurze Seiten mit großen Abbiegewinkeln bremsen
+/// den Druckkopf (Jerk-Grenze an jeder Ecke); dicke Stämme bekommen daher so viele Ecken, dass die Seite etwa diese Länge hat.
+/// Gemessen 2026-12-08 (Testprotokolle/modelltypen-2026-12-08, 10 Modelltypen, alle Ziele): laut Engine 0 bis −5 %
+/// Druckzeit, nirgends messbar langsamer (höchstens +0,06 % ohne Befund), Filament ±0,4 %, Steifigkeit nie unter dem
+/// 22-Eck (Ecken auf dem geplanten Kreis). Kosten: bis +67 % G-Code, bis +0,5 GB Engine-Speicher, bis +6 s Slicing.
+const FINE_SEGMENT: f64 = 0.30;
+/// Obergrenze der Ecken je Ring (begrenzt Netz, G-Code und Speicher bei sehr dicken Stämmen).
+const FINE_MOST: u32 = 64;
+
+/// Eckenzahl eines Astrings mit Radius `r`: nie unter dem 22-eckigen Rückfallkörper, gerade, höchstens `FINE_MOST`.
+/// Seit 2026-12-08 (Teil 3) nur noch Rückfall- und Messform („fine“), nicht mehr Standard.
+fn fine_sides(r: f64) -> u32 {
+    let n = ((2.0 * std::f64::consts::PI * r.max(0.0) / FINE_SEGMENT).ceil() as u32).clamp(BRANCH_SIDES, FINE_MOST);
+    n + n % 2
+}
+
+/// Standardquerschnitt mit Optimierungsziel, örtlich je Astring nach seinem Radius: abgerundetes 8-Eck an dünnen Ästen
+/// (unter 1 mm), 14-Eck im mittleren Bereich (unter 2 mm), 16-Eck an dicken Stämmen; Rundung je Ecke eine halbe
+/// Linienbreite. Der Umkreis wird so vergrößert, dass die Steifigkeit der des 22-Ecks entspricht (höchstens etwa 0,05 mm).
+/// Gemessen 2026-12-08 (Testprotokolle/querschnittsmatrix-2026-12-08, 10 Modelltypen, 36 Formen, gleiche Steifigkeit):
+/// Druckzeit Ø −1,1 % (bis −3,8 %), Spitzenspeicher Ø +2,6 % (höchstens +11,6 %), G-Code Ø +9 % (höchstens +26 %).
+/// „fine“ war Ø nur 0,15 Punkte schneller, kostete aber bis +36 % Speicher und +62 % G-Code; scharfe 4- bis 20-Ecke
+/// waren überall langsamer (+0,5 bis +7 %).
+pub(super) fn zoned_section(r: f64, line_width: f64) -> super::meshes::Section {
+    let round = 0.5 * line_width;
+    if r < 1.0 { super::meshes::Section::Rounded { corners: 8, per_corner: 3, round } }
+    else if r < 2.0 { super::meshes::Section::Rounded { corners: 14, per_corner: 2, round } }
+    else { super::meshes::Section::Rounded { corners: 16, per_corner: 2, round } }
+}
+
 pub fn plain(value: Option<&Value>) -> Option<f64> {
     match value? {
         Value::Object(map) => plain(map.get("value")),
@@ -50,9 +141,10 @@ pub fn env_of(resolved: &Map<String, Value>, range_heights: &[Value]) -> Env {
         .map(|height| plain(Some(height)).unwrap_or(0.0))
         .fold(plain(get("layer_height")).unwrap_or(0.2).max(0.02), f64::max);
     let nozzle = or(plain(get("nozzle_diameter")).unwrap_or(0.4), 0.4);
-    let general = or(absolute(get("extrusion_width"), layer), nozzle);
-    let line_width = or(absolute(get("support_material_extrusion_width"), layer), general);
-    let outer = or(absolute(get("external_perimeter_extrusion_width"), layer), general);
+    // Prozentuale Bahnbreiten rechnet die Engine über die Düse (120 % bei 0,5 mm = 0,6 mm), nicht über die Schichthöhe.
+    let general = or(absolute(get("extrusion_width"), nozzle), nozzle);
+    let line_width = or(absolute(get("support_material_extrusion_width"), nozzle), general);
+    let outer = or(absolute(get("external_perimeter_extrusion_width"), nozzle), general);
     let gap = plain(get("support_material_contact_distance")).unwrap_or(0.2).max(0.0);
     let layers = plain(get("support_material_interface_layers")).unwrap_or(0.0);
     Env {
@@ -584,17 +676,40 @@ fn local_contacts(plan: &ModelPlan, entry: &Entry<'_>, removed: &crate::util::Fa
     Some((pads, strips, lines))
 }
 
-const KEPT_PLANS: usize = 4;
+pub(crate) const KEPT_PLANS: usize = 4;
 const MAX_PLAN_CACHE_BYTES: usize = 256 * 1024 * 1024;
+#[cfg(not(test))]
 static CACHE: Mutex<Vec<Cached>> = Mutex::new(Vec::new());
 
-fn plan_bytes(plans: &[ModelPlan]) -> usize {
+/// In Tests bekommt jeder Test-Thread seinen eigenen Cache: Der globale hält nur KEPT_PLANS Pläne, parallel laufende Tests
+/// verdrängten einander daraus (Ursache des sporadischen Fehlschlags von removing_native_enforcer_keeps_owned_branches_by_reference).
+#[cfg(test)]
+struct TestCache;
+#[cfg(test)]
+static CACHE: TestCache = TestCache;
+#[cfg(test)]
+impl TestCache {
+    fn lock(&self) -> Result<std::sync::MutexGuard<'static, Vec<Cached>>, std::sync::PoisonError<std::sync::MutexGuard<'static, Vec<Cached>>>> {
+        static SLOTS: Mutex<Vec<(std::thread::ThreadId, &'static Mutex<Vec<Cached>>)>> = Mutex::new(Vec::new());
+        let id = std::thread::current().id();
+        let slot = {
+            let mut slots = SLOTS.lock().unwrap_or_else(|e| e.into_inner());
+            match slots.iter().find(|(t, _)| *t == id) {
+                Some((_, slot)) => *slot,
+                None => { let slot: &'static Mutex<Vec<Cached>> = Box::leak(Box::new(Mutex::new(Vec::new()))); slots.push((id, slot)); slot }
+            }
+        };
+        slot.lock()
+    }
+}
+
+pub(crate) fn plan_bytes(plans: &[ModelPlan]) -> usize {
     plans.iter().map(|p| {
         let blocks = p.solids.capacity() + p.pads.capacity() + p.strips.capacity() + p.lines.capacity() + p.group_feet.capacity();
         let groups = p.groups.capacity() * std::mem::size_of::<SupportGroup>()
             + p.groups.iter().flat_map(|g| g.contacts.iter()).map(|id| id.capacity() + std::mem::size_of::<String>()).sum::<usize>()
             + p.segment_contacts.iter().map(|ids| 32 + ids.iter().map(|id| id.capacity() + std::mem::size_of::<String>()).sum::<usize>()).sum::<usize>()
-            + p.group_index.contacts.iter().map(|(id, _)| id.capacity() + 64).sum::<usize>()
+            + p.group_index.contacts.keys().map(|id| id.capacity() + 64).sum::<usize>()
             + p.group_index.tiles.values().map(|ids| 64 + ids.capacity() * std::mem::size_of::<usize>()).sum::<usize>();
         let raw = p.raw_heads.as_ref().map_or(0, |heads| {
             (heads.pads.capacity() + heads.strips.capacity()) * std::mem::size_of::<Block>()
@@ -812,6 +927,10 @@ impl Entry<'_> {
         let bed_only = self.item.data.settings.placement == "buildplate";
         let route_cache = RouteCache::for_scene(scene, self.env, self.item.bed, bed_only);
         let mut contacts = self.pending.clone();
+        // Von „Gemischt“ gewählte Formen müssen sich gegen Baum und Säule behaupten.
+        let spacing = self.item.data.settings.spacing;
+        let goal = super::adaptive::Goal::of(&self.item.data.settings.optimize_goal);
+        super::candidates::choose(&Context::new(field, self.env, self.item.bed, bed_only), &mut contacts, goal, |p| as_column(p, spacing));
         let mut round = 0;
         let mut give_rounds = 0;
         while !contacts.is_empty() {
@@ -1080,7 +1199,30 @@ fn finish_entry_with_contacts(entry: Entry<'_>, contact_lines: bool, prepared: O
                 pads: entry.dense.clone(),
                 strips: entry.strips.clone(),
             });
-            let mut body = branch_mesh(&simplified(&entry.branches), BRANCH_SIDES);
+            // Mit Optimierungsziel folgt die Eckenzahl dem Astradius (feinere Segmente an dicken Stämmen, `fine_sides`);
+            // ohne Ziel bleibt der bisherige 22-eckige Körper. SIMPLIY_SECTION/SIMPLIY_SIDES_TOL nur für Vergleichsmessungen.
+            let goal = super::adaptive::Goal::of(&entry.item.data.settings.optimize_goal);
+            let experimental = if goal == super::adaptive::Goal::Off { None } else { section_experiment(entry.env.line_width) };
+            let mut body = if let Some((pick, compensate, scale)) = experimental {
+                super::meshes::branch_mesh_sections_scaled(&simplified(&entry.branches), &*pick, compensate, scale)
+            } else if goal == super::adaptive::Goal::Off {
+                branch_mesh(&simplified(&entry.branches), BRANCH_SIDES)
+            } else {
+                let factor = std::env::var("SIMPLIY_SIDES_TOL").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(SIDES_TOLERANCE);
+                if factor > 0.0 { super::meshes::branch_mesh_adaptive(&simplified(&entry.branches), factor * entry.env.line_width, BRANCH_SIDES) }
+                else {
+                    // Örtliche Wahl je Astring nach seinem Radius (siehe `zoned_section`), gleiche Steifigkeit wie das 22-Eck.
+                    let branches = simplified(&entry.branches);
+                    let lw = entry.env.line_width;
+                    let rings: Vec<f64> = branches.iter().flatten().map(|ring| ring[3]).collect();
+                    let (thin, mid) = (rings.iter().filter(|r| **r < 1.0).count(), rings.iter().filter(|r| (1.0..2.0).contains(*r)).count());
+                    profile(&format!("Querschnitt: {} Astringe, abgerundet 8-eckig {thin}, 14-eckig {mid}, 16-eckig {} (Ziel {}, Steifigkeit wie 22-Eck)", rings.len(), rings.len() - thin - mid, goal.name()));
+                    super::meshes::branch_mesh_sections(&branches, &|r| zoned_section(r, lw), true)
+                }
+            };
+            for (_, shoe) in shoes(&entry.routes, &entry.branches, &entry.segment_contacts, entry.env) {
+                shoe.mesh(&mut body);
+            }
             let group_index = GroupIndex::new(&entry.groups, &entry.branches, &entry.feet);
             let substituted = entry.routes.iter().filter(|route| route.as_tree).count();
             Some(ModelPlan {
@@ -1106,6 +1248,19 @@ fn finish_entry_with_contacts(entry: Entry<'_>, contact_lines: bool, prepared: O
                 fallback: entry.fallback,
                 reason: entry.reason,
             })
+}
+
+/// Wandschuhe aller gebauten Knotenbleche, mit der Stelle der Stütze in `routes`.
+pub(crate) fn shoes(routes: &[PlannedRoute], branches: &[Vec<Point>], owners: &[Arc<[String]>], env: Env) -> Vec<(usize, super::anchor::Shoe)> {
+    routes
+        .iter()
+        .enumerate()
+        .filter(|(_, route)| route.support.style() == Some("gusset") && !route.as_tree)
+        .filter_map(|(i, route)| {
+            let at = owners.iter().position(|ids| ids.len() == 1 && ids[0] == route.support.id)?;
+            super::anchor::Shoe::of(branches.get(at)?, env).map(|shoe| (i, shoe))
+        })
+        .collect()
 }
 
 /// Zwischenkreise weglassen, die auf der Geraden liegen.
@@ -1144,5 +1299,65 @@ pub(crate) fn profile(text: &str) {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
             let _ = writeln!(f, "{now} {text}");
         }
+    }
+}
+
+#[cfg(test)]
+mod section_tests {
+    #[test]
+    fn default_section_is_zoned_by_radius_with_half_line_width_rounding() {
+        use super::super::meshes::{equal_stiffness_radius, Section::Rounded};
+        assert_eq!(super::zoned_section(0.5, 0.45), Rounded { corners: 8, per_corner: 3, round: 0.225 });
+        assert_eq!(super::zoned_section(1.0, 0.45), Rounded { corners: 14, per_corner: 2, round: 0.225 });
+        assert_eq!(super::zoned_section(2.0, 0.45), Rounded { corners: 16, per_corner: 2, round: 0.225 });
+        // Messname derselben Mischung (Vergleichsläufe) wählt genau diese Formen.
+        let named = super::named_section("zk8r50,k14r50,k16r50", 0.45).unwrap();
+        for r in [0.3, 0.99, 1.0, 1.7, 2.0, 6.0] { assert_eq!(named(r), super::zoned_section(r, 0.45), "{r}"); }
+        // Ausgleich auf gleiche Steifigkeit vergrößert den Umkreis nur wenig (Wegplaner kennt den geplanten Radius).
+        for r in [0.3, 0.8, 1.5, 3.0, 6.0] {
+            let grown = equal_stiffness_radius(super::zoned_section(r, 0.45), r) - r;
+            assert!((0.0..0.06).contains(&grown), "{r}: +{grown}");
+        }
+    }
+
+    #[test]
+    fn measurement_names_cover_sharp_rounded_fine_and_zoned_sections() {
+        use super::super::meshes::Section::{Regular, Rounded};
+        let pick = |name: &str, r: f64| super::named_section(name, 0.45).map(|f| f(r));
+        assert_eq!(pick("p4", 2.0), Some(Regular(4)));
+        assert_eq!(pick("k8r50", 2.0), Some(Rounded { corners: 8, per_corner: 3, round: 0.225 }));
+        assert_eq!(pick("k16r25", 2.0), Some(Rounded { corners: 16, per_corner: 2, round: 0.1125 }));
+        assert_eq!(pick("k6r100q4", 2.0), Some(Rounded { corners: 6, per_corner: 4, round: 0.45 }));
+        assert_eq!(pick("fine", 2.0), Some(Regular(42)));
+        let zoned = |r| pick("zc22,k8r50,fine", r);
+        assert_eq!(zoned(0.5), Some(Regular(22)));
+        assert_eq!(zoned(1.5), Some(Rounded { corners: 8, per_corner: 3, round: 0.225 }));
+        assert_eq!(zoned(3.0), Some(Regular(super::fine_sides(3.0))));
+        for bad in ["k2r50", "k8", "k8r-1", "zc22,p8", "x", "p99"] { assert!(pick(bad, 1.0).is_none(), "{bad}"); }
+    }
+
+    #[test]
+    fn thick_stems_get_longer_sides_thin_branches_keep_the_fallback() {
+        assert_eq!(super::fine_sides(0.4), super::BRANCH_SIDES, "dünner Ast bleibt 22-eckig");
+        assert_eq!(super::fine_sides(1.0), super::BRANCH_SIDES);
+        assert_eq!(super::fine_sides(2.0), 42);
+        assert_eq!(super::fine_sides(10.0), super::FINE_MOST, "Obergrenze");
+        for r in [1.2, 1.7, 2.3, 2.9] {
+            let n = super::fine_sides(r);
+            let side = 2.0 * std::f64::consts::PI * r / f64::from(n);
+            assert_eq!(n % 2, 0);
+            assert!(side <= super::FINE_SEGMENT + 1e-9 && side > 0.85 * super::FINE_SEGMENT, "r {r}: {n} Ecken, Seite {side}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod width_tests {
+    #[test]
+    fn percent_widths_refer_to_the_nozzle_like_the_engine() {
+        let resolved = serde_json::json!({"layer_height": 0.1, "nozzle_diameter": 0.5, "extrusion_width": "120%", "support_material_extrusion_width": {"value": 120, "is_percent": true}, "external_perimeter_extrusion_width": "120%", "support_material_xy_spacing": "50%"});
+        let env = super::env_of(resolved.as_object().unwrap(), &[]);
+        assert!((env.line_width - 0.6).abs() < 1e-9, "{}", env.line_width);
+        assert!((env.xy_gap - 0.3).abs() < 1e-9, "{}", env.xy_gap);
     }
 }

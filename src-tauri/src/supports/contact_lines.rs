@@ -28,6 +28,9 @@ struct ContactGroups {
 
 static CONTACT_GROUPS: Mutex<Option<ContactGroups>> = Mutex::new(None);
 const GROUP_CACHE_BYTES: usize = 32 * 1024 * 1024;
+/// Größte Insel (Zellen), die zwischengespeichert wird. Gemessen 2026-12-09 (8275 Stützen): Eine Insel mit über 8192 Zellen
+/// wurde bei jeder Reparaturrunde neu berechnet (rund 20 s); der Schlüssel braucht 16 Byte je Zelle, die Gesamtgrenze gilt weiter.
+const MAX_CACHED_CELLS: usize = 262_144;
 
 fn remember_contact(key: ContactGroup, geometry: Arc<ContactGeometry>) {
     let bytes = 256 + key.cells.capacity() * std::mem::size_of::<Cell>()
@@ -214,7 +217,7 @@ fn split_reference(blocks: &[Block], layer: f64, width: f64, points: &[[f64; 2]]
             }
         }
     }
-    let _ = (&format!("   split: {} Bloecke, {} Spalten, Aufbau {} ms", blocks.len(), columns.len(), clock.elapsed().as_millis()));
+    let _ = &format!("   split: {} Bloecke, {} Spalten, Aufbau {} ms", blocks.len(), columns.len(), clock.elapsed().as_millis());
     type Rest = Vec<(i64, i64, i64, i64)>; // (z0, z1, Zeile, Spalte), danach sortiert statt gehasht
     type Tops = HashMap<i64, (f64, f64, HashSet<Cell>)>;
     let sort_out = |part: &mut [(Cell, Vec<(f64, f64)>)]| -> (Rest, Tops, usize) {
@@ -274,7 +277,7 @@ fn split_reference(blocks: &[Block], layer: f64, width: f64, points: &[[f64; 2]]
             tops.entry(k).or_insert_with(|| (cut, z1, HashSet::default())).2.extend(cells);
         }
     }
-    let _ = (&format!("   split Ende {} ms", clock.elapsed().as_millis()));
+    let _ = &format!("   split Ende {} ms", clock.elapsed().as_millis());
     let _ = (width, points, tip);
     // Zeilen gleicher Laenge und Hoehe untereinander zu einem Block verbinden (viel weniger Dreiecke).
     // Sortieren und einmal durchlaufen statt verschachtelter Hash-Tabellen: gleiches Ergebnis, viel schneller.
@@ -401,7 +404,7 @@ fn lines_impl(tops: &[(f64, f64, HashSet<Cell>)], width: f64, pitch: f64, points
             let local_points = if indexed { point_index.candidates((min_i, max_i, min_j, max_j)) } else { points.to_vec() };
             // The flood fill identifies exact 4-connected islands. Keep its order because
             // equal-cost decisions and the dense fallback must retain their original order.
-            let cache_key = (indexed && !collect_stats && (16..=8192).contains(&part.len())).then(|| ContactGroup {
+            let cache_key = (indexed && !collect_stats && (16..=MAX_CACHED_CELLS).contains(&part.len())).then(|| ContactGroup {
                 cells: part.clone(),
                 points: local_points.iter().map(|point| point.map(f64::to_bits)).collect(),
                 settings: [z0.to_bits(), z1.to_bits(), width.to_bits(), pitch.to_bits(), style.angle.to_bits(),
@@ -422,11 +425,7 @@ fn lines_impl(tops: &[(f64, f64, HashSet<Cell>)], width: f64, pitch: f64, points
             // Bahnen nur ueber Zellen, die rundum eine halbe Bahnbreite getragen sind: Schmaleres Polster
             // darunter druckt die Engine nicht sicher. Der Rest der obersten Schicht bleibt frei wie zwischen Stuetzlinien.
             let reach = ((width / 2.0) / CELL).round() as i64;
-            let set: HashSet<Cell> = part
-                .iter()
-                .copied()
-                .filter(|&(i, j)| (-reach..=reach).all(|a| (-reach..=reach).all(|b| a * a + b * b > reach * reach || all.contains(&(i + a, j + b)))))
-                .collect();
+            let set = eroded(&part, reach);
             // Schmale Stellen: Bahnen entlang der laengeren Seite, sonst bekaemen sie keine durchgehende Bahn.
             // Breite Stellen: wie Prusa quer zum Stuetzwinkel (auf die naechste Achse gerundet).
             let short = ((max_i - min_i).min(max_j - min_j) + 1) as f64 * CELL;
@@ -447,15 +446,7 @@ fn lines_impl(tops: &[(f64, f64, HashSet<Cell>)], width: f64, pitch: f64, points
             if made > 0 {
                 // Keine Stelle darf weiter als 1,5 Bahnabstaende von einer Bahn liegen; sonst bleibt sie dicht wie bisher.
                 let mine = &out[out.len() - made..];
-                let limit = 1.5 * pitch;
-                let mut far: Vec<Cell> = part
-                    .iter()
-                    .copied()
-                    .filter(|&(i, j)| {
-                        let (x, y) = ((i as f64 + 0.5) * CELL, (j as f64 + 0.5) * CELL);
-                        mine.iter().all(|b| (b[0] - x).max(x - b[3]).max(0.0).hypot((b[1] - y).max(y - b[4]).max(0.0)) > limit)
-                    })
-                    .collect();
+                let mut far = far_cells(&part, mine, 1.5 * pitch);
                 far.sort_unstable_by_key(|&(i, j)| (j, i));
                 push_runs(&far, (*z0, *z1), &mut kept);
             }
@@ -512,6 +503,118 @@ fn lines_impl(tops: &[(f64, f64, HashSet<Cell>)], width: f64, pitch: f64, points
     (out, kept)
 }
 
+/// Zellen, um die herum die ganze Kreisscheibe mit Radius `reach` (in Zellen) belegt ist.
+/// Über zusammenhängende Zeilenabschnitte statt 81 Abfragen je Zelle: gleiches Ergebnis, gemessen 2026-12-09 (8275 Stützen,
+/// eine Insel mit 6,6 Mio. Zellen) 8,8 s → deutlich weniger.
+fn eroded(cells: &[Cell], reach: i64) -> HashSet<Cell> {
+    let mut rows: HashMap<i64, Vec<i64>> = HashMap::default();
+    for &(i, j) in cells {
+        rows.entry(j).or_default().push(i);
+    }
+    let runs: HashMap<i64, Vec<(i64, i64)>> = rows.into_iter().map(|(j, mut list)| {
+        list.sort_unstable();
+        let mut out: Vec<(i64, i64)> = Vec::new();
+        for i in list {
+            match out.last_mut() {
+                Some(last) if last.1 + 1 == i => last.1 = i,
+                _ => out.push((i, i)),
+            }
+        }
+        (j, out)
+    }).collect();
+    let shrink = |list: &[(i64, i64)], w: i64| -> Vec<(i64, i64)> { list.iter().filter(|r| r.1 - r.0 >= 2 * w).map(|r| (r.0 + w, r.1 - w)).collect() };
+    let mut result: HashSet<Cell> = HashSet::default();
+    for (&j, own) in &runs {
+        let mut keep = shrink(own, reach);
+        for b in (-reach..=reach).filter(|&b| b != 0) {
+            if keep.is_empty() { break; }
+            let mut w = ((reach * reach - b * b) as f64).sqrt() as i64;
+            while (w + 1) * (w + 1) + b * b <= reach * reach { w += 1; }
+            while w * w + b * b > reach * reach { w -= 1; }
+            let other = match runs.get(&(j + b)) { Some(list) => shrink(list, w), None => Vec::new() };
+            let mut merged = Vec::new();
+            let (mut x, mut y) = (0, 0);
+            while x < keep.len() && y < other.len() {
+                let (lo, hi) = (keep[x].0.max(other[y].0), keep[x].1.min(other[y].1));
+                if lo <= hi { merged.push((lo, hi)); }
+                if keep[x].1 < other[y].1 { x += 1 } else { y += 1 }
+            }
+            keep = merged;
+        }
+        for (lo, hi) in keep {
+            for i in lo..=hi { result.insert((i, j)); }
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod eroded_tests {
+    use super::*;
+    #[test]
+    fn run_erosion_matches_cell_wise_definition() {
+        let mut seed = 99u64;
+        let mut next = move || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 33) as i64 };
+        let mut cells: HashSet<Cell> = HashSet::default();
+        for _ in 0..40 { let (x, y, w, h) = (next() % 60, next() % 60, 3 + next() % 25, 3 + next() % 25); for i in x..x + w { for j in y..y + h { cells.insert((i, j)); } } }
+        for _ in 0..300 { cells.remove(&(next() % 80, next() % 80)); }
+        let list: Vec<Cell> = cells.iter().copied().collect();
+        for reach in [0, 1, 2, 4, 5] {
+            let expected: HashSet<Cell> = list.iter().copied()
+                .filter(|&(i, j)| (-reach..=reach).all(|a| (-reach..=reach).all(|b| a * a + b * b > reach * reach || cells.contains(&(i + a, j + b)))))
+                .collect();
+            assert_eq!(eroded(&list, reach), expected, "reach {reach}");
+        }
+    }
+}
+
+/// Zellen, deren Mitte mehr als `limit` von jeder Bahn entfernt liegt (Reihenfolge von `cells` bleibt).
+/// Gitterindex statt Vergleich jeder Zelle mit jeder Bahn (vorher Zellen × Bahnen, gemessen rund 20 s bei 8275 Stützen).
+fn far_cells(cells: &[Cell], lines: &[Block], limit: f64) -> Vec<Cell> {
+    let distance = |b: &Block, x: f64, y: f64| (b[0] - x).max(x - b[3]).max(0.0).hypot((b[1] - y).max(y - b[4]).max(0.0));
+    if lines.len() < 32 {
+        return cells.iter().copied().filter(|&(i, j)| {
+            let (x, y) = ((i as f64 + 0.5) * CELL, (j as f64 + 0.5) * CELL);
+            lines.iter().all(|b| distance(b, x, y) > limit)
+        }).collect();
+    }
+    let size = limit.max(CELL);
+    let bucket = |v: f64| (v / size).floor() as i64;
+    let mut grid: HashMap<(i64, i64), Vec<u32>> = HashMap::default();
+    for (n, b) in lines.iter().enumerate() {
+        for gi in bucket(b[0] - limit)..=bucket(b[3] + limit) {
+            for gj in bucket(b[1] - limit)..=bucket(b[4] + limit) {
+                grid.entry((gi, gj)).or_default().push(n as u32);
+            }
+        }
+    }
+    cells.iter().copied().filter(|&(i, j)| {
+        let (x, y) = ((i as f64 + 0.5) * CELL, (j as f64 + 0.5) * CELL);
+        grid.get(&(bucket(x), bucket(y))).is_none_or(|near| near.iter().all(|&n| distance(&lines[n as usize], x, y) > limit))
+    }).collect()
+}
+
+#[cfg(test)]
+mod far_tests {
+    use super::*;
+    #[test]
+    fn grid_index_matches_exhaustive_search() {
+        let mut seed = 12345u64;
+        let mut next = move || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 33) as f64 / (1u64 << 31) as f64 };
+        let lines: Vec<Block> = (0..200).map(|_| { let (x, y) = (next() * 60.0, next() * 60.0); [x, y, x + next() * 12.0, y + 0.4, 0.0, 0.2] }).collect();
+        let lines: Vec<Block> = lines.iter().map(|b| [b[0], b[1], 0.0, b[2], b[3], 0.2]).collect();
+        let cells: Vec<Cell> = (0..4000).map(|_| ((next() * 300.0) as i64 - 20, (next() * 300.0) as i64 - 20)).collect();
+        for limit in [0.3, 1.5, 2.2] {
+            let expected: Vec<Cell> = cells.iter().copied().filter(|&(i, j)| {
+                let (x, y) = ((i as f64 + 0.5) * CELL, (j as f64 + 0.5) * CELL);
+                lines.iter().all(|b| (b[0] - x).max(x - b[3]).max(0.0).hypot((b[1] - y).max(y - b[4]).max(0.0)) > limit)
+            }).collect();
+            assert_eq!(far_cells(&cells, &lines, limit), expected);
+            assert!(!expected.is_empty() && expected.len() < cells.len());
+        }
+    }
+}
+
 /// Bahnen einer Richtung: Raster nach den Stuetzpunkten, Zusatzbahnen fuer nicht getroffene Punkte, Randreihen.
 #[allow(clippy::too_many_arguments)]
 fn rows_of(set: &HashSet<Cell>, along_x: bool, (min_i, max_i, min_j, max_j): (i64, i64, i64, i64), width: f64, pitch: f64, points: &[[f64; 2]], (z0, z1): (f64, f64), out: &mut Vec<Block>) -> usize {
@@ -562,7 +665,7 @@ fn rows_of(set: &HashSet<Cell>, along_x: bool, (min_i, max_i, min_j, max_j): (i6
             }
     let mut made = 0;
             for a in across {
-                made += runs(&set, along_x, a, (from, to), width, (z0, z1), out);
+                made += runs(set, along_x, a, (from, to), width, (z0, z1), out);
             }
     made
 }

@@ -18,7 +18,7 @@ const matches = (rule, view) => rule.cat === view.cat && rule.option === view.op
 export function itemFor(rules, view, key, startDelta = 0) {
   for (const rule of rules) {
     if (!matches(rule, view)) continue;
-    const found = normalizeRule(rule).items.find(i => i.key === key);
+    const found = normalizeRule(rule).items.find(i => i.key === key && !i.scope);
     if (found) return found;
   }
   let rule = rules.find(r => matches(r, view));
@@ -31,6 +31,27 @@ export function itemFor(rules, view, key, startDelta = 0) {
   return item;
 }
 
+/** Ausnahme mit Gültigkeitsbereich (Drucker, Material, Schichthöhe) für einen Parameter anlegen; gilt vor der Standardregel. */
+export function addException(rules, view, key, id) {
+  let rule = rules.find(r => matches(r, view));
+  if (!rule) { rule = {cat: view.cat, option: view.option, items: []}; rules.push(rule); }
+  const item = {id, key, delta: 0, mode: 'delta', enabled: true, scope: {}};
+  normalizeRule(rule).items.push(item);
+  return item;
+}
+/** Ausnahme anhand ihrer Kennung finden. */
+export function exceptionById(rules, view, id) {
+  for (const rule of rules) if (matches(rule, view)) { const it = normalizeRule(rule).items.find(i => i.id === id); if (it) return it; }
+  return null;
+}
+export function removeException(rules, view, id) {
+  for (const rule of rules) if (matches(rule, view)) normalizeRule(rule).items = rule.items.filter(i => i.id !== id);
+}
+/** Alle Regeln einer Option auf den Standard zurücksetzen (keine Regeln; Werte der Prozesse bleiben unverändert). */
+export function resetOption(rules, view) {
+  for (const rule of rules) if (matches(rule, view)) { rule.items = []; delete rule.enabled; delete rule.scope; }
+}
+
 /** Alle Parameter einer Option (vorhandene plus `extraKeys`) an- oder ausschalten. Werte bleiben erhalten. */
 export function setAllEnabled(rules, view, on, extraKeys = [], startDelta = () => 0) {
   const keys = new Set(extraKeys);
@@ -41,5 +62,5 @@ export function setAllEnabled(rules, view, on, extraKeys = [], startDelta = () =
 
 /** Parameter einer Option entfernen. */
 export function removeItem(rules, view, key) {
-  for (const rule of rules) if (matches(rule, view)) normalizeRule(rule).items = rule.items.filter(i => i.key !== key);
+  for (const rule of rules) if (matches(rule, view)) normalizeRule(rule).items = rule.items.filter(i => i.key !== key || i.scope);
 }

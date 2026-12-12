@@ -24,13 +24,13 @@ export function renderEngineBox({state,engineList,busy}){
       <p class="meta">Installiert wird nur in Simpliys eigenen Ordner (Windows: %LOCALAPPDATA%\\SimpliySlicing\\engines, Linux: ~/.local/share/SimpliySlicing/engines). Bestehende PrusaSlicer-Installationen und Prusa-Einstellungen bleiben unberührt. Quelle: github.com/prusa3d/PrusaSlicer (AGPLv3).</p>`;
 }
 
-export function renderHelp({state, legal, updateInfo, engineList, helpTab, busy}){
-  const tabs=[['about','Über'],['updates','Updates'],['engine','Slicing-Engine'],['licenses','Lizenzen']]
+export function renderHelp({state, legal, updateInfo, engineList, helpTab, busy, expertHtml = ''}){
+  const tabs=[['about','Über'],['updates','Updates'],['engine','Slicing-Engine'],['expert','Experte'],['licenses','Lizenzen']]
     .map(([id,l])=>`<button class="${helpTab===id?'active':''}" data-action="help-tab" data-tab="${id}">${l}</button>`).join('');
   let body='';
   if(helpTab==='about'){
     body=`<div class="about"><img class="about-logo" src="${esc(state.ui.app_logo||'assets/logo.png')}" alt="Logo">
-      <div><h3>Simpliy Slicing</h3><p>Version ${esc(legal?.version||'')}</p><p>© 2026 Michael Roßmann</p>
+      <div><h3>Simpliy Slicing</h3><p>Version ${esc(legal?.version||'')}</p><p>© 2026 Michael Roßmann · Freie Software unter AGPL-3.0-or-later, ohne Gewährleistung</p>
       <p class="meta">Simpliy ist ein eigenständiges Programm und kein Fork von PrusaSlicer. Als externer Slicing-Kern startet es das unveränderte, separat installierte PrusaSlicer (AGPLv3, Prusa Research und Mitwirkende). Simpliy ist kein offizielles Prusa-Produkt.</p>
       <div class="row wrap"><button data-action="choose-app-icon">Programmsymbol ändern…</button><button data-action="choose-app-logo">Logo ändern…</button><button data-action="reset-branding">Standard wiederherstellen</button></div>
       <p class="meta">Eigenes Symbol: PNG oder ICO (quadratisch, bis 1 MB). Eigenes Logo: PNG/JPG/WebP bis 2 MB.</p></div></div>
@@ -54,6 +54,8 @@ export function renderHelp({state, legal, updateInfo, engineList, helpTab, busy}
         ${u.notes?`<pre class="notes">${esc(u.notes)}</pre>`:''}`:`<p>${esc(u.message||'')}</p>`):''}
       ${busy==='app'?`<p id="download-state">Download läuft…</p>`:''}
       <p class="meta">Das Update wird in den Download-Ordner geladen und nicht automatisch ausgeführt.</p>`;
+  }else if(helpTab==='expert'){
+    body=`<h3>Expertenmodus: Herstellerregeln</h3>${expertHtml}`;
   }else if(helpTab==='engine'){
     body=renderEngineBox({state,engineList,busy});
   }else{

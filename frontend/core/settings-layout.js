@@ -32,8 +32,18 @@ export const LAYOUT = {
         use_firmware_retraction Firmware-Einzug`),
       group('Abwischen', `
         wipe Düse beim Einzug abwischen
-        retract_before_wipe Einzug vor dem Abwischen`)),
+        retract_before_wipe Einzug vor dem Abwischen`),
+      group('Coasting (experimentell, standardmäßig aus)', `
+        simpliy.coasting Coasting verwenden (experimentell)
+        simpliy.coasting_distance Coasting-Strecke
+        simpliy.coasting_min_length Mindestlänge der Bahn
+        simpliy.coasting_external Außenwände
+        simpliy.coasting_internal Innenwände
+        simpliy.coasting_infill Füllung`)),
     page('Extrusionsbreiten',
+      group('Automatik', `
+        simpliy.auto_width Linienbreite automatisch
+        simpliy.auto_width_percent Faktor (% der Düse)`),
       group('Breite je Werkzeugweg', `
         first_layer_extrusion_width Erste Schicht
         perimeter_extrusion_width Innenwände
@@ -580,9 +590,11 @@ export const LAYOUT = {
       take('Extruder', 'Haupt-Extruder', 'Überblick', 'Allgemein'),
       take('Extruder', 'Haupt-Extruder', 'Einzug (Retraction)', 'Überquell-Kontrolle'),
       take('Extruder', 'Haupt-Extruder', 'Abwischen'),
+      take('Extruder', 'Haupt-Extruder', 'Coasting (experimentell, standardmäßig aus)', 'Coasting (experimentell)'),
       take('Extruder', 'Z-Hop und Rampe', 'Anheben begrenzen', 'Z-Hop nur in diesem Bereich'),
       take('Extruder', 'Z-Hop und Rampe', 'Rampe', 'Rampe statt senkrechtem Anheben'),
       take('Multimaterial', 'Werkzeugzuordnung', 'Einzug beim Werkzeugwechsel'),
+      take('Extruder', 'Extrusionsbreiten', 'Automatik', 'Linienbreite automatisch'),
       take('Extruder', 'Extrusionsbreiten', 'Breite je Werkzeugweg', 'Extrusionsbreiten')]}]},
     'Schicht': tab('Schicht',
       take('Schicht', 'Schichten', 'Schichteinstellungen'),
@@ -664,6 +676,8 @@ export const LAYOUT = {
   for (const key of Object.keys(LAYOUT)) delete LAYOUT[key];
   Object.assign(LAYOUT, next);
   // Sonderreiter: Offsets je Auto-Konfigurations-Option (keine eigenen Engine-Einstellungen).
+  // Düse: Düsendurchmesser und düsenabhängige Regeln (Abweichung, Faktor, Ersatzwert; Ausnahmen je Drucker, Material, Schichthöhe).
+  LAYOUT['Düse'] = {list: 'Düse', offsets: true, nozzle: true, pages: [{name: 'Düse', groups: []}]};
   LAYOUT['Auto-Konfig-Offset'] = {list: 'Auto-Konfig-Offset', offsets: true, pages: [{name: 'Auto-Konfig-Offset', groups: []}]};
   // Favoriten: eigene Auswahl beliebiger Einstellungen (nur Anzeige, keine eigenen Engine-Werte).
   LAYOUT['Favoriten'] = {list: 'Favoriten', favorites: true, pages: [{name: 'Favoriten', groups: []}]};

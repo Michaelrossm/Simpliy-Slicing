@@ -257,6 +257,7 @@ fn slice_performance_scene() {
                 super::inspect::Check::Pillar {x,y,surface,..} => ([*x,*y,*surface], 0),
                 super::inspect::Check::Tip {x,y,surface,..} => ([*x,*y,*surface], 1),
                 super::inspect::Check::Branch {x,y,z,..} => ([*x,*y,*z], 2),
+                super::inspect::Check::Anchor {x,y,z,..} => ([*x,*y,*z], 2),
             };
             if report.broken.iter().any(|p| (0..3).all(|i| (place[i]-p[i]).abs()<1e-6)) { types[kind]+=1; }
         }
@@ -333,13 +334,14 @@ fn slice_performance_scene() {
             for check in &prepared.checks {
                 let place = match check {
                     super::inspect::Check::Pillar {x,y,surface,..} | super::inspect::Check::Tip {x,y,surface,..} => [*x,*y,*surface],
-                    super::inspect::Check::Branch {x,y,z,..} => [*x,*y,*z],
+                    super::inspect::Check::Branch {x,y,z,..} => [*x,*y,*z], super::inspect::Check::Anchor {x,y,z,..} => [*x,*y,*z],
                 };
                 if (0..3).all(|i| (place[i] - point[i]).abs() < 0.001) {
                     match check {
                         super::inspect::Check::Pillar {x,y,low,high,bottom,gap,bottom_gap,spacing,layer,branched,..} => println!("Pfeiler x={x:.2} y={y:.2} low={low:.3} high={high:.3} bottom={bottom:.3} gap={gap} bottom_gap={bottom_gap} width={spacing} layer={layer} branched={branched}"),
                         super::inspect::Check::Branch {x,y,z,r,layer} => println!("Ast x={x:.2} y={y:.2} z={z:.3} radius={r:.3} layer={layer}"),
                         super::inspect::Check::Tip {x,y,z,r,layer,..} => println!("Spitze x={x:.2} y={y:.2} z={z:.3} radius={r:.3} layer={layer}"),
+                        super::inspect::Check::Anchor {x,y,z,..} => println!("Wandkontakt x={x:.2} y={y:.2} z={z:.3}"),
                     }
                     super::inspect::diagnose_pillar(&preview, check);
                 }

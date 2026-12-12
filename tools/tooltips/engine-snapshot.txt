@@ -1,0 +1,370 @@
+# Extruder
+nozzle_diameter|Düsendurchmesser|f|mm|0.4|0.05|5
+filament_diameter|Filamentdurchmesser|f|mm|1.75|0
+extrusion_multiplier|Extrusionsmultiplikator|f||1||2
+extrusion_width|Extrusionsbreite|q|mm / %|0|0|1000
+automatic_extrusion_widths|Breite automatisch berechnen|b||false
+retract_length|Einzugslänge|f|mm|2
+retract_restart_extra|Zusätzliche Wiederanlauflänge|f|mm|0
+retract_speed|Einzugsgeschwindigkeit|f|mm/s|40
+deretract_speed|Wiedereinzugsgeschwindigkeit|f|mm/s|0
+retract_lift|Vertikales Anheben (Z-Hop)|f|mm|0|0
+retract_before_travel|Einzug ab Bewegung von|f|mm|2
+retract_layer_change|Einzug bei Schichtwechsel|b||false
+only_retract_when_crossing_perimeters|Nur beim Queren von Wänden|b||false
+use_firmware_retraction|Firmware-Einzug|b||false
+wipe|Düse beim Einzug abwischen|b||false
+retract_before_wipe|Einzug vor dem Abwischen|p|%|0%
+first_layer_extrusion_width|Erste Schicht|q|mm / %|150%|0
+perimeter_extrusion_width|Innenwände|q|mm / %|0|0
+external_perimeter_extrusion_width|Außenwand|q|mm / %|0|0
+infill_extrusion_width|Füllung|q|mm / %|0|0
+solid_infill_extrusion_width|Massive Füllung|q|mm / %|0|0
+top_infill_extrusion_width|Oberseite|q|mm / %|0|0
+support_material_extrusion_width|Stützen|q|mm / %|0|0
+retract_lift_above|Nur oberhalb von Z|f|mm|0
+retract_lift_below|Nur unterhalb von Z|f|mm|0
+travel_ramping_lift|Rampe statt senkrecht anheben|b||false
+travel_max_lift|Maximale Anhebung|f|mm|0|0
+travel_slope|Steigungswinkel|f|°|0|0|90
+travel_lift_before_obstacle|Steiler vor Hindernissen|b||false
+pressure_advance|Betriebsart|e||"disabled"|||disabled,enabled,automatic_calibration
+pressure_advance_value|Wert|f||0|0
+enable_pressure_advance_during_ramming|Auch beim Rammen|b||false
+filament_shrinkage_compensation_xy|Ausgleich XY|p|%|0%|-10|10
+filament_shrinkage_compensation_z|Ausgleich Z|p|%|0%|-10|10
+used_filament_compensation|Ausgleich Filamentverbrauch|f||1|0.5|2
+filament_max_volumetric_speed|Maximaler Volumenfluss|f|mm³/s|0|0
+filament_infill_max_speed|Max. Füllung ohne Kreuzung|f|mm/s|0|0
+filament_infill_max_crossing_speed|Max. Füllung mit Kreuzung|f|mm/s|0|0
+perimeter_extruder|Wände|i||1|1
+infill_extruder|Füllung|i||1|1
+solid_infill_extruder|Massive Füllung|i||1|1
+support_material_extruder|Stützen, Raft, Skirt|i||1|0
+support_material_interface_extruder|Stützen-Kontaktschichten|i||1|0
+wipe_tower_extruder|Reinigungsturm|i||0|0
+extruder_offset|Versatz der Extruder|a|mm|[[0,0]]|||Vec2d
+toolchange_ordering|Reihenfolge der Wechsel|e||"optimized"|||optimized,cyclic
+retract_length_toolchange|Einzugslänge|f|mm|10
+retract_restart_extra_toolchange|Zusätzliche Wiederanlauflänge|f|mm|0
+interface_shells|Hüllen zwischen Materialien|b||false
+mmu_segmented_region_max_width|Max. Breite bemalter Bereiche|f|mm|0|0
+mmu_segmented_region_interlocking_depth|Verzahnung bemalter Bereiche|f|mm|0|0
+interlocking_beam|Balkenverzahnung|b||false
+interlocking_beam_width|Balkenbreite|f|mm|0.8|0.10000000149011612
+interlocking_beam_layer_count|Schichten je Balken|i||2|1
+interlocking_depth|Verzahnungstiefe|i||2|1
+interlocking_orientation|Ausrichtung|f|°|22.5|0|360
+interlocking_boundary_avoidance|Randabstand|i||2|0
+single_extruder_multi_material|Ein Extruder, mehrere Materialien|b||false
+single_extruder_multi_material_priming|Alle Werkzeuge vorfüllen|b||true
+cooling_tube_retraction|Position Kühlrohr|f|mm|91.5|0
+cooling_tube_length|Länge Kühlrohr|f|mm|5|0
+parking_pos_retraction|Parkposition|f|mm|92|0
+extra_loading_move|Zusätzliche Ladestrecke|f|mm|-2
+multimaterial_purging|Reinigungsvolumen|f|mm³|140
+high_current_on_filament_swap|Hoher Motorstrom beim Wechsel|b||false
+filament_change_time|Dauer des Wechsels|f|s|0|0
+filament_loading_speed_start|Laden, Beginn|f|mm/s|3|0
+filament_loading_speed|Laden|f|mm/s|28|0
+filament_unloading_speed_start|Entladen, Beginn|f|mm/s|100|0
+filament_unloading_speed|Entladen|f|mm/s|90|0
+filament_toolchange_delay|Wartezeit nach Entladen|f|s|0|0
+filament_cooling_moves|Kühlbewegungen|i||4||20
+filament_cooling_initial_speed|Erste Kühlbewegung|f|mm/s|2.2|0
+filament_cooling_final_speed|Letzte Kühlbewegung|f|mm/s|3.4|0
+filament_stamping_distance|Stamping-Abstand|f|mm|0|0
+filament_stamping_loading_speed|Stamping-Geschwindigkeit|f|mm/s|20|0
+filament_ramming_parameters|Rammparameter|s||"120 100 6.6 6.8 7.2 7.6 7.9 8.2 8.7 9.4 9.9 10.0\u007c 0.05 6.6 0.45 6.8 0.95 7.8 1.45 8.3 1.95 9.7 2.45 10 2.95 7.6 3.45 7.6 3.95 7.6 4.45 7.6 4.95 7.6"
+filament_ramming_initial_delay|Pause vor dem Rammen|f|s|0
+filament_ramming_temperature_delta|Temperaturänderung|i|∆°C|0
+filament_multitool_ramming|Rammen bei Mehrwerkzeug|b||false
+filament_multitool_ramming_flow|Rammfluss|f|mm³/s|10|0
+filament_multitool_ramming_volume|Rammvolumen|f|mm³|10|0
+filament_flush_speed|Spülgeschwindigkeit|f|mm/s|0|0
+filament_flush_volume|Spülvolumen|f|mm³|0|0
+filament_purge_multiplier|Faktor Reinigungsvolumen|p|%|100%|0
+filament_minimal_purge_on_wipe_tower|Mindestmenge im Turm|f|mm³|15|0
+# Schicht
+layer_height|Schichthöhe|f|mm|0.3|0.01
+first_layer_height|Erste Schicht|q|mm / %|0.2|0
+top_solid_layers|Massive Schichten oben|i||3|0
+bottom_solid_layers|Massive Schichten unten|i||3|0
+min_layer_height|Kleinste Schichthöhe|f|mm|0.07|0
+max_layer_height|Größte Schichthöhe|f|mm|0|0
+variable_layer_height|Variable Schichthöhe erlauben|b||true
+top_fill_pattern|Muster oben|e||"monotonic"|||rectilinear,monotonic,monotoniclines,alignedrectilinear,concentric,hilbertcurve,archimedeanchords,octagramspiral
+bottom_fill_pattern|Muster unten|e||"monotonic"|||rectilinear,monotonic,monotoniclines,alignedrectilinear,concentric,hilbertcurve,archimedeanchords,octagramspiral
+top_solid_min_thickness|Oben|f|mm|0|0
+bottom_solid_min_thickness|Unten|f|mm|0|0
+top_one_perimeter_type|Auf Oberseiten|e||"none"|||none,top,topmost
+only_one_perimeter_first_layer|In der ersten Schicht|b||false
+ironing|Bügeln aktivieren|b||false
+ironing_type|Flächen|e||"top"|||top,topmost,solid
+ironing_flowrate|Fluss|p|%|15%|0
+ironing_spacing|Linienabstand|f|mm|0.1|0
+ironing_speed|Geschwindigkeit|f|mm/s|15|0
+# Wände
+perimeters|Anzahl Wände|i||3|0|10000
+spiral_vase|Vasenmodus|b||false
+external_perimeters_first|Außenwand zuerst|b||false
+thin_walls|Dünne Wände erkennen|b||true
+gap_fill_enabled|Lücken füllen|b||true
+extra_perimeters|Zusätzliche Wände bei Bedarf|b||true
+extra_perimeters_on_overhangs|Zusätzliche Wände an Überhängen|b||false
+ensure_vertical_shell_thickness|Senkrechte Wandstärke sichern|e||"enabled"|||disabled,partial,enabled
+overhangs|Überhängende Wände erkennen|b||true
+thick_bridges|Dicke Brücken|b||true
+fuzzy_skin|Anwendung|e||"none"|||none,external,all
+fuzzy_skin_thickness|Stärke|f|mm|0.3|0
+fuzzy_skin_point_dist|Punktabstand|f|mm|0.8|0
+seam_position|Nahtposition|e||"aligned"|||random,nearest,aligned,rear
+seam_gap_distance|Nahtlücke|q|mm / %|15%
+staggered_inner_seams|Innennähte versetzen|b||false
+scarf_seam_placement|Anwendung|e||"nowhere"|||nowhere,contours,everywhere
+scarf_seam_only_on_smooth|Nur auf glatten Konturen|b||true
+scarf_seam_start_height|Starthöhe|p|%|0%|0|100
+scarf_seam_length|Länge|f|mm|20|0
+scarf_seam_max_segment_length|Max. Segmentlänge|f|mm|1|0.15000000596046448
+scarf_seam_entire_loop|Um die ganze Kontur|b||false
+scarf_seam_on_inner_perimeters|Auch an Innenwänden|b||false
+# Ergänzungen
+skirts|Anzahl Konturen|i||1|0
+skirt_distance|Abstand zum Teil|f|mm|6|0
+skirt_height|Höhe in Schichten|i|layers|1
+min_skirt_length|Mindestlänge Filament|f|mm|0|0
+draft_shield|Windschutz|e||"disabled"|||disabled,limited,enabled
+brim_type|Brim-Typ|e||"no_brim"|||no_brim,outer_only,inner_only,outer_and_inner
+brim_width|Breite|f|mm|5|0|200
+brim_separation|Abstand zum Teil|f|mm|0|0
+raft_layers|Schichten|i|layers|0|0
+raft_contact_distance|Luftspalt|f|mm|0.1|0
+raft_expansion|Überstand|f|mm|1.5|0
+raft_first_layer_density|Dichte erste Schicht|p|%|90%|10|100
+raft_first_layer_expansion|Überstand erste Schicht|f|mm|3|0
+wipe_tower|Reinigungsturm verwenden|b||false
+wipe_tower_width|Breite|f|mm|60|1
+wipe_tower_brim_width|Brim-Breite|f|mm|2|0
+wipe_tower_cone_angle|Winkel Stützkegel|f|°|0|0|90
+wipe_tower_bridging|Max. Brückenlänge|f|mm|10
+wipe_tower_no_sparse_layers|Keine spärlichen Schichten|b||false
+wipe_tower_extra_spacing|Linienabstand|p|%|100%|100|300
+wipe_tower_extra_flow|Zusätzlicher Fluss|p|%|100%|100|300
+wipe_tower_max_purge_speed|Max. Geschwindigkeit|f|mm/s|0|0
+wipe_tower_acceleration|Beschleunigung|f|mm/s²|0|0
+wipe_tower_deretraction_spread_ratio|Wiedereinzug verteilen|f||0.125|0
+ooze_prevention|Nachtropfschutz aktivieren|b||false
+standby_temperature_delta|Absenkung im Standby|i|∆°C|-5|-1500|1500
+# Füllung
+fill_density|Fülldichte|p|%|20%|0|100
+fill_pattern|Füllmuster|e||"stars"|||rectilinear,alignedrectilinear,grid,triangles,stars,cubic,line,concentric,honeycomb,3dhoneycomb,gyroid,hilbertcurve,archimedeanchords,octagramspiral,adaptivecubic,supportcubic,lightning,zigzag
+fill_angle|Grundwinkel|f|°|45|0|360
+infill_overlap|Überlappung mit Wand|q|mm / %|25%
+infill_first|Füllung vor Wänden|b||false
+infill_anchor|Ankerlänge|q|mm / %|600%
+infill_anchor_max|Maximale Ankerlänge|q||50
+infill_every_layers|Kombinieren alle|i|layers|1|1
+automatic_infill_combination|Automatisch kombinieren|b||false
+automatic_infill_combination_max_layer_height|Max. kombinierte Höhe|q|mm / %|100%
+solid_infill_every_layers|Massive Schicht alle|i|layers|0|0
+solid_infill_below_area|Massiv unter Fläche von|f|mm²|70|0
+bridge_angle|Brückenwinkel|f|°|0|0
+bridge_flow_ratio|Brückenfluss|f||1|0|2
+# Stützen
+support_material|Stützen erzeugen|e||"enforcers_only"|||none,enforcers_only,everywhere
+support_material_style|Art|e||"grid"|||grid,snug,organic
+support_material_threshold|Überhangwinkel|i|°|0|0|90
+support_material_buildplate_only|Nur vom Druckbett|b||false
+dont_support_bridges|Brücken nicht stützen|b||true
+support_material_enforce_layers|Erste Schichten erzwingen|i|layers|0|0
+support_material_pattern|Muster|e||"rectilinear"|||rectilinear,rectilinear-grid,honeycomb
+support_material_spacing|Linienabstand|f|mm|2.5|0
+support_material_angle|Winkel|f|°|0|0|359
+support_material_first_layer_density|Dichte erste Schicht|p|%|90%|10|100
+support_material_contact_distance|Z-Abstand oben|f|mm|0.2
+support_material_bottom_contact_distance|Z-Abstand unten|f|mm|0
+support_material_xy_spacing|XY-Abstand|q|mm / %|50%|0
+support_material_interface_layers|Schichten oben|i|layers|3|0
+support_material_bottom_interface_layers|Schichten unten|i|layers|-1|-1
+support_material_interface_pattern|Muster|e||"rectilinear"|||auto,rectilinear,concentric
+support_material_interface_spacing|Linienabstand|f|mm|0|0
+support_material_interface_contact_loops|Kontaktschleifen|b||false
+support_tree_angle|Max. Astwinkel|f|°|40|0|85
+support_tree_angle_slow|Bevorzugter Astwinkel|f|°|25|10|85
+support_tree_tip_diameter|Spitzendurchmesser|f|mm|0.8|0.10000000149011612|100
+support_tree_branch_diameter|Astdurchmesser|f|mm|2|0.10000000149011612|100
+support_tree_branch_diameter_angle|Verdickungswinkel|f|°|5|0|15
+support_tree_branch_diameter_double_wall|Doppelwand ab|f|mm|3|0|100
+support_tree_branch_distance|Astabstand|f||1
+support_tree_top_rate|Astdichte|p|%|15%|5
+support_material_synchronize_layers|Mit Teilschichten synchronisieren|b||false
+support_material_with_sheath|Mit Umhüllung|b||true
+support_material_closing_radius|Schließradius|f|mm|2|0
+support_material_first_layer_expansion|Erste Schicht verbreitern|f|mm|3|0
+# Temperatur
+first_layer_temperature|Schicht 1|i|°C|200|0|1500
+temperature|Ab Schicht 2|i|°C|200|0|1500
+idle_temperature|Leerlauftemperatur|o|°C|null|0|1500
+autoemit_temperature_commands|Befehle automatisch ausgeben|b||true
+first_layer_bed_temperature|Schicht 1|i|°C|0||300
+bed_temperature|Ab Schicht 2|i|°C|0|0|300
+bed_temperature_extruder|Vorgabe durch Extruder|i||0|0
+chamber_temperature|Solltemperatur|i|°C|0|0|1000
+chamber_minimal_temperature|Mindesttemperatur|i|°C|0|0|1000
+# Kühlung
+fan_always_on|Lüfter immer laufen lassen|b||false
+min_fan_speed|Grunddrehzahl|i|%|35|0|100
+bridge_fan_speed|Drehzahl bei Brücken|i|%|100|0|100
+disable_fan_first_layers|Lüfter aus für die ersten|i|layers|3|0|1000
+full_fan_speed_layer|Volle Drehzahl ab|i||0|0|1000
+cooling|Bei schnellen Schichten anpassen|b||true
+fan_below_layer_time|Erhöhen bei Schichtdauer unter|i|approximate seconds|60|0|1000
+slowdown_below_layer_time|Maximum bei Schichtdauer unter|i|s|5|0|1000
+max_fan_speed|Maximale Schnellschicht-Drehzahl|i|%|100|0|100
+enable_dynamic_fan_speeds|Dynamische Drehzahl|b||false
+overhang_fan_speed_0|0 % (Brücke)|i|%|0|0|100
+overhang_fan_speed_1|25 %|i|%|0|0|100
+overhang_fan_speed_2|50 %|i|%|0|0|100
+overhang_fan_speed_3|75 %|i|%|0|0|100
+min_print_speed|Mindestgeschwindigkeit|f|mm/s|10|0
+cooling_slowdown_logic|Verfahren|e||"uniform_cooling"|||uniform_cooling,consistent_surface
+cooling_perimeter_transition_distance|Übergangsstrecke Wand|f|mm|0|0
+# Geschwindigkeiten
+perimeter_speed|Innenwände|f|mm/s|60|0
+external_perimeter_speed|Außenwand|q|mm/s / %|50%|0
+small_perimeter_speed|Kleine Konturen|q|mm/s / %|15|0
+infill_speed|Füllung|f|mm/s|80|0
+solid_infill_speed|Massive Füllung|q|mm/s / %|20|0
+top_solid_infill_speed|Oberseite|q|mm/s / %|15|0
+gap_fill_speed|Lückenfüllung|f|mm/s|20|0
+bridge_speed|Brücken|f|mm/s|60|0
+over_bridge_speed|Über Brücken|q|mm/s / %|0|0
+support_material_speed|Stützen|f|mm/s|60|0
+support_material_interface_speed|Stützen-Kontakt|q|mm/s / %|100%|0
+over_support_interface_speed|Tempolimit über Stützkontakt|f|mm/s|0|0
+travel_speed|X/Y|f|mm/s|130|1
+travel_speed_z|Z|f|mm/s|0|0
+first_layer_speed|Allgemein|q|mm/s / %|30|0
+first_layer_perimeter_speed|Innenwände|q|mm/s / %|0|0
+first_layer_external_perimeter_speed|Außenwand|q|mm/s / %|0|0
+first_layer_infill_speed|Füllung|q|mm/s / %|0|0
+first_layer_solid_infill_speed|Massive Füllung|q|mm/s / %|0|0
+first_layer_top_solid_infill_speed|Oberseite|q|mm/s / %|0|0
+first_layer_gap_fill_speed|Lückenfüllung|q|mm/s / %|0|0
+first_layer_support_material_speed|Stützen|q|mm/s / %|0|0
+first_layer_speed_over_raft|Über dem Raft|q|mm/s / %|30|0
+enable_dynamic_overhang_speeds|Dynamische Geschwindigkeit|b||false
+overhang_speed_0|0 % (Brücke)|q|mm/s / %|15|0
+overhang_speed_1|25 %|q|mm/s / %|15|0
+overhang_speed_2|50 %|q|mm/s / %|20|0
+overhang_speed_3|75 %|q|mm/s / %|25|0
+default_acceleration|Standard|f|mm/s²|0|0
+perimeter_acceleration|Innenwände|f|mm/s²|0
+external_perimeter_acceleration|Außenwand|f|mm/s²|0
+infill_acceleration|Füllung|f|mm/s²|0|0
+solid_infill_acceleration|Massive Füllung|f|mm/s²|0|0
+top_solid_infill_acceleration|Oberseite|f|mm/s²|0|0
+bridge_acceleration|Brücken|f|mm/s²|0|0
+over_support_interface_acceleration|Limit über Stützkontakt|f|mm/s²|0|0
+first_layer_acceleration|Erste Schicht|f|mm/s²|0|0
+first_layer_acceleration_over_raft|Über dem Raft|f|mm/s²|0|0
+travel_acceleration|Allgemein|f|mm/s²|0|0
+travel_short_distance_acceleration|Kurze Wege|f|mm/s²|0|0
+max_print_speed|Maximale Geschwindigkeit|f|mm/s|80|1
+max_volumetric_speed|Maximaler Volumenfluss|f|mm³/s|0|0
+max_volumetric_extrusion_rate_slope_positive|Anstieg|f|mm³/s²|0|0
+max_volumetric_extrusion_rate_slope_negative|Abfall|f|mm³/s²|0|0
+machine_limits_usage|Grenzen verwenden für|e||"time_estimate_only"|||emit_to_gcode,time_estimate_only,ignore
+machine_max_feedrate_x|X|a||[500,200]|0||Float
+machine_max_feedrate_y|Y|a||[500,200]|0||Float
+machine_max_feedrate_z|Z|a||[12,12]|0||Float
+machine_max_feedrate_e|E|a||[120,120]|0||Float
+machine_min_extruding_rate|Minimum beim Drucken|a|mm/s|[0,0]|0||Float
+machine_min_travel_rate|Minimum bei Leerfahrt|a|mm/s|[0,0]|0||Float
+machine_max_acceleration_x|X|a||[9000,1000]|0||Float
+machine_max_acceleration_y|Y|a||[9000,1000]|0||Float
+machine_max_acceleration_z|Z|a||[500,200]|0||Float
+machine_max_acceleration_e|E|a||[10000,5000]|0||Float
+machine_max_acceleration_extruding|Beim Drucken|a|mm/s²|[1500,1250]|0||Float
+machine_max_acceleration_retracting|Beim Einzug|a|mm/s²|[1500,1250]|0||Float
+machine_max_acceleration_travel|Bei Leerfahrt|a|mm/s²|[1500,1250]|0||Float
+machine_max_jerk_x|X|a||[10,10]|0||Float
+machine_max_jerk_y|Y|a||[10,10]|0||Float
+machine_max_jerk_z|Z|a||[0.2,0.4]|0||Float
+machine_max_jerk_e|E|a||[2.5,2.5]|0||Float
+machine_max_junction_deviation|Junction Deviation|a|mm|[0,0]|0||Float
+# Drucker
+gcode_flavor|Firmware|e||"reprap"|||reprap,reprapfirmware,repetier,teacup,makerware,marlin,marlin2,prusabuddy,klipper,sailfish,mach3,machinekit,smoothie,no-extrusion
+use_relative_e_distances|Relative Extrusion|b||false
+use_volumetric_e|Volumetrisches E|b||false
+binary_gcode|Binärer G-Code|b||false
+gcode_comments|Ausführliche Kommentare|b||false
+gcode_label_objects|Objekte kennzeichnen|e||"disabled"|||disabled,octoprint,firmware
+remaining_times|Restzeit ausgeben|b||false
+z_offset|Z-Versatz|f|mm|0
+output_filename_format|Dateiname|s||"[input_filename_base].gcode"
+thumbnails|Miniaturbilder|s||""
+thumbnails_format|Bildformat|e||"PNG"|||PNG,JPG,QOI
+bed_shape|Bettkontur|a||[[0,0],[200,0],[200,200],[0,200]]|||Vec2d
+max_print_height|Maximale Druckhöhe|f|mm|200|0|1200
+bed_custom_model|Bettmodell|s||""
+bed_custom_texture|Bett-Textur|s||""
+extruder_clearance_radius|Radius|f|mm|20|0
+extruder_clearance_height|Höhe|f|mm|20|0
+silent_mode|Leisemodus|b||true
+stuck_filament_detection|Filamentstau-Erkennung|b||false
+prefer_clockwise_movements|Uhrzeigersinn bevorzugen|b||false
+# Skripte
+start_gcode|Drucker|s||"G28 ; home all axes\nG1 Z5 F5000 ; lift nozzle\n"
+start_filament_gcode|Filament|s||"; Filament gcode\n"
+before_layer_gcode|Vor dem Wechsel|s||""
+layer_gcode|Nach dem Wechsel|s||""
+toolchange_gcode|Werkzeugwechsel|s||""
+between_objects_gcode|Zwischen Objekten|s||""
+end_filament_gcode|Filament|s||"; Filament-specific end gcode \n;END gcode for filament\n"
+end_gcode|Drucker|s||"M104 S0 ; turn off temperature\nG28 X0  ; home X axis\nM84     ; disable motors\n"
+pause_print_gcode|Pause|s||"M601"
+color_change_gcode|Farbwechsel|s||"M600"
+template_custom_gcode|Eigene Vorlage|s||""
+post_process|Externe Skripte|a||[]|||String
+gcode_substitutions|Ersetzungen|a||[]|||String
+# Andere
+filament_type|Typ|s||"PLA"
+filament_vendor|Hersteller|s||"(Unknown)"
+filament_colour|Farbe|s||"#29B2B2"
+filament_density|Dichte|f|g/cm³|0|0
+filament_cost|Kosten|f|money/kg|0|0
+filament_spool_weight|Spulengewicht|f|g|0|0
+filament_soluble|Löslich|b||false
+filament_abrasive|Abrasiv|b||false
+notes|Prozess|s||""
+filament_notes|Filament|s||""
+printer_notes|Drucker|s||""
+printer_vendor|Hersteller|s||""
+printer_model|Modell|s||""
+printer_variant|Variante|s||""
+default_print|Prozess|s||""
+default_tool_print|Werkzeug|s||""
+default_material|Material|s||""
+# Fortgeschritten
+xy_size_compensation|Maßausgleich XY|f|mm|0
+elefant_foot_compensation|Elefantenfuß|f|mm|0|0
+slicing_mode|Slicing-Modus|e||"regular"|||regular,even_odd,close_holes
+slice_closing_radius|Lücken schließen bis|f|mm|0.049|0
+complete_objects|Objekte nacheinander drucken|b||false
+resolution|Slicing-Auflösung|f|mm|0|0
+gcode_resolution|G-Code-Auflösung|f|mm|0.0125|0
+arc_fitting|Bögen G2/G3|e||"disabled"|||disabled,emit_center
+avoid_crossing_perimeters|Wände nicht queren|b||false
+avoid_crossing_perimeters_max_detour|Maximaler Umweg|f|mm|0|0
+avoid_crossing_curled_overhangs|Gewölbte Überhänge umfahren|b||false
+perimeter_generator|Generator|e||"arachne"|||classic,arachne
+min_bead_width|Minimale Linienbreite|q|mm / %|85%|0
+min_feature_size|Kleinstes Detail|q|mm / %|25%|0
+wall_transition_angle|Übergangswinkel|f|°|10|1|59
+wall_transition_length|Übergangslänge|q|mm / %|100%|0
+wall_transition_filter_deviation|Übergangsfilter|q|mm / %|25%|0
+wall_distribution_count|Verteilung|i||1|1
+custom_parameters_print|Prozess|s||""
+custom_parameters_printer|Drucker|s||""
+custom_parameters_filament|Filament|s||""

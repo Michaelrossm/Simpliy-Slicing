@@ -203,7 +203,7 @@ test('Auto-Konfig-Offset: nur bei aktiver Option, auch je Werkzeug und Prozentwe
   assert.deepEqual(out.temperature, [255, 245]);
   assert.deepEqual(out.external_perimeter_speed, {value: 28, is_percent: false});
   assert.equal(out.layer_height, 0.1);
-  assert.deepEqual(withOffsets({temperature: 250}, {quality_id: 'layer-20'}, offsets), {temperature: 250});
+  assert.deepEqual(withOffsets({temperature: 250, 'simpliy.auto_width': false}, {quality_id: 'layer-20'}, offsets), {temperature: 250, 'simpliy.auto_width': false});
 });
 
 test('gespeicherten Prozess gleichen Namens nur nach Bestätigung überschreiben', async () => {

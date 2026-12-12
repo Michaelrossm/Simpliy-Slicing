@@ -34,15 +34,15 @@ export async function engineInstallieren(v) {
 }
 
 /** Ersten Drucker über den Assistenten einrichten (MK4S aus dem Katalog). */
-export async function druckerEinrichten(v) {
+export async function druckerEinrichten(v, {suche = 'MK4S', karte = ':has-text("Prusa MK4S")', name = 'Mein MK4S'} = {}) {
   v.kapitel('Ersten Drucker einrichten', 'Set up the first printer');
   await v.klick('[data-action=wizard-view][data-view=wizard]');
   await v.untertitel('Der Assistent führt in sechs Schritten zum Drucker. Zuerst das Modell aus dem Katalog.', 'The wizard sets up the printer in six steps. First pick the model from the catalog.', 5000);
-  await v.tippe('[data-live=wizard-filter]', 'MK4S');
+  await v.tippe('[data-live=wizard-filter]', suche);
   await v.warte(800);
-  await v.klick('[data-action=wizard-pick]:has-text("Prusa MK4S")');
+  await v.klick(`[data-action=wizard-pick]${karte}`);
   await v.untertitel('Der Name lässt sich frei ändern.', 'You can change the name freely.', 2500);
-  await v.eingabe('[data-wiz=name]', 'Mein MK4S');
+  await v.eingabe('[data-wiz=name]', name);
   const weiter = async (de, en) => { await v.untertitel(de, en, 4500); await v.klick('[data-action=wizard-next]'); };
   await weiter('Weiter geht es mit „Weiter“. Schritt 2 ist der Bauraum.', 'Continue with "Weiter". Step 2 is the build volume.');
   await weiter('Bauraum: Form und Größe kommen aus dem Katalog. Bei einem eigenen Drucker trägst du sie selbst ein.', 'Build volume: shape and size come from the catalog. For a custom printer you enter them yourself.');

@@ -72,8 +72,23 @@ pub fn provision(engines: &Path) -> Result<(String, PathBuf), String> {
         return Err("Version der Flatpak-Engine ungültig.".into());
     }
     let target = engines.join(&version);
-    let _ = fs::remove_dir_all(&target);
-    fs::rename(&staging, &target).map_err(|e| e.to_string())?;
+    // Vorhandenen Ordner nicht löschen, sondern zur Seite legen und bei Fehler zurückholen.
+    let backup = engines.join(format!("{version}.alt"));
+    let _ = fs::remove_dir_all(&backup);
+    let had_old = target.exists();
+    if had_old {
+        fs::rename(&target, &backup).map_err(|e| format!("Vorhandene Engine konnte nicht gesichert werden: {e}"))?;
+    }
+    if let Err(e) = fs::rename(&staging, &target) {
+        if had_old {
+            let _ = fs::rename(&backup, &target);
+        }
+        let _ = fs::remove_dir_all(&staging);
+        return Err(e.to_string());
+    }
+    if had_old {
+        let _ = fs::remove_dir_all(&backup);
+    }
     Ok((version, target.join("prusa-slicer")))
 }
 

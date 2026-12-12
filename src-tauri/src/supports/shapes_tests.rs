@@ -226,3 +226,92 @@ fn parallel_workers_inherit_view_cancellation_without_affecting_slicing() {
     let slicing = shapes::par_map(&items, |_, _| plan::cancelled());
     assert!(slicing.iter().all(|&v| !v));
 }
+
+#[test]
+fn a_gusset_ends_before_the_wall_and_only_stands_on_flat_steep_walls() {
+    // Sims an hoher Wand: der Ast endet um seinen Radius vor der Wand
+    let ledge = [[4.0, 30.0, 40.0, 40.0, 50.0, 20.0], [8.0, 30.0, 2.0, 46.0, 50.0, 31.0]];
+    let mut near = contact("gusset", 30.0);
+    near.x = 48.0;
+    let routed = route(&ledge, &[near.clone()], false);
+    assert!(routed.routes[0].ok && !routed.routes[0].as_tree);
+    let end = *routed.branches[0].last().unwrap();
+    assert!(end[0] - end[3] >= 42.0 - 0.02, "{end:?}");
+    let shoe = super::anchor::Shoe::of(&routed.branches[0], env()).unwrap();
+    assert!((shoe.wall[0] - 42.0).abs() < 0.02, "{shoe:?}");
+    // Wand schmaler als der Schuh: kein Knotenblech, sondern RÃƒÂ¼ckfall
+    let thin = [[4.0, 0.5, 40.0, 40.0, 50.0, 20.0], [8.0, 30.0, 2.0, 46.0, 50.0, 31.0]];
+    let routed = route(&thin, &[near], false);
+    assert!(routed.routes[0].as_tree || !routed.routes[0].ok);
+}
+
+#[test]
+fn thickening_never_carries_an_unchecked_radius_past_the_part() {
+    // Wand 1 mm neben dem senkrechten StÃƒÂ¼ck zum Bett (x 51..55, z 10..20). Mit r 0,5 + Abstand 0,3 frei, mit r 1,5 nicht.
+    // Gemessen 2026-12-08 an organisch-figur: der am Knick verdickte Stamm wurde ungeprÃƒÂ¼ft bis zum Bett weitergetragen.
+    let (vertices, indices) = box_mesh(&[[4.0, 4.0, 10.0, 53.0, 50.0, 15.0]]);
+    let field = SolidField::new(&[Solid { vertices: &vertices, indices: &indices }]);
+    let ctx = Context::new(&field, env(), BED, false);
+    let route = [[40.0, 50.0, 40.0, 0.5], [50.0, 50.0, 30.0, 0.5], [50.0, 50.0, 0.0, 0.5]];
+    assert!(route.windows(2).all(|w| ctx.clear(w[0], w[1])), "der Weg selbst ist frei");
+    let points = super::shapes::thickened(&ctx, &route, 1.5, false);
+    assert!(points.windows(2).all(|w| ctx.clear(w[0], w[1])), "jedes StÃƒÂ¼ck geprÃƒÂ¼ft: {points:?}");
+    assert_eq!(points.last().map(|p| [p[0], p[1], p[2]]), Some([50.0, 50.0, 0.0]));
+    assert!(points.iter().any(|p| p[3] > 1.4), "oberhalb der Wand darf er dicker werden: {points:?}");
+    // Niedrige Wand (x 51,2..55,2, z 0..6): oben dick, zum Bett verjÃ¼ngt.
+    let (vertices, indices) = box_mesh(&[[4.0, 4.0, 6.0, 53.2, 50.0, 3.0]]);
+    let low = SolidField::new(&[Solid { vertices: &vertices, indices: &indices }]);
+    let ctx = Context::new(&low, env(), BED, false);
+    let points = super::shapes::thickened(&ctx, &route, 1.5, false);
+    assert!(points.windows(2).all(|w| ctx.clear(w[0], w[1])), "jedes StÃ¼ck geprÃ¼ft: {points:?}");
+    assert!(points.iter().any(|p| p[3] > 1.4) && (points.last().unwrap()[3] - 0.5).abs() < 1e-9, "verjÃ¼ngt statt ungeprÃ¼ft: {points:?}");
+    // Ohne Hindernis bleibt die volle Verdickung bis zum Bett.
+    let empty = SolidField::new(&[]);
+    let free = super::shapes::thickened(&Context::new(&empty, env(), BED, false), &route, 1.5, false);
+    assert!((free.last().unwrap()[3] - 1.5).abs() < 1e-9, "{free:?}");
+}
+
+/// Dicht stehende Spitzen: Die Hälse dürfen einander nicht berühren, sonst schließen sie hohle Zwickel mit schwebenden
+/// Wandschleifen ein (gemessen 2026-12-09, ueberhang-tisch ×1,6, Kontaktabstand 2 mm: Halsradius 1,3–1,5 bei 2,0 Achsabstand).
+#[test]
+fn necks_of_close_tips_never_touch_each_other() {
+    let tip = |id: &str, x: f64, y: f64| -> Support {
+        serde_json::from_value(json!({"id": id, "x": x, "y": y, "bottomZ": 0.0, "topZ": 29.8, "surfaceZ": 30.0, "style": "tree"})).unwrap()
+    };
+    let contacts = vec![tip("a", 48.0, 48.0), tip("b", 50.0, 48.0), tip("c", 48.0, 50.0), tip("d", 50.0, 50.0), tip("e", 52.0, 50.0)];
+    let routed = route(&[[20.0, 20.0, 2.0, 50.0, 49.0, 31.0]], &contacts, true);
+    assert!(!routed.branches.is_empty(), "Wege: {:?}", routed.routes.iter().map(|r| (r.ok, r.reached, r.tip)).collect::<Vec<_>>());
+    let tops: Vec<&Vec<Point>> = routed.branches.iter().filter(|b| b.first().is_some_and(|p| p[2] > 29.0)).collect();
+    assert!(tops.len() >= 4, "Hälse der Spitzen: {}", tops.len());
+    for (i, a) in tops.iter().enumerate() {
+        for b in tops.iter().skip(i + 1) {
+            for p in a.iter() {
+                for q in b.iter().filter(|q| (q[2] - p[2]).abs() < 1e-6) {
+                    let gap = (p[0] - q[0]).hypot(p[1] - q[1]) - p[3] - q[3];
+                    assert!(gap >= 0.19, "Hälse berühren sich: {p:?} {q:?} lichte Weite {gap:.3}");
+                }
+            }
+        }
+    }
+}
+
+/// Stammbegrenzung nach Nachbarabstand (gemessen 2026-12-09, ueberhang-tisch ×1,6, Kontaktabstand 2 mm, Stämme auf 4-mm-Raster:
+/// r 2,64/2,37, schwebende Wandschleifen bei Z 27,4). Ohne Toleranz an der Schwelle (`room − 0,1` = 1,7999999 < 1,8) griff die
+/// Begrenzung auf genau diesem Raster nie; ohne die Durchdringungsgrenze bliebe es bei 2,64.
+#[test]
+fn trunk_limit_applies_on_the_four_millimetre_lattice() {
+    let room = (4.0 - 0.2) / 2.0; // Achsabstand 4 mm
+    assert!(room - 0.1 < 1.8, "Fließkomma: {}", room - 0.1);
+    let limited = super::shapes::limited_trunk(2.64, 0.9, room, 0.4);
+    assert!((limited - (room - 0.1 + 1.75 * 0.4)).abs() < 1e-9, "{limited}");
+    assert!(limited < 2.64);
+    // Zwei Stämme mit dieser Grenze durchdringen sich um höchstens 1,0 mm.
+    assert!(2.0 * limited - 4.0 <= 1.0 + 1e-9, "{}", 2.0 * limited - 4.0);
+    // Zu wenig Platz (halbe lichte Weite unter 2 Linienbreiten): unverändert dicht verschmolzen.
+    assert_eq!(super::shapes::limited_trunk(2.64, 0.9, 0.7, 0.4), 2.64);
+    // Nie dünner als am Stammkopf.
+    assert_eq!(super::shapes::limited_trunk(3.0, 2.6, room, 0.4), 2.6);
+    // Die Schwelle wächst mit der Linienbreite (0,6-mm-Düse: 1,2 mm).
+    assert_eq!(super::shapes::limited_trunk(2.64, 0.9, 1.1 + 0.1 - 0.01, 0.6), 2.64);
+    assert!(super::shapes::limited_trunk(3.5, 0.9, 1.3 + 0.1, 0.6) < 3.5);
+}
