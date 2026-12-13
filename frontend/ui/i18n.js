@@ -1,5 +1,7 @@
 /** Simpliy UI localization – affects only presentation, never print settings or G-code. */
 const STORAGE_KEY = 'simpliy.language.preference';
+import {EXACT, PATTERNS, LONG, fill} from './i18n-en.js';
+import {parameters} from '../tooltips/parameters.js';
 let preference = null;
 const en = {
   'Druckplattentextur anzeigen':'Show build plate texture','Druckbettmodell anzeigen':'Show bed model',
@@ -152,11 +154,72 @@ export function setLanguagePreference(value) {
   preference = value;
   try { globalThis.localStorage?.setItem(STORAGE_KEY, value); } catch { /* session only */ }
 }
+const cache = new Map();
+let parameterNames = null;
+/** Einstellungsnamen aus der Parametertabelle (deutsch → englisch), einmal aufgebaut. */
+function parameterEnglish(text) {
+  if (!parameterNames) {
+    parameterNames = new Map();
+    for (const p of parameters) if (p.de && p.en && p.de !== p.en) parameterNames.set(p.de, p.en);
+  }
+  return parameterNames.get(text);
+}
+/** Übersetzt einen Text ohne Zeilenumbruch: fester Text, Parametername, dann Muster mit eingesetzten Werten. */
+function convert(text) {
+  const fixed = en[text] ?? EXACT.get(text) ?? parameterEnglish(text);
+  if (fixed) return fixed;
+  for (const p of PATTERNS) {
+    if (!text.includes(p.key)) continue;
+    const m = p.re.exec(text);
+    if (m) return fill(p.en, m.slice(1), v => en[v] ?? EXACT.get(v) ?? parameterEnglish(v));
+  }
+  return null;
+}
+/** Übersetzt einen getrimmten Text; mehrzeilige Texte zuerst als Ganzes, sonst Zeile für Zeile. */
+// Englisch: Dezimalpunkt statt Komma, aber nur direkt vor einer Einheit (nie in Listen wie „1,2,3“).
+const DECIMAL = /(\d),(\d{1,3})(?=\s?(?:mm\/s²|mm³\/s|mm\/s|mm²|mm³|mm|°C|°|%|kg|s|g|m)(?![\p{L}\d]))/gu;
+function convertText(trimmed) {
+  if (cache.has(trimmed)) return cache.get(trimmed);
+  const out = convertRaw(trimmed), final = (out ?? trimmed).replace(DECIMAL, '$1.$2');
+  const result = final !== trimmed ? final : null;
+  if (cache.size > 5000) cache.clear();
+  cache.set(trimmed, result);
+  return result;
+}
+function convertRaw(trimmed) {
+  let out = convert(trimmed);
+  if (!out && /\s{2,}/.test(trimmed)) out = convert(trimmed.replace(/\s+/g, ' ')); // Quelltext mit Zeilenumbrüchen und Einrückung
+  if (!out && trimmed.includes('\n')) {
+    let changed = false;
+    out = trimmed.split('\n').map(line => {
+      const t = line.trim();
+      const c = t && convert(t);
+      if (!c) return line;
+      changed = true;
+      return line.replace(t, c);
+    }).join('\n');
+    if (!changed) out = null;
+  }
+  if (!out && /\s(?:Schlüssel|Quelle|Fehler): /.test(trimmed)) {
+    // Hinweistitel „Beschreibung Schlüssel: … Quelle: …“: jedes Stück einzeln übersetzen
+    let changed = false;
+    out = trimmed.split(/\s+(?=(?:Schlüssel|Quelle|Fehler): )/).map(part => { const c = convert(part); if (c) changed = true; return c || part; }).join(' ');
+    if (!changed) out = null;
+  }
+  if (!out && trimmed.length > 24) {
+    // gemischter Text: bekannte lange deutsche Sätze innerhalb des Textes ersetzen
+    let rest = trimmed;
+    for (const [de, enText] of LONG) if (rest.includes(de)) rest = rest.replace(de, enText);
+    if (rest !== trimmed) out = rest;
+  }
+  return out;
+}
 export function translate(text) {
   const raw = String(text);
   if (getLanguage() !== 'en') return raw;
   const trimmed = raw.trim();
-  const converted = en[trimmed];
+  if (!trimmed) return raw;
+  const converted = convertText(trimmed);
   if (!converted) return raw;
   const start = raw.indexOf(trimmed);
   return raw.slice(0, start) + converted + raw.slice(start + trimmed.length);

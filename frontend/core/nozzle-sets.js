@@ -185,15 +185,32 @@ export function applyNozzleSet(values, proc, printer, defaults, entry, size, ori
   return out;
 }
 
+/** Zahl und Einheit (mm/s, % …) des ersten Werts; null bei Text. */
+function numberOf(v) {
+  const one = [v].flat()[0];
+  const text = String(one?.value ?? one ?? '').replace(',', '.').trim();
+  const percent = one?.is_percent === true || text.endsWith('%');
+  const n = Number(text.replace('%', ''));
+  return text !== '' && Number.isFinite(n) && !/[a-z]/i.test(text) ? {n, percent} : null;
+}
+
+/** Änderung durch die Düse (Düsenwert minus Grundwert) als Zahl; null, wenn sie sich nicht als Differenz zeigen lässt (Einheit wechselt, Text). */
+export function nozzleStepOf(row) {
+  const a = numberOf(row?.base), b = numberOf(row?.target);
+  return a && b && a.percent === b.percent ? Math.round((b.n - a.n) * 1000) / 1000 : null;
+}
+
 /** Eigenen Offset auf die Düsenwerte setzen; 0 oder leer entfernt ihn. */
-export function setNozzleOffset(printer, size, key, text) {
+export function setNozzleOffset(printer, size, key, text, step = 0) {
   if (!NOZZLE_KEYS.includes(key)) return false;
   const value = String(text ?? '').trim().replace(',', '.').replace('−', '-').replace(/^\+/, '');
   if (value && !/^-?\d*\.?\d+$/.test(value)) return false;
   const all = (printer.nozzle_offsets ??= {});
   const own = (all[sizeKey(size)] ??= {});
-  if (!Number(value)) delete own[key];
-  else own[key] = Number(value);
+  // Das Feld zeigt Düsen-Offset plus eigenen Offset; gespeichert wird nur der eigene Anteil.
+  const mine = value === '' ? 0 : Math.round((Number(value) - step) * 1000) / 1000;
+  if (!mine) delete own[key];
+  else own[key] = mine;
   if (!Object.keys(own).length) delete all[sizeKey(size)];
   if (!Object.keys(all).length) delete printer.nozzle_offsets;
   return true;

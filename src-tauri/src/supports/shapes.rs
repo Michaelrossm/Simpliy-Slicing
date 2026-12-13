@@ -619,29 +619,39 @@ struct Node {
 }
 
 /// `work` auf alle Kerne verteilen, Reihenfolge bleibt erhalten.
+/// Die Arbeit wird dynamisch verteilt (jeder Kern holt sich den nächsten Eintrag): Wege sind unterschiedlich teuer, feste Blöcke ließen Kerne leer warten.
 pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], work: impl Fn(usize, &T) -> R + Sync) -> Vec<R> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     let token = crate::supports::plan::view_token();
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(items.len().div_ceil(8).max(1));
     if workers <= 1 {
         return items.iter().enumerate().map(|(i, item)| work(i, item)).collect();
     }
-    let size = items.len().div_ceil(workers);
-    std::thread::scope(|scope| {
-        let jobs: Vec<_> = items
-            .chunks(size)
-            .enumerate()
-            .map(|(c, part)| {
-                let work = &work;
+    // Kleine Häppchen: wenige Zugriffe auf den Zähler, aber gute Verteilung.
+    let grain = (items.len() / (workers * 16)).clamp(1, 32);
+    let next = AtomicUsize::new(0);
+    let mut parts: Vec<(usize, Vec<R>)> = std::thread::scope(|scope| {
+        let jobs: Vec<_> = (0..workers)
+            .map(|_| {
+                let (work, next) = (&work, &next);
                 scope.spawn(move || {
                     crate::supports::plan::set_view_token(token);
-                    let result = part.iter().enumerate().map(|(i, item)| work(c * size + i, item)).collect::<Vec<_>>();
+                    let mut done: Vec<(usize, Vec<R>)> = Vec::new();
+                    loop {
+                        let start = next.fetch_add(grain, Ordering::Relaxed);
+                        if start >= items.len() { break; }
+                        let end = (start + grain).min(items.len());
+                        done.push((start, (start..end).map(|i| work(i, &items[i])).collect()));
+                    }
                     crate::supports::plan::end_view();
-                    result
+                    done
                 })
             })
             .collect();
         jobs.into_iter().flat_map(|job| job.join().expect("Berechnung")).collect()
-    })
+    });
+    parts.sort_unstable_by_key(|(start, _)| *start);
+    parts.into_iter().flat_map(|(_, part)| part).collect()
 }
 
 fn trees(ctx: &Context, tips: &mut [Tip], members: &[usize], out: &mut Output, cache: &RouteCache) {

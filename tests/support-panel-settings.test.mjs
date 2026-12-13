@@ -7,7 +7,7 @@ const base = tab => ({
   schema: {styles: {pillar: 'Pfeiler', tree: 'Baum'}, limits: {}},
   settings: {contactPattern: 'process', contactLayers: 0, contactDensity: 0, contactAngle: -1, contactLoops: 'process', contactSpeed: 0, contactZ: -1, xyGap: 0,
     bodySpeed: 0, lineWidth: 0, bodyWalls: 1, bodyInfill: 0, bodyPattern: 'rectilinear', style: 'pillar'},
-  tabs: {shape: tab},
+  tabs: {shape: tab, fold: 'open'},
 });
 
 test('Stützen-Panel: Reiter „Kontaktfläche“ zeigt alle Kontakt-Einstellungen mit Prozess-Hinweisen', () => {
@@ -48,4 +48,14 @@ test('Stützen-Panel: druckbarer Zusatzwinkel, Fasen- und Bohrungsregeln sind ei
   const rules = base('body'); rules.tabs.place = 'rules';
   const r = renderSupportPanel(rules);
   for (const k of ['boreMax', 'chamferMax', 'chamferTol']) assert.ok(r.includes(`data-support-setting="${k}"`), k);
+});
+
+test('Stützen-Panel: Ablauf in drei Schritten, Feineinstellung ist eingeklappt', () => {
+  const closed = base('body'); closed.tabs.fold = 'closed';
+  const html = renderSupportPanel(closed);
+  assert.match(html, /1 · Stützen erzeugen/);
+  assert.match(html, /2 · Von Hand nachbessern/);
+  assert.match(html, /data-action="support-fold"[^>]*aria-expanded="false"/);
+  assert.doesNotMatch(html, /data-support-setting="branchAngle"/);
+  for (const mode of ['add', 'fill', 'move', 'edit', 'editarea', 'take', 'lock', 'remove', 'wipe', 'removearea']) assert.match(html, new RegExp(`data-mode="${mode}"`), mode);
 });

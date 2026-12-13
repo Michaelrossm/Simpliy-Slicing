@@ -30,14 +30,13 @@ export const STYLE_ICONS = {
 const TABS = {
   place: [['surfaces', 'Flächen'], ['edges', 'Kanten'], ['minima', 'Tiefpunkte'], ['rules', 'Regeln']],
   shape: [['body', 'Körper'], ['tip', 'Spitze'], ['base', 'Fuß'], ['pattern', 'Raster'], ['contact', 'Kontaktfläche'], ['print', 'Druck']],
-  make: [['auto', 'Auto'], ['manual', 'Manuell']],
 };
 
 export function renderSupportPanel(s) {
   if (!s?.model) return '<p class="d-note">Bitte zuerst ein Modell auswählen.</p>';
   const v = s.settings;
   const {styles: STYLES, limits: SHAPE_LIMITS} = s.schema;
-  const tabs = {place: 'surfaces', shape: 'body', make: 'auto', ...s.tabs};
+  const tabs = {place: 'surfaces', shape: 'body', fold: 'closed', ...s.tabs};
   const off = s.ready ? '' : 'disabled';
 
   const tabRow = group => `<div class="support-tabs${TABS[group].length > 4 ? " many" : ""}" role="tablist">${TABS[group].map(([id, label]) =>
@@ -88,8 +87,7 @@ export function renderSupportPanel(s) {
   const styleOrder = Object.keys(STYLE_ICONS).filter(id => STYLES[id]);
   const styles = [['auto', 'Gemischt'], ...styleOrder.map(id => [id, STYLES[id]])].map(([id, label]) =>
     `<button class="style-card ${v.style === id ? 'active' : ''}" data-action="support-style" data-style="${id}" data-support-style="${id}" ${off}><svg viewBox="0 0 24 24" aria-hidden="true">${STYLE_ICONS[id]}</svg><span>${label}</span></button>`).join('');
-  // Von Hand gewählt bleiben sie möglich, aber nie ohne Hinweis.
-  const experimental = ['fan', 'gusset'].includes(v.style) ? '<p class="d-note warn">Noch nicht freigegeben – Probedruck erforderlich.</p>' : '';
+  const experimental = '';
   const shape = {
     body: () => field('Astbreite', 'bodyWidth', 0.1, 'mm') + field('Astwinkel', 'branchAngle', 1, '°')
       + field('Verdickung', 'thicken', 5, '%') + field('Spitzen je Fächer', 'fanCount', 1, '')
@@ -116,19 +114,20 @@ export function renderSupportPanel(s) {
       + choice('Füllmuster', 'bodyPattern', [['rectilinear', 'Linien'], ['grid', 'Gitter'], ['triangles', 'Dreiecke'], ['honeycomb', 'Waben'], ['gyroid', 'Gyroid'], ['concentric', 'Konzentrisch']]),
   }[tabs.shape] || (() => '');
 
-  const make = {
-    auto: () => choice('Vorhandene', 'existing', [['replace', 'ersetzen'], ['add', 'behalten, ergänzen']])
-      + `<button class="support-action full primary-action" data-action="support-generate" ${off}><span>Automatische Stützen erzeugen</span></button>`
-      + `<div class="stack">${mode('remove')}${mode('wipe')}
-      <button data-action="support-clear-auto" ${s.automatic?.length ? '' : 'disabled'}>Alle automatischen entfernen</button></div>`,
-    manual: () => `<div class="stack">${mode('add')}${mode('fill')}${mode('remove')}${mode('wipe')}
-      <button data-action="support-clear-all" ${s.count ? '' : 'disabled'}>Alle Stützen entfernen</button></div>`,
-    edit: () => `<div class="stack">${mode('move')}${mode('edit')}${mode('editarea')}${mode('take')}${mode('lock')}
-      <button data-action="support-edit-all" ${s.count ? off : 'disabled'}>Auf alle anwenden</button></div>`,
-    remove: () => `<div class="stack">${mode('remove')}${mode('removearea')}
-      <button data-action="support-clear-auto" ${s.automatic?.length ? '' : 'disabled'}>Automatische Stützen entfernen</button>
-      <button data-action="support-clear-all" ${s.count ? '' : 'disabled'}>Alle Stützen entfernen</button></div>`,
-  }[tabs.make] || (() => '');
+  // Arbeitsablauf: 1. erzeugen, 2. von Hand nachbessern, 3. Feinheiten nur bei Bedarf (eingeklappt).
+  const group = (title, keys) => `<div class="support-group"><h5>${title}</h5><div class="stack">${keys.map(mode).join('')}</div></div>`;
+  const generate = box('1 · Stützen erzeugen', `<div class="style-grid">${styles}</div>${experimental}`
+    + choice('Optimierung', 'optimizeGoal', [['off', 'aus'], ['balanced', 'Intelligente Automatik'], ['stability', 'Maximale Stabilität'], ['material', 'Material sparen'], ['time', 'Druckzeit optimieren'], ['removal', 'Einfache Entfernbarkeit']])
+    + choice('Vorhandene', 'existing', [['replace', 'ersetzen'], ['add', 'behalten, ergänzen']])
+    + `<button class="support-action full primary-action" data-action="support-generate" ${off}><span>Automatische Stützen erzeugen</span></button>`);
+  const manual = box('2 · Von Hand nachbessern', group('Setzen', ['add', 'fill']) + group('Ändern', ['move', 'edit', 'editarea', 'take', 'lock'])
+    + group('Löschen', ['remove', 'wipe', 'removearea'])
+    + `<div class="stack"><button data-action="support-edit-all" ${s.count ? off : 'disabled'}>Einstellungen auf alle anwenden</button>
+      <button data-action="support-clear-auto" ${s.automatic?.length ? '' : 'disabled'}>Automatische entfernen</button>
+      <button data-action="support-clear-all" ${s.count ? '' : 'disabled'}>Alle Stützen entfernen</button></div>`);
+  const open = tabs.fold === 'open';
+  const fine = `<section class="d-group"><h4><button class="fold" data-action="support-fold" aria-expanded="${open}">${open ? '▾' : '▸'} 3 · Feineinstellung (Platzierung, Form)</button></h4>`
+    + (open ? `<div class="d-box"><h5>Wo wird gestützt</h5>${tabRow('place')}${place()}<h5>Wie sehen die Stützen aus</h5>${tabRow('shape')}${shape()}</div>` : '') + '</section>';
 
   const counts = new Map();
   for (const p of [...(s.automatic || []), ...(s.manual || [])]) {
@@ -138,9 +137,7 @@ export function renderSupportPanel(s) {
   const summary = [...counts].map(([style, n]) => `<div class="d-info"><span>${STYLES[style] || esc(style)}</span><b>${n}</b></div>`).join('');
   const hint = SUPPORT_MODES[s.mode]?.[1];
 
-  return box('Platzierung', tabRow('place') + place())
-    + box('Form', `<div class="style-grid">${styles}</div>${experimental}${tabRow('shape')}${shape()}`)
-    + box('Erzeugung', tabRow('make') + make())
+  return generate + manual + fine
     + (hint ? `<p class="d-note mode-hint">${hint}</p>` : '')
     + (s.stale ? '<p class="d-note bad">Modell verändert: Die Stützen werden beim Slicen automatisch angepasst.</p>' : '')
     + box('Übersicht', `${summary}<div class="d-info"><span>Stützen</span><b>${s.count} (${s.manual?.length || 0} manuell)</b></div>

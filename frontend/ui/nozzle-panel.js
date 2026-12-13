@@ -1,7 +1,7 @@
 // Reiter „Düse“, aufgebaut wie das Farbfenster: je Parameter ein eigener Offset, daneben Grundwert, Düsen-Offset (in Düsenfarbe), eigener
 // Offset und Ergebnis. Der Düsen-Offset entsteht automatisch aus Hersteller- oder Durchschnittswerten.
 import {esc} from './process-dialog.js';
-import {NOZZLE_FIELDS} from '../core/nozzle-sets.js';
+import {NOZZLE_FIELDS, nozzleStepOf} from '../core/nozzle-sets.js';
 
 const comma = v => String(v ?? '').replace('.', ',');
 export const plainValue = v => {
@@ -19,7 +19,7 @@ export function nozzleStep(base, target, flag = false) {
   if (text(base) === text(target)) return '';
   const a = parts(base), b = parts(target);
   const step = !flag && a && b && a.percent === b.percent ? signed(b.n - a.n) : `→ ${text(target)}`;
-  return `<b class="nozzle-offset">${esc(step)}</b>`;
+  return `<b class="nozzle-offset" title="Durch Düse geändert: Grundwert ${esc(text(base))} → ${esc(text(target))}">${esc(step)}</b>`;
 }
 
 const FROM = {hersteller: 'Herstellerwert der Düse', mittel: 'Richtwert für die Düsengröße', original: 'Originalprofil', eigen: 'selbst festgelegter Düsenwert', temperatur: 'Richtwert für die Düse auf die Materialtemperatur (mit Probedruck prüfen)'};
@@ -36,9 +36,11 @@ export function renderNozzlePanel(panel) {
     const text = flag ? flagText : plainValue;
     const step = nozzleStep(r.base, r.target, flag);
     const why = !auto ? 'Düsenwerte sind abgeschaltet' : r.from ? FROM[r.from] : r.kept ? `Bleibt: im Prozess gesetzt (${r.kept})` : 'Die Düse ändert diesen Wert nicht';
+    // Im Feld steht, was die Düse und dein Offset zusammen am Grundwert ändern.
+    const total = Math.round(((nozzleStepOf(r) ?? 0) + (r.offset || 0)) * 1000) / 1000;
     const control = flag
       ? `<select id="nz-${key}" class="num" data-nozzle-flag="${key}">${[['', 'Automatik'], ['1', 'Ja'], ['0', 'Nein']].map(([v, t]) => `<option value="${v}" ${v === String(panel.own[key] ?? '') ? 'selected' : ''}>${t}</option>`).join('')}</select>`
-      : `<input type="text" id="nz-${key}" class="num" data-nozzle-key="${key}" value="${r.offset ? esc(signed(r.offset)) : '0'}" ${auto ? '' : 'disabled'} spellcheck="false" aria-label="${esc(label)} Düsen-Offset">`;
+      : `<input type="text" id="nz-${key}" class="num" data-nozzle-key="${key}" value="${total ? esc(signed(total)) : '0'}" ${auto ? '' : 'disabled'} spellcheck="false" aria-label="${esc(label)} Düsen-Offset">`;
     const shownUnit = flag || unit.includes('/ %') || text(r.result).endsWith('%') ? '' : unit;
     const note = `<span class="offset-note calc" data-nozzle-result="${key}" data-value="${esc(text(r.result))}" title="${esc(why)}">${esc(text(r.base))}${step ? ` ${step}` : ''}${r.offset ? ` ${esc(signed(r.offset))}` : ''}${step || r.offset ? ` = <b>${esc(text(r.result))}</b>` : ''}${shownUnit ? ` ${esc(shownUnit)}` : ''}</span>`;
     return `<div class="s-row nozzle-row" title="${esc(why)}"><i class="src ${step ? 'nozzle' : r.offset ? 'process' : 'profile'}"></i><label for="nz-${key}">${label}</label><span class="s-value">${control}${note}</span></div>`;

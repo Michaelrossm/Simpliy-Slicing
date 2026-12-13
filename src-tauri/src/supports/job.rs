@@ -85,8 +85,8 @@ pub fn expand(job: &mut project::Job, load: &LoadMesh) -> Result<Prepared, Strin
                 }
                 out.checks.extend(made.checks);
                 let tried = out.automatic_trials.last().is_some_and(|trial| trial.model_index == at);
-                out.notes.extend(made.notes.into_iter().filter(|note| !(tried && note.starts_with("automatische Prusa-St?tzen sind"))).map(|note| format!("{name}: {note}")));
-                if tried { out.notes.push(format!("{name}: automatische Prusa-St?tzen werden mit Schutzbereichen versucht und nach dem Slicen gepr?ft")); }
+                out.notes.extend(made.notes.into_iter().filter(|note| !(tried && note.starts_with("automatische Prusa-Stützen sind"))).map(|note| format!("{name}: {note}")));
+                if tried { out.notes.push(format!("{name}: automatische Prusa-Stützen werden mit Schutzbereichen versucht und nach dem Slicen geprüft")); }
                 // Zonen des gestützten Bauteils gelten für die Kontaktlage seines Stützkörpers.
                 let contact = made.contact;
                 bodies.extend(made.body.map(|mut body| {

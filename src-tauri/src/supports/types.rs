@@ -9,6 +9,9 @@ pub const MAX_STORED: usize = 10_000_000;
 pub const BODY_PATTERNS: [&str; 6] = ["rectilinear", "grid", "triangles", "honeycomb", "gyroid", "concentric"];
 /// Schmal, sonst nimmt ein Ersatzpfeiler den Nachbaraesten den Weg.
 pub const FALLBACK_WIDTH: f64 = 2.4;
+/// Kleinster Hals und Ast der eigenen Stützen aus dem Prozess (FDM, 0,4-mm-Düse).
+pub const FDM_TIP_MIN: f64 = 2.0;
+pub const FDM_BODY_MIN: f64 = 3.0;
 
 /// Pfeiler und Mini, die auf dem Teil stehen, baut das Programm als gerade Saeule.
 /// Prusa legt deren unterste Lage auf gekruemmte Flaechen, eine Bahn haengt dann in der Luft.
@@ -54,7 +57,7 @@ pub const SHAPE: [(&str, f64, f64, f64); 9] = [
     ("baseHeight", 2.0, 0.3, 10.0),
     ("branchAngle", 40.0, 10.0, 55.0), // gegen die Senkrechte
     ("thicken", 30.0, 0.0, 200.0),     // % mehr Querschnitt je Spitze
-    ("fanCount", 7.0, 2.0, 15.0),
+    ("fanCount", 12.0, 2.0, 15.0),
 ];
 
 /// Wie eine Zahleneingabe gelesen wird: Zahl, Zahl als Text oder Wahrheitswert.
@@ -285,11 +288,11 @@ impl Default for Settings {
             detect_minima: false,
             repair_floating: true,
             min_area: 0.0,
-            mini_width: 2.0,
+            mini_width: 3.0,
             mini_below: 5.0,
             pillar_area: 400.0,
-            gusset_reach: 0.0,
-            fan_area: 0.0,
+            gusset_reach: 12.0,
+            fan_area: 600.0,
             optimize_goal: "off".into(),
             heatmap: false,
             body_width: shape.body_width,
@@ -399,6 +402,11 @@ impl Settings {
         shape("branchAngle", plain(get("support_tree_angle")), &mut s.branch_angle);
         shape("tipWidth", plain(get("support_tree_tip_diameter")), &mut s.tip_width);
         shape("bodyWidth", plain(get("support_tree_branch_diameter")), &mut s.body_width);
+        // FDM statt Harz: Prusas Vorgaben (Spitze 0,8 mm, Ast 2 mm) sind für den Druck dieser Stützen zu zierlich. Je Düse mindestens
+        // 5 Düsendurchmesser Hals und 7 Düsendurchmesser Ast (0,4 mm: 2,0 und 3,0 mm). Wer mehr will, stellt es im Prozess ein.
+        let nozzle = plain(get("nozzle_diameter")).filter(|n| *n > 0.0 && n.is_finite()).unwrap_or(0.4);
+        s.tip_width = s.tip_width.max(f64::max(FDM_TIP_MIN, 5.0 * nozzle));
+        s.body_width = s.body_width.max(f64::max(FDM_BODY_MIN, 7.0 * nozzle));
         if s.body_like_prusa {
             // Muster und Dichte wie Prusas Stuetzen: Dichte ~ Bahnbreite / Linienabstand (Gitter doppelt, Waben anderthalbfach).
             let pattern = get("support_material_pattern").and_then(Value::as_str).unwrap_or("rectilinear");

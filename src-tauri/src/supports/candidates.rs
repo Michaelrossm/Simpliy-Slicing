@@ -117,7 +117,9 @@ pub fn choose(ctx: &Context, contacts: &mut [Support], goal: Goal, column: impl 
     let wanted = |style: &str, contacts: &[Support]| -> Vec<usize> {
         (0..contacts.len()).filter(|&i| contacts[i].mixed == Some(true) && contacts[i].style() == Some(style)).collect()
     };
-    let build = |list: &[Support]| route_supports(ctx, list, &RouteCache::default());
+    // Ein gemeinsamer Wegespeicher für alle Kandidaten: Baum und Säule derselben Spitze starten gleich, die Anfangswege sind dieselben.
+    let cache = RouteCache::default();
+    let build = |list: &[Support]| route_supports(ctx, list, &cache);
     // Knotenbleche einzeln.
     let gussets = wanted("gusset", contacts);
     let picked: Vec<Option<Support>> = super::shapes::par_map(&gussets, |_, &i| {
