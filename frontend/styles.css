@@ -789,3 +789,8 @@ button.pd-errors:hover { background: #e53935; }
 
 .feature-stats{margin-top:6px;font-size:11px}.feature-stats summary{cursor:pointer;font-weight:600;padding:3px 2px}.feature-stats table{width:100%;border-collapse:collapse}.feature-stats th{text-align:left;font-weight:500;opacity:.7;padding:2px}.feature-stats td{padding:2px;border-top:1px solid rgba(128,128,128,.25);white-space:nowrap}.feature-stats td i{display:inline-block;width:8px;height:8px;margin-right:4px;border-radius:2px}.feature-stats td small{display:block;opacity:.65;font-size:10px}.feature-stats .muted{font-size:10px;margin:4px 0 0}
 .toolbar .toolbar-group{display:inline-flex;gap:inherit;align-items:center}
+
+.support-group { margin: 0 0 8px; }
+.support-group h5, .d-box > h5 { margin: 6px 0 3px; font-size: 11px; font-weight: 600; color: #aab4be; text-transform: none; }
+.d-group h4 .fold { all: unset; cursor: pointer; display: block; width: 100%; }
+.d-group h4 .fold:hover { color: #fff; }

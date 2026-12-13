@@ -341,7 +341,7 @@ const sectionState={enabled:false,orientation:'+Z',position:0,showPlane:true,sho
 const toolOptions={kind:'support',state:1,radius:3,paintMode:'brush',fillAngle:30,planeAngle:2,smoothAngle:25,heightFrom:0,heightTo:5,gapArea:4,angle:45,front:true,uniform:true,cutHeight:null,cutAxis:2,cutTilt:0};
 let strokeActive=false,strokeApplied=false;
 let supportMode='none',supportMoving=null;
-const supportTabs={place:'surfaces',shape:'body',make:'auto'};
+const supportTabs={place:'surfaces',shape:'body',fold:'closed'};
 let jobPolling=false,cancelAll=false;
 // Gesamtfortschritt: Engine 0-84, Pruefung 84-90, Vorschau 90-100. Bei mehreren Platten anteilig.
 const progress={value:0,shown:false,from:0,span:100};
@@ -2036,10 +2036,11 @@ async function ensureEngine(){
   return false;
 }
 
-async function importModels(){
+const MODEL_EXT=['stl','3mf','obj','step','stp','amf'];
+async function importModels(dropped){
   try{
     if(!await ensureEngine())return;
-    const chosen=await invoke('choose_models');
+    const chosen=Array.isArray(dropped)?dropped:await invoke('choose_models');
     if(!chosen.length)return;
     models.remember();
     setJobStatus('Modelle werden geladen');
@@ -2064,6 +2065,21 @@ async function importModels(){
     notify(String(e),true);
   }
 }
+
+// Dateien aus dem Explorer auf das Fenster ziehen (Tauri meldet sie als Ereignis, nicht als HTML5-Drop).
+function droppedModels(paths){
+  const files=[],skipped=[];
+  for(const path of paths||[]){
+    const name=String(path).split(/[\\/]/).pop();
+    if(MODEL_EXT.includes(name.split('.').pop().toLowerCase()))files.push({path,name});else skipped.push(name);
+  }
+  return {files,skipped};
+}
+if(window.__TAURI__?.event?.listen)window.__TAURI__.event.listen('tauri://drag-drop',e=>{
+  const {files,skipped}=droppedModels(e.payload?.paths);
+  if(skipped.length)notify(`Kein unterstütztes Modellformat: ${skipped.join(', ')}`,true);
+  if(files.length)importModels(files);
+}).catch(()=>{});
 
 function layersOf(plate){
   const procs=plateProcesses(plateModels(state,plate),visibleProcesses(state.processes),activeProcess());
@@ -2585,6 +2601,7 @@ function bindViewport(){
 function workbenchAction(action,el){
   if(action==='preview-play'){togglePlayback();return true;}
   if(action==='support-mode'){setSupportMode(el.dataset.mode);return true;}
+  if(action==='support-fold'){supportTabs.fold=supportTabs.fold==='open'?'closed':'open';update();return true;}
   if(action==='support-tab'){if(el.dataset.group in supportTabs){supportTabs[el.dataset.group]=el.dataset.tab;supportMode='none';supportMoving=null;update()}return true;}
   if(action==='support-style'){changeSupportSetting('style',el.dataset.style);return true;}
   if(supportAction(action))return true;
@@ -2973,7 +2990,7 @@ async function boot(){
     bindViewport();
     applyBranding();
     if(window.__TAURI__&&!legal)invoke('legal_texts').then(x=>{legal=x}).catch(()=>{});
-    watchTranslations(app);
+    watchTranslations(document.body);
     render();
     // Alte Datenbankimporte ohne Herkunft nur bei übereinstimmender ID und Namen übernehmen.
     // Vor jeder Änderung wird der persistierte Arbeitsbereich separat gesichert.

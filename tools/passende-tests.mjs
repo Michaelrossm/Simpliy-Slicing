@@ -1,4 +1,4 @@
-// Regel „nur sinnvolle Tests“: aus den geänderten Dateien die passenden Tests ableiten.
+﻿// Regel „nur sinnvolle Tests“: aus den geänderten Dateien die passenden Tests ableiten.
 // Verwendet von run-all-tests.mjs --passend <Sicherungsordner>. Reine Auswahl, testbar.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,6 +7,7 @@ const RAUCH = ['freigabe', 'prozessauswahl']; // kleinste Probe: Oberfläche sta
 
 /** Erste passende Zeile je Datei gilt: [Muster, EXE-Tests, Engine-Testfilter]. */
 const REGELN = [
+  [/ui\/i18n/, ['sprache-englisch', 'freigabe'], []],
   [/calibration|flow-calibration|ui\/features\.js$/, ['pa-druckbett'], []],
   [/wizard|printer-setup|material|initial_state|profiles\.js$/, ['prozessauswahl', 'expert-regeln', 'duese-werte'], []],
   [/advice\.js$|frontend\/app\.js$/, ['freigabe', 'kugel-schichten', 'auswahl-wiederherstellung'], []],

@@ -166,7 +166,12 @@ mod tests {
         let own = Settings::default();
         let s = own.from_process(&resolved);
         assert_eq!((s.overhang_angle, s.placement.as_str(), s.contact_gap), (35.0, "buildplate", 0.15));
-        assert_eq!((s.branch_angle, s.tip_width, s.body_width), (50.0, 1.2, 4.0));
+        // FDM-Mindestmaß: der Hals aus dem Prozess (1,2 mm) wird auf 2,0 mm angehoben, der Ast (4,0 mm) bleibt
+        assert_eq!((s.branch_angle, s.tip_width, s.body_width), (50.0, 2.0, 4.0));
+        // Prusas Vorgaben (Hals 0,8 / Ast 2,0 mm) und eine 0,6-mm-Düse: Hals mind. 3,0 mm, Ast mind. 4,2 mm
+        let thin: Map<String, Value> = serde_json::from_value(json!({"support_tree_tip_diameter": 0.8, "support_tree_branch_diameter": 2.0, "nozzle_diameter": 0.6})).unwrap();
+        let fdm = Settings::default().from_process(&thin);
+        assert_eq!((fdm.tip_width, fdm.body_width), (3.0, 4.2));
         assert_eq!(s.body_infill, own.body_infill, "ohne body_like_prusa bleibt die Koerperfuellung eigen");
         let like = Settings {body_like_prusa: true, ..Settings::default()}.from_process(&resolved);
         assert_eq!(like.body_pattern, "grid");

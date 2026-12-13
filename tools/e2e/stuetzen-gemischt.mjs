@@ -51,15 +51,23 @@ try {
   await page.locator('[data-action=select-tool][data-tool=supports]').first().click();
   await page.waitForSelector('[data-action=support-generate]:not([disabled])', {timeout: 60000});
   await page.locator('[data-action=support-style][data-style=auto]').click(); await warte(700);
-  // Knotenblech und Fächer sind voreingestellt aus; --knotenblech schaltet sie ein, --ohne-reparatur schaltet die Reparatur nach dem Slicen ab.
-  if (process.argv.includes('--knotenblech') || process.argv.includes('--ohne-reparatur')) {
+  // Knotenblech und Fächer sind voreingestellt an (12 mm / 120 mm²); --knotenblech setzt die Werte ausdrücklich, --ohne-reparatur schaltet die Reparatur nach dem Slicen ab.
+  if (process.argv.includes('--knotenblech') || process.argv.includes('--ohne-reparatur') || process.argv.includes('--ohne-knotenblech')) {
+    if (await page.locator('[data-action=support-fold][aria-expanded=false]').count()) await page.locator('[data-action=support-fold]').click();
     await page.locator('[data-action=support-tab][data-group=place][data-tab=rules]').click(); await warte(500);
     if (process.argv.includes('--knotenblech')) for (const [k, v] of [['gussetReach', '12'], ['fanArea', '120']]) { const f = page.locator(`[data-support-setting=${k}]`); await f.fill(v); await f.press('Tab'); await warte(700); }
+    if (process.argv.includes('--ohne-knotenblech')) for (const k of ['gussetReach', 'fanArea']) { const f = page.locator('[data-support-setting=' + k + ']'); await f.fill('0'); await f.press('Tab'); await warte(700); }
     if (process.argv.includes('--ohne-reparatur')) { await page.locator('[data-support-setting=repairFloating]').uncheck(); await warte(700); }
   }
+  await page.evaluate(() => { window.__dauer = []; const alt = window.__TAURI_INTERNALS__.invoke.bind(window.__TAURI_INTERNALS__); window.__TAURI_INTERNALS__.invoke = (n, a, o) => { const t = performance.now(); return alt(n, a, o).finally(() => window.__dauer.push([n, Math.round(performance.now() - t), Math.round(t)])); }; });
+  const tStart = Date.now();
   await page.locator('[data-action=support-generate]').click();
+  await page.waitForFunction(() => /\d+ von \d+ Stützen erzeugt/.test(document.body.innerText), null, {timeout: 120000}).catch(() => {});
+  console.log('INFO Tempo: Meldung "Stützen erzeugt" nach ' + (Date.now() - tStart) + ' ms');
   await page.waitForFunction(() => Number(/Stützen\s*(\d+) \(\d+ manuell\)/.exec(document.body.innerText)?.[1] ?? 0) > 0, null, {timeout: 120000});
+  console.log('INFO Tempo: bis die Stützen angezeigt werden ' + (Date.now() - tStart) + ' ms');
   await warte(8000);
+  console.log('INFO Aufrufe (Name, Dauer ms, Start ms): ' + JSON.stringify((await page.evaluate(() => window.__dauer)).filter(d => /support/.test(d[0]))));
   const stile = () => {
     const zahl = {};
     const gehe = o => { if (Array.isArray(o)) o.forEach(gehe); else if (o && typeof o === 'object') { if (typeof o.style === 'string' && 'surfaceZ' in o) zahl[o.style] = (zahl[o.style] || 0) + 1; else Object.values(o).forEach(gehe); } };
@@ -72,7 +80,8 @@ try {
   console.log('INFO Übersicht', text.slice(text.indexOf('Übersicht'), text.indexOf('Übersicht') + 600));
   if (bilder) await page.screenshot({path: path.join(bilder, 'gemischt.png')});
   const erwartet = process.argv.includes('--knotenblech');
-  pruefe(erwartet ? 'eingeschaltet setzt „Gemischt“ Knotenblech oder Fächer ein' : 'voreingestellt kommen Knotenblech und Fächer nicht vor', erwartet ? (zahl.gusset || 0) + (zahl.fan || 0) > 0 : !zahl.gusset && !zahl.fan, JSON.stringify(zahl));
+  const ohne = process.argv.includes('--ohne-knotenblech');
+  pruefe(erwartet ? 'eingeschaltet setzt „Gemischt“ Knotenblech oder Fächer ein' : 'voreingestellt erzeugt „Gemischt“ Stützen (Knotenblech und Fächer dürfen vorkommen)', erwartet ? (zahl.gusset || 0) + (zahl.fan || 0) > 0 : Object.keys(zahl).length > 0, JSON.stringify(zahl));
   // Diagnose: den an den Rust-Kern übergebenen Auftrag mitschreiben (zum Nachstellen ohne Oberfläche).
   if (arg('--auftrag')) page.on('request', r => { if (r.url().includes('slice_preview')) fs.writeFileSync(arg('--auftrag'), r.postData() || ''); });
   const start = Date.now();

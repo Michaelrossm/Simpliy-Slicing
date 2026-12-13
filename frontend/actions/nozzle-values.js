@@ -1,5 +1,5 @@
 // Bedienung der Düsenwerte im Prozessdialog. Gespeichert wird im Drucker.
-import {baseSet, setNozzleValue, setNozzleOffset, resetNozzle, applyNozzleSet, explainNozzle} from '../core/nozzle-sets.js';
+import {baseSet, setNozzleValue, setNozzleOffset, resetNozzle, applyNozzleSet, explainNozzle, nozzleStepOf} from '../core/nozzle-sets.js';
 import {originalNozzle} from '../core/nozzle-derive.js';
 import {limitAuto, minAutoTemp} from '../core/auto-limits.js';
 import {withOffsets, withAutoWidth} from '../core/profiles.js';
@@ -84,7 +84,7 @@ export function createNozzleValues(env) {
       setNozzleValue(printer, {}, context(proc).size, d.nozzleFlag, el.value);
       env.update();
     } else {
-      if (!setNozzleOffset(printer, context(proc).size, d.nozzleKey, el.value)) env.notify('Bitte eine Abweichung eingeben, z. B. +0,05 oder -5.', true);
+      if (!setNozzleOffset(printer, context(proc).size, d.nozzleKey, el.value, nozzleStepOf(context(proc).rows[d.nozzleKey]) ?? 0)) env.notify('Bitte eine Abweichung eingeben, z. B. +0,05 oder -5.', true);
       env.update();
     }
     return true;

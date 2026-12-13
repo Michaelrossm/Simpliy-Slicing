@@ -215,7 +215,7 @@ fn refine(world: &World, lookup: &Lookup, supports: &mut [Support], areas: &[f64
 /// Über dem Bett: Knotenblech nur, wenn der Weg zur Wand höchstens diesen Anteil der Höhe beträgt (sonst teilen sich Bäume einen Stamm).
 const GUSSET_SHARE: f64 = 0.35;
 const FAN_LEAST: usize = 3;
-const FAN_RADIUS: f64 = 9.0;
+const FAN_RADIUS: f64 = 14.0;
 const FAN_HEIGHT: f64 = 10.0;
 
 /// Waagerechter Weg (zugleich Höhenverlust bei 45°) von der Spitze zu einer Wand, an der ein Knotenblech ankern kann.
@@ -664,8 +664,8 @@ mod tests {
 
     #[test]
     fn mixed_uses_gussets_beside_a_wall_and_fans_under_small_high_plates() {
-        // Knotenblech und Fächer sind zuschaltbar, voreingestellt aus (noch nicht freigegeben)
-        assert_eq!((settings().gusset_reach, settings().fan_area), (0.0, 0.0));
+        // Knotenblech und Fächer sind freigegeben und in „Gemischt“ voreingestellt an
+        assert_eq!((settings().gusset_reach, settings().fan_area), (12.0, 600.0));
         let auto = Settings { style: "auto".into(), gusset_reach: 12.0, fan_area: 120.0, ..settings() };
         // Sims an einer hohen Wand
         let ledge = boxes(&[[4.0, 30.0, 40.0, 10.0, 20.0, 20.0], [8.0, 30.0, 2.0, 16.0, 20.0, 31.0]]);

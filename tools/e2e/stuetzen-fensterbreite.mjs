@@ -76,6 +76,8 @@ try {
   await warte(5000);
   await page.locator('[data-action=select-tool][data-tool=supports]').first().click();
   await page.waitForSelector('[data-action=support-style][data-style=auto]', {timeout: 60000});
+  if (await page.locator('[data-action=support-fold][aria-expanded=false]').count()) await page.locator('[data-action=support-fold]').click();
+  await page.waitForSelector('[data-action=support-tab]', {timeout: 10000});
   const sitzung = await page.context().newCDPSession(page);
   const {windowId} = await sitzung.send('Browser.getWindowForTarget');
   const reiter = [['place', 'surfaces'], ['place', 'edges'], ['place', 'minima'], ['place', 'rules'], ['shape', 'body'], ['shape', 'tip'], ['shape', 'base'], ['shape', 'pattern'], ['shape', 'contact'], ['shape', 'print']];
