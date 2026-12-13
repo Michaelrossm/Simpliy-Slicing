@@ -52,11 +52,12 @@ try {
   await page.waitForSelector('[data-action=support-generate]:not([disabled])', {timeout: 60000});
   await page.locator('[data-action=support-style][data-style=auto]').click(); await warte(700);
   // Knotenblech und Fächer sind voreingestellt an (12 mm / 120 mm²); --knotenblech setzt die Werte ausdrücklich, --ohne-reparatur schaltet die Reparatur nach dem Slicen ab.
-  if (process.argv.includes('--knotenblech') || process.argv.includes('--ohne-reparatur') || process.argv.includes('--ohne-knotenblech')) {
+  if (process.argv.includes('--knotenblech') || process.argv.includes('--ohne-reparatur') || process.argv.includes('--ohne-knotenblech') || process.argv.includes('--ohne-baum')) {
     if (await page.locator('[data-action=support-fold][aria-expanded=false]').count()) await page.locator('[data-action=support-fold]').click();
     await page.locator('[data-action=support-tab][data-group=place][data-tab=rules]').click(); await warte(500);
     if (process.argv.includes('--knotenblech')) for (const [k, v] of [['gussetReach', '12'], ['fanArea', '120']]) { const f = page.locator(`[data-support-setting=${k}]`); await f.fill(v); await f.press('Tab'); await warte(700); }
     if (process.argv.includes('--ohne-knotenblech')) for (const k of ['gussetReach', 'fanArea']) { const f = page.locator('[data-support-setting=' + k + ']'); await f.fill('0'); await f.press('Tab'); await warte(700); }
+    if (process.argv.includes('--ohne-baum')) { await page.locator('[data-support-setting=allowTree]').uncheck(); await warte(700); }
     if (process.argv.includes('--ohne-reparatur')) { await page.locator('[data-support-setting=repairFloating]').uncheck(); await warte(700); }
   }
   await page.evaluate(() => { window.__dauer = []; const alt = window.__TAURI_INTERNALS__.invoke.bind(window.__TAURI_INTERNALS__); window.__TAURI_INTERNALS__.invoke = (n, a, o) => { const t = performance.now(); return alt(n, a, o).finally(() => window.__dauer.push([n, Math.round(performance.now() - t), Math.round(t)])); }; });
@@ -80,7 +81,8 @@ try {
   console.log('INFO Übersicht', text.slice(text.indexOf('Übersicht'), text.indexOf('Übersicht') + 600));
   if (bilder) await page.screenshot({path: path.join(bilder, 'gemischt.png')});
   const erwartet = process.argv.includes('--knotenblech');
-  const ohne = process.argv.includes('--ohne-knotenblech');
+  const ohneBaum = process.argv.includes('--ohne-baum');
+  if (ohneBaum) pruefe('Baum gesperrt: kein Baum in der Auswahl', !zahl.tree && (zahl.pillar || 0) > 0, JSON.stringify(zahl));
   pruefe(erwartet ? 'eingeschaltet setzt „Gemischt“ Knotenblech oder Fächer ein' : 'voreingestellt erzeugt „Gemischt“ Stützen (Knotenblech und Fächer dürfen vorkommen)', erwartet ? (zahl.gusset || 0) + (zahl.fan || 0) > 0 : Object.keys(zahl).length > 0, JSON.stringify(zahl));
   // Diagnose: den an den Rust-Kern übergebenen Auftrag mitschreiben (zum Nachstellen ohne Oberfläche).
   if (arg('--auftrag')) page.on('request', r => { if (r.url().includes('slice_preview')) fs.writeFileSync(arg('--auftrag'), r.postData() || ''); });

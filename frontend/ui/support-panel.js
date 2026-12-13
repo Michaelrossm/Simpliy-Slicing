@@ -115,14 +115,16 @@ export function renderSupportPanel(s) {
   }[tabs.shape] || (() => '');
 
   // Arbeitsablauf: 1. erzeugen, 2. von Hand nachbessern, 3. Feinheiten nur bei Bedarf (eingeklappt).
-  const group = (title, keys) => `<div class="support-group"><h5>${title}</h5><div class="stack">${keys.map(mode).join('')}</div></div>`;
-  const generate = box('1 · Stützen erzeugen', `<div class="style-grid">${styles}</div>${experimental}`
+  const group = (title, keys) => `<div class="support-group"><h5>${title}</h5><div class="stack two">${keys.map(mode).join('')}</div></div>`;
+  // Nur bei „Gemischt“: einzelne Formen sperren, falls man sie nicht möchte.
+  const allowed = v.style === 'auto' ? `<div class="support-allowed"><h5>Erlaubte Formen</h5>${[['allowMini', 'Mini'], ['allowPillar', 'Pfeiler'], ['allowTree', 'Baum'], ['allowGusset', 'Knotenblech'], ['allowFan', 'Fächer']].map(([key, label]) => check(label, key)).join('')}</div>` : '';
+  const generate = box('1 · Stützen erzeugen', `<div class="style-grid">${styles}</div>${experimental}${allowed}`
     + choice('Optimierung', 'optimizeGoal', [['off', 'aus'], ['balanced', 'Intelligente Automatik'], ['stability', 'Maximale Stabilität'], ['material', 'Material sparen'], ['time', 'Druckzeit optimieren'], ['removal', 'Einfache Entfernbarkeit']])
     + choice('Vorhandene', 'existing', [['replace', 'ersetzen'], ['add', 'behalten, ergänzen']])
     + `<button class="support-action full primary-action" data-action="support-generate" ${off}><span>Automatische Stützen erzeugen</span></button>`);
   const manual = box('2 · Von Hand nachbessern', group('Setzen', ['add', 'fill']) + group('Ändern', ['move', 'edit', 'editarea', 'take', 'lock'])
     + group('Löschen', ['remove', 'wipe', 'removearea'])
-    + `<div class="stack"><button data-action="support-edit-all" ${s.count ? off : 'disabled'}>Einstellungen auf alle anwenden</button>
+    + `<div class="stack two"><button data-action="support-edit-all" ${s.count ? off : 'disabled'}>Einstellungen auf alle anwenden</button>
       <button data-action="support-clear-auto" ${s.automatic?.length ? '' : 'disabled'}>Automatische entfernen</button>
       <button data-action="support-clear-all" ${s.count ? '' : 'disabled'}>Alle Stützen entfernen</button></div>`);
   const open = tabs.fold === 'open';

@@ -57,7 +57,7 @@ pub const SHAPE: [(&str, f64, f64, f64); 9] = [
     ("baseHeight", 2.0, 0.3, 10.0),
     ("branchAngle", 40.0, 10.0, 55.0), // gegen die Senkrechte
     ("thicken", 30.0, 0.0, 200.0),     // % mehr Querschnitt je Spitze
-    ("fanCount", 12.0, 2.0, 15.0),
+    ("fanCount", 30.0, 2.0, 60.0),
 ];
 
 /// Wie eine Zahleneingabe gelesen wird: Zahl, Zahl als Text oder Wahrheitswert.
@@ -189,6 +189,12 @@ pub struct Settings {
     /// Nach dem Slicen nachgewiesen schwebende Stellen örtlich reparieren (Stützblock, andere Form) und neu prüfen.
     #[serde(deserialize_with = "only_true")]
     pub repair_floating: bool,
+    /// „Gemischt“: einzelne Formen sperren. Gesperrte Formen kommen nicht vor; die Wahl fällt auf die nächste erlaubte.
+    pub allow_mini: bool,
+    pub allow_pillar: bool,
+    pub allow_tree: bool,
+    pub allow_gusset: bool,
+    pub allow_fan: bool,
     pub min_area: f64,
     pub mini_width: f64,
     /// Regel: niedrigere Stuetzen werden Mini.
@@ -287,12 +293,17 @@ impl Default for Settings {
             detect_edges: false,
             detect_minima: false,
             repair_floating: true,
+            allow_mini: true,
+            allow_pillar: true,
+            allow_tree: true,
+            allow_gusset: true,
+            allow_fan: true,
             min_area: 0.0,
             mini_width: 3.0,
             mini_below: 5.0,
             pillar_area: 400.0,
             gusset_reach: 12.0,
-            fan_area: 600.0,
+            fan_area: 3000.0,
             optimize_goal: "off".into(),
             heatmap: false,
             body_width: shape.body_width,

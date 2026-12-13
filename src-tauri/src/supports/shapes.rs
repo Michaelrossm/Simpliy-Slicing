@@ -972,6 +972,9 @@ fn junction(ctx: &Context, a: &Node, b: &Node) -> Option<(f64, Node)> {
 
 // Faecher: gerade Strahlen auf einen Stamm
 
+/// Größter Abstand zweier Spitzen im selben Fächer: eine Rundung soll ein großer Fächer werden, nicht viele kleine.
+const FAN_REACH: f64 = 22.0;
+
 fn neighbours(tips: &[Tip], mut left: Vec<usize>) -> Vec<Vec<usize>> {
     let mut groups = Vec::new();
     while !left.is_empty() {
@@ -986,7 +989,7 @@ fn neighbours(tips: &[Tip], mut left: Vec<usize>) -> Vec<Vec<usize>> {
         let mut group = vec![start];
         while (group.len() as f64) < round_up(tips[start].shape.fan_count) {
             let mut best = None;
-            let mut nearest = 14.0;
+            let mut nearest = FAN_REACH;
             for (i, &candidate) in left.iter().enumerate() {
                 for &member in &group {
                     let (p, q) = (&tips[candidate], &tips[member]);

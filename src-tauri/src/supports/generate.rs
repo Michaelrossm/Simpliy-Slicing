@@ -143,13 +143,21 @@ impl World {
 pub fn styled(mut support: Support, s: &Settings, area: f64) -> Support {
     let mut style = s.style.as_str();
     if style == "auto" {
-        style = if support.surface_z - support.bottom_z < s.mini_below {
+        // Gesperrte Formen fallen auf die nächste erlaubte zurück (Reihenfolge Wunsch → Pfeiler → Baum → Mini); sind alle gesperrt, bleibt der Baum.
+        let wish = if support.surface_z - support.bottom_z < s.mini_below {
             "mini"
         } else if support.landing.as_deref() == Some("bed") && area >= s.pillar_area {
             "pillar"
         } else {
             "tree"
         };
+        let allowed = |name: &str| match name {
+            "mini" => s.allow_mini,
+            "pillar" => s.allow_pillar,
+            // Der Baum bleibt Zwischenform, solange Knotenblech oder Fächer daraus entstehen dürfen; was übrig bleibt, wird in refine zur Säule.
+            _ => s.allow_tree || (s.allow_gusset && s.gusset_reach > 0.0) || (s.allow_fan && s.fan_area > 0.0),
+        };
+        style = [wish, "pillar", "tree", "mini"].into_iter().find(|name| allowed(name)).unwrap_or("tree");
     }
     support.size = None;
     support.shape = None;
@@ -166,6 +174,17 @@ pub fn styled(mut support: Support, s: &Settings, area: f64) -> Support {
 /// Knotenblech: eine Wand steht nah genug, um die Spitze schräg abzufangen (spart den Weg bis unten und Narben auf Oberseiten).
 /// Fächer: wenige dicht beieinander liegende Punkte unter einer kleinen Fläche, hoch genug für einen gemeinsamen Stamm.
 fn refine(world: &World, lookup: &Lookup, supports: &mut [Support], areas: &[f64], s: &Settings) {
+    refine_shapes(world, lookup, supports, areas, s);
+    if !s.allow_tree {
+        // Gesperrter Baum: Übrige werden zur Säule (oder Mini, wenn Säulen auch gesperrt sind).
+        let instead = if s.allow_pillar { "pillar" } else { "mini" };
+        for support in supports.iter_mut().filter(|p| p.style.as_deref() == Some("tree") && p.mixed != Some(true)) {
+            *support = styled(support.clone(), &Settings { style: instead.into(), ..s.clone() }, 0.0);
+        }
+    }
+}
+
+fn refine_shapes(world: &World, lookup: &Lookup, supports: &mut [Support], areas: &[f64], s: &Settings) {
     let set = |support: &mut Support, style: &str| {
         support.size = None;
         support.shape = Some(s.shape().to_map());
@@ -173,7 +192,7 @@ fn refine(world: &World, lookup: &Lookup, supports: &mut [Support], areas: &[f64
         support.mixed = Some(true);
     };
     let tree = |p: &Support| p.style.as_deref() == Some("tree");
-    if s.gusset_reach > 0.0 && s.placement != "buildplate" {
+    if s.allow_gusset && s.gusset_reach > 0.0 && s.placement != "buildplate" {
         for support in supports.iter_mut().filter(|p| tree(p)) {
             let height = support.surface_z - support.bottom_z;
             let Some(reach) = wall_distance(world, lookup, support, s) else { continue };
@@ -184,7 +203,7 @@ fn refine(world: &World, lookup: &Lookup, supports: &mut [Support], areas: &[f64
         }
     }
     let most = s.fan_count.ceil() as usize;
-    if s.fan_area <= 0.0 || most < FAN_LEAST {
+    if !s.allow_fan || s.fan_area <= 0.0 || most < FAN_LEAST {
         return;
     }
     let fits = |p: &Support, area: f64| tree(p) && p.landing.as_deref() == Some("bed") && area > 0.0 && area <= s.fan_area && p.surface_z - p.bottom_z >= FAN_HEIGHT;
@@ -215,7 +234,7 @@ fn refine(world: &World, lookup: &Lookup, supports: &mut [Support], areas: &[f64
 /// Über dem Bett: Knotenblech nur, wenn der Weg zur Wand höchstens diesen Anteil der Höhe beträgt (sonst teilen sich Bäume einen Stamm).
 const GUSSET_SHARE: f64 = 0.35;
 const FAN_LEAST: usize = 3;
-const FAN_RADIUS: f64 = 14.0;
+const FAN_RADIUS: f64 = 24.0;
 const FAN_HEIGHT: f64 = 10.0;
 
 /// Waagerechter Weg (zugleich Höhenverlust bei 45°) von der Spitze zu einer Wand, an der ein Knotenblech ankern kann.
@@ -663,9 +682,25 @@ mod tests {
     }
 
     #[test]
+    fn blocked_shapes_do_not_appear_in_mixed() {
+        let ledge = boxes(&[[4.0, 30.0, 40.0, 10.0, 20.0, 20.0], [8.0, 30.0, 2.0, 16.0, 20.0, 31.0]]);
+        let base = Settings { style: "auto".into(), gusset_reach: 12.0, fan_area: 120.0, ..settings() };
+        let all = styles(&ledge, &base);
+        assert!(all.iter().any(|s| s == "gusset"), "{all:?}");
+        let no_gusset = styles(&ledge, &Settings { allow_gusset: false, ..base.clone() });
+        assert!(!no_gusset.iter().any(|s| s == "gusset") && !no_gusset.is_empty(), "{no_gusset:?}");
+        // Ohne Baum, aber mit Knotenblech: Knotenbleche bleiben, nichts anderes wird zum Baum
+        let no_tree = styles(&ledge, &Settings { allow_tree: false, ..base.clone() });
+        assert!(no_tree.iter().any(|s| s == "gusset") && !no_tree.iter().any(|s| s == "tree"), "{no_tree:?}");
+        // Ohne Baum, Knotenblech und Fächer: nur Säulen
+        let columns = styles(&ledge, &Settings { allow_tree: false, allow_gusset: false, allow_fan: false, ..base.clone() });
+        assert!(columns.iter().all(|s| s == "pillar" || s == "mini"), "{columns:?}");
+    }
+
+    #[test]
     fn mixed_uses_gussets_beside_a_wall_and_fans_under_small_high_plates() {
         // Knotenblech und Fächer sind freigegeben und in „Gemischt“ voreingestellt an
-        assert_eq!((settings().gusset_reach, settings().fan_area), (12.0, 600.0));
+        assert_eq!((settings().gusset_reach, settings().fan_area), (12.0, 3000.0));
         let auto = Settings { style: "auto".into(), gusset_reach: 12.0, fan_area: 120.0, ..settings() };
         // Sims an einer hohen Wand
         let ledge = boxes(&[[4.0, 30.0, 40.0, 10.0, 20.0, 20.0], [8.0, 30.0, 2.0, 16.0, 20.0, 31.0]]);

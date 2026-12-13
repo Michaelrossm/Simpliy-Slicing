@@ -59,3 +59,13 @@ test('Stützen-Panel: Ablauf in drei Schritten, Feineinstellung ist eingeklappt'
   assert.doesNotMatch(html, /data-support-setting="branchAngle"/);
   for (const mode of ['add', 'fill', 'move', 'edit', 'editarea', 'take', 'lock', 'remove', 'wipe', 'removearea']) assert.match(html, new RegExp(`data-mode="${mode}"`), mode);
 });
+
+test('Stützen-Panel: bei „Gemischt“ lassen sich einzelne Formen sperren', () => {
+  const auto = base('body'); auto.settings.style = 'auto';
+  Object.assign(auto.settings, {allowMini: true, allowPillar: true, allowTree: false, allowGusset: true, allowFan: true});
+  const html = renderSupportPanel(auto);
+  for (const key of ['allowMini', 'allowPillar', 'allowTree', 'allowGusset', 'allowFan']) assert.match(html, new RegExp(`data-support-setting="${key}"`), key);
+  assert.doesNotMatch(html, /data-support-setting="allowTree" checked/);
+  const single = base('body'); single.settings.style = 'pillar';
+  assert.doesNotMatch(renderSupportPanel(single), /allowTree/);
+});

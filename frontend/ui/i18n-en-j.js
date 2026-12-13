@@ -346,4 +346,6 @@ export const PAIRS_J = [
 ["Als neue Datei speichern…", "Save as new file…"],
 ["G-Code bearbeiten", "Edit G-code"],
 ["Material genau aus den Bahnen; Zeit nach Länge und Geschwindigkeit auf die Gesamtzeit verteilt (Leerfahrten und Beschleunigung anteilig).", "Material exactly from the paths; time distributed over the total time by length and speed (travel moves and acceleration proportionally)."],
+["Erlaubte Formen", "Allowed shapes"],
+["Knotenblech", "Gusset"],
 ];
