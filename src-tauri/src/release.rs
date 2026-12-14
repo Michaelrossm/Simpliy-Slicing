@@ -87,7 +87,7 @@ fn prune(dir: &Path) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     let mut files: Vec<_> = entries.flatten().filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
     if files.len() <= KEEP { return; }
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
     for (_, path) in files.into_iter().skip(KEEP) { let _ = fs::remove_file(path); }
 }
 

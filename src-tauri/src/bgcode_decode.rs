@@ -3,6 +3,7 @@
 //! Umsetzung nach der Referenzquelle libbgcode (Commit 167c8e19…, wie in PrusaSlicer 3.0 eingebunden):
 //! * Kompression: 0 keine, 1 Deflate (zlib-Strom), 2 Heatshrink 11/4, 3 Heatshrink 12/4.
 //! * Kodierung des G-Codes: 0 ASCII, 1 MeatPack, 2 MeatPackComments (beide dekodiert `unbinarize` gleich).
+//!
 //! Die Größen werden gegen die im Block angegebene unkomprimierte Größe geprüft; nichts wird geraten.
 
 use std::io::Read;

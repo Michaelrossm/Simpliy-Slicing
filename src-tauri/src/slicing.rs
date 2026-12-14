@@ -83,7 +83,7 @@ pub(crate) fn clean_previews(all: bool) {
         .filter(|e| e.path().is_file())
         .map(|e| (e.metadata().and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH), e.path()))
         .collect();
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
     let keep = if all { 0 } else { 2 };
     for (_, path) in files.into_iter().skip(keep) {
         if in_use.contains(&path) { continue; }

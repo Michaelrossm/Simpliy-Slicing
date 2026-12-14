@@ -855,7 +855,7 @@ pub(super) fn carve(boxes: &[[f64; 6]], cutters: &[[f64; 6]]) -> Vec<[f64; 6]> {
     }
     let mut out = Vec::with_capacity(boxes.len());
     for b in boxes {
-        let mut near: Vec<usize> = (key(b[0])..=key(b[3])).flat_map(|x| (key(b[1])..=key(b[4])).filter_map(move |y| Some((x, y)))).filter_map(|k| grid.get(&k)).flatten().copied().collect();
+        let mut near: Vec<usize> = (key(b[0])..=key(b[3])).flat_map(|x| (key(b[1])..=key(b[4])).map(move |y| (x, y))).filter_map(|k| grid.get(&k)).flatten().copied().collect();
         near.sort_unstable();
         near.dedup();
         let mut parts = vec![*b];
