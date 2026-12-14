@@ -977,6 +977,7 @@ fn junction(ctx: &Context, a: &Node, b: &Node) -> Option<(f64, Node)> {
 const FAN_REACH: f64 = 22.0;
 /// Kleinster Faecher, dessen Stamm auf dem Teil statt auf dem Bett steht.
 const BORE_FAN_LEAST: usize = 8;
+const BORE_SEARCH: f64 = 4.5;
 
 fn neighbours(tips: &[Tip], mut left: Vec<usize>) -> Vec<Vec<usize>> {
     let mut groups = Vec::new();
@@ -1045,6 +1046,10 @@ fn fan(ctx: &Context, tips: &mut [Tip], group: Vec<usize>, out: &mut Output) -> 
             // Auf dem Teil nur grosse Faecher: kleine Reste gehoeren in den Baum, nicht auf eine Auflage.
             if group.len() < BORE_FAN_LEAST {
                 break;
+            }
+            // Die flache Stelle liegt nahe der Mitte der Spitzen; weiter weg lohnt die teure Suche nicht.
+            if dx.hypot(dy) > BORE_SEARCH {
+                continue;
             }
             let Some(below) = ctx.landing([hx, hy, hz, trunk]) else { continue };
             if hz - below.foot[2] < 3.0 {
