@@ -44,7 +44,7 @@ const kind = spawn(exe, [], {stdio: 'ignore', env: {...process.env, APPDATA: pat
 let browser;
 try {
   for (let i = 0; i < 100 && !browser; i++) { try { browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`); } catch { await warte(300); } }
-  if (!browser) throw Error('Keine Verbindung zur App.');
+  if (!browser) throw Error('Keine Verbindung zur App (Prozess beendet: ' + kind.exitCode + ', Signal ' + kind.signalCode + ', Daten ' + daten + ').');
   const page = browser.contexts()[0].pages()[0];
   await page.waitForSelector('[data-action=slice-now]', {timeout: 60000});
   await warte(6000);
@@ -52,11 +52,12 @@ try {
   await page.waitForSelector('[data-action=support-generate]:not([disabled])', {timeout: 60000});
   await page.locator('[data-action=support-style][data-style=auto]').click(); await warte(700);
   // Knotenblech und Fächer sind voreingestellt an (12 mm / 120 mm²); --knotenblech setzt die Werte ausdrücklich, --ohne-reparatur schaltet die Reparatur nach dem Slicen ab.
-  if (process.argv.includes('--knotenblech') || process.argv.includes('--ohne-reparatur') || process.argv.includes('--ohne-knotenblech') || process.argv.includes('--ohne-baum')) {
+  if (process.argv.includes('--knotenblech') || process.argv.includes('--ohne-reparatur') || process.argv.includes('--ohne-knotenblech') || process.argv.includes('--ohne-baum') || process.argv.includes('--bohrung')) {
     if (await page.locator('[data-action=support-fold][aria-expanded=false]').count()) await page.locator('[data-action=support-fold]').click();
     await page.locator('[data-action=support-tab][data-group=place][data-tab=rules]').click(); await warte(500);
     if (process.argv.includes('--knotenblech')) for (const [k, v] of [['gussetReach', '12'], ['fanArea', '120']]) { const f = page.locator(`[data-support-setting=${k}]`); await f.fill(v); await f.press('Tab'); await warte(700); }
     if (process.argv.includes('--ohne-knotenblech')) for (const k of ['gussetReach', 'fanArea']) { const f = page.locator('[data-support-setting=' + k + ']'); await f.fill('0'); await f.press('Tab'); await warte(700); }
+    if (process.argv.includes('--bohrung')) { await page.locator('[data-support-setting=allowBoreFan]').check(); await warte(700); }
     if (process.argv.includes('--ohne-baum')) { await page.locator('[data-support-setting=allowTree]').uncheck(); await warte(700); }
     if (process.argv.includes('--ohne-reparatur')) { await page.locator('[data-support-setting=repairFloating]').uncheck(); await warte(700); }
   }

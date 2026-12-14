@@ -195,6 +195,8 @@ pub struct Settings {
     pub allow_tree: bool,
     pub allow_gusset: bool,
     pub allow_fan: bool,
+    /// Fächer, deren Stamm auf dem Teil steht (Bohrung, Rundung). Neu und nur am Rohr belegt: standardmäßig aus.
+    pub allow_bore_fan: bool,
     pub min_area: f64,
     pub mini_width: f64,
     /// Regel: niedrigere Stuetzen werden Mini.
@@ -298,6 +300,7 @@ impl Default for Settings {
             allow_tree: true,
             allow_gusset: true,
             allow_fan: true,
+            allow_bore_fan: false,
             min_area: 0.0,
             mini_width: 3.0,
             mini_below: 5.0,

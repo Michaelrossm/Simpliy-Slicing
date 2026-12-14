@@ -15,6 +15,7 @@ const LANDING_COST: f64 = 3.0; // mm: Auflage auf dem Teil hinterlaesst Spuren
 const MERGE_DISTANCE: f64 = 14.0;
 const MERGE_LEVELS: usize = 3; // hoechstens drei Vereinigungen uebereinander
 const MERGE_SAVING: f64 = 6.0; // mm, die eine Vereinigung mindestens spart
+const FAN_BODY_LIMIT: f64 = 4.0; // Faecherstamm: groesster Stamm = Vielfaches der Astbreite
 const BODY_LIMIT: f64 = 2.5; // groesster Stamm = Vielfaches der Astbreite
 const GROWTH: f64 = 0.12; // mm Radius je mm Hoehe
 const TRUNK_ROOM_FACTOR: f64 = 2.0; // Vielfache der Stützlinienbreite: kleinster Stammradius, unter dem die Nachbarbegrenzung der Stämme entfällt
@@ -974,6 +975,8 @@ fn junction(ctx: &Context, a: &Node, b: &Node) -> Option<(f64, Node)> {
 
 /// Größter Abstand zweier Spitzen im selben Fächer: eine Rundung soll ein großer Fächer werden, nicht viele kleine.
 const FAN_REACH: f64 = 22.0;
+/// Kleinster Faecher, dessen Stamm auf dem Teil statt auf dem Bett steht.
+const BORE_FAN_LEAST: usize = 8;
 
 fn neighbours(tips: &[Tip], mut left: Vec<usize>) -> Vec<Vec<usize>> {
     let mut groups = Vec::new();
@@ -1019,7 +1022,8 @@ fn fan(ctx: &Context, tips: &mut [Tip], group: Vec<usize>, out: &mut Output) -> 
     let cx = group.iter().fold(0.0, |sum, &t| sum + tips[t].x) / count;
     let cy = group.iter().fold(0.0, |sum, &t| sum + tips[t].y) / count;
     let body = shape.body_width / 2.0;
-    let trunk = (body * BODY_LIMIT).min(body * (1.0 + shape.thicken / 100.0 * (count - 1.0)).sqrt());
+    // Ein Faecher traegt viele Strahlen auf einem Stamm: er darf deutlich dicker werden als ein Baumstamm.
+    let trunk = (body * FAN_BODY_LIMIT).min(body * (1.0 + shape.thicken / 100.0 * (count - 1.0)).sqrt());
     let mut spots = vec![[0.0, 0.0]];
     for d in [2.0, 4.0, 7.0, 10.0] {
         spots.extend(ctx.around16.iter().map(|[ux, uy]| [ux * d, uy * d]));
@@ -1029,24 +1033,38 @@ fn fan(ctx: &Context, tips: &mut [Tip], group: Vec<usize>, out: &mut Output) -> 
     for [dx, dy] in spots {
         let (hx, hy) = (cx + dx, cy + dy);
         let hz = ends.iter().fold(f64::INFINITY, |low, [x, y, z, _]| low.min(z - (x - hx).hypot(y - hy) / tan));
-        if hz < shape.base_height + 1.0 {
+        // Der Stamm braucht Hoehe ueber dem Boden unter ihm: Bett oder Auflage auf dem Teil.
+        let under = ctx.field.floor_below(hx, hy, hz.max(0.0)).max(0.0);
+        if hz < under + shape.base_height + 1.0 {
             continue;
         }
-        if !ctx.clear([hx, hy, hz, trunk], [hx, hy, 0.0, trunk]) {
-            continue;
+        // Boden: das Bett, sonst die Auflage auf dem Teil (Bohrung, Rundung).
+        let mut pad = None;
+        let mut ground = 0.0;
+        if !(ctx.on_bed(hx, hy, trunk) && ctx.clear([hx, hy, hz, trunk], [hx, hy, 0.0, trunk])) {
+            // Auf dem Teil nur grosse Faecher: kleine Reste gehoeren in den Baum, nicht auf eine Auflage.
+            if group.len() < BORE_FAN_LEAST {
+                break;
+            }
+            let Some(below) = ctx.landing([hx, hy, hz, trunk]) else { continue };
+            if hz - below.foot[2] < 3.0 {
+                continue;
+            }
+            ground = below.foot[2];
+            pad = Some(below.pad);
         }
         let hub = [hx, hy, hz, body];
         if !ends.iter().all(|&end| ctx.clear(end, hub)) {
             continue;
         }
         // Oben so schmal wie die Strahlen, sonst beginnt deren Wand ueber dem hohlen Stamm.
-        let taper = shape.base_height.max(hz - 3.0 * (trunk - body));
+        let taper = (ground + shape.base_height).max(hz - 3.0 * (trunk - body));
         let stem = if taper < hz - 1e-3 {
-            vec![hub, [hx, hy, taper, trunk], [hx, hy, 0.0, trunk]]
+            vec![hub, [hx, hy, taper, trunk], [hx, hy, ground, trunk]]
         } else {
-            vec![hub, [hx, hy, 0.0, body]]
+            vec![hub, [hx, hy, ground, body]]
         };
-        let base = ctx.flare(&stem, &shape, f64::INFINITY);
+        let base = if pad.is_some() { None } else { ctx.flare(&stem, &shape, f64::INFINITY) };
         let from = (out.branches.len(), out.feet.len());
         for &t in &group {
             out.push(tips[t].points.iter().copied().chain([hub]).collect(), std::iter::once(tips[t].id.clone()));
@@ -1055,6 +1073,9 @@ fn fan(ctx: &Context, tips: &mut [Tip], group: Vec<usize>, out: &mut Output) -> 
         out.push(stem, group.iter().map(|&t| tips[t].id.clone()));
         if let Some(base) = base {
             out.push(base, group.iter().map(|&t| tips[t].id.clone()));
+        }
+        if let Some(pad) = pad {
+            out.feet.extend(pad);
         }
         out.group(group.iter().map(|&i| &tips[i].id), from);
         return Vec::new();

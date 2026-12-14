@@ -173,8 +173,15 @@ pub fn choose(ctx: &Context, contacts: &mut [Support], goal: Goal, column: impl 
         let mut variants: Vec<Vec<Support>> = vec![fan.clone()];
         variants.extend(goal.size_variants().iter().map(|&f| fan.iter().map(|p| resized(p, f)).collect()));
         let mut ratings: Vec<Option<Rating>> = variants.iter().map(|v| rate(&build(v), ctx.env, false)).collect();
+        // Ein druckbarer Fächer gewinnt gegen den Baum: eine große Masse statt vieler einzelner Stützen (Rundungen, Bohrungen).
+        // Der Baum bleibt nur der Rückfall, wenn kein Fächer druckbar ist.
+        // Auf dem Teil (Bohrung, Rundung) gewinnt ein druckbarer Faecher: eine grosse Masse statt vieler Einzelstuetzen.
+        // Der Baum bleibt dort nur Rueckfall. Ueber dem Bett entscheidet weiter die Bewertung.
+        let on_part = fan.iter().all(|p| p.landing.as_deref() == Some("model"));
+        let fan_only = best_for(&ratings, members.len(), goal);
         ratings.push(rate(&build(&tree), ctx.env, false));
-        if let Some(k) = best_for(&ratings, members.len(), goal).filter(|&k| k < variants.len()) {
+        let pick = if on_part { fan_only.or_else(|| best_for(&ratings, members.len(), goal)) } else { best_for(&ratings, members.len(), goal) };
+        if let Some(k) = pick.filter(|&k| k < variants.len()) {
             members.iter().for_each(|&k| grouped[k] = true);
             for (&m, chosen) in members.iter().zip(&variants[k]) {
                 list_choice[m] = Some(chosen.clone());

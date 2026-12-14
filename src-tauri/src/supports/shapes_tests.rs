@@ -315,3 +315,76 @@ fn trunk_limit_applies_on_the_four_millimetre_lattice() {
     assert_eq!(super::shapes::limited_trunk(2.64, 0.9, 1.1 + 0.1 - 0.01, 0.6), 2.64);
     assert!(super::shapes::limited_trunk(3.5, 0.9, 1.3 + 0.1, 0.6) < 3.5);
 }
+
+/// Bohrung vereinfacht: ein Sockel (Auflage) und darueber eine Decke. Die Stuetzen stehen auf dem Sockel, nicht auf dem Bett.
+#[test]
+fn contacts_over_a_ledge_form_one_fan_standing_on_the_part() {
+    const STYLE: &str = "fan";
+    // Sockel von der Seite haengend ist nicht noetig: breiter Block auf dem Bett reicht fuer die Auflage-Funktion.
+    let solid = [[60.0, 60.0, 20.0, 50.0, 50.0, 10.0], [60.0, 60.0, 5.0, 50.0, 50.0, 42.5]];
+    let contacts: Vec<Support> = (0..8)
+        .map(|i| {
+            let (x, y) = (38.0 + 6.0 * (i % 4) as f64, 46.0 + 8.0 * (i / 4) as f64);
+            serde_json::from_value(json!({"id": format!("c{i}"), "x": x, "y": y, "bottomZ": 20.0, "topZ": 39.8, "surfaceZ": 40.0, "style": STYLE, "landing": "model"})).unwrap()
+        })
+        .collect();
+    let routed = route(&solid, &contacts, false);
+    println!("groups {} branches {} feet {} routes ok {:?} as_tree {:?}", routed.groups.len(), routed.branches.len(), routed.feet.len(), routed.routes.iter().map(|r| r.ok).collect::<Vec<_>>(), routed.routes.iter().map(|r| r.as_tree).collect::<Vec<_>>());
+    assert!(routed.routes.iter().all(|r| r.ok && !r.as_tree));
+    assert!(routed.groups.iter().filter(|g| g.contacts.len() >= 2).count() <= 2);
+    let low = routed.branches.iter().flatten().map(|p| p[2]).fold(f64::INFINITY, f64::min);
+    assert!(low >= 19.9, "Stamm steht auf dem Teil, nicht im Sockel: {low}");
+}
+
+/// Waagerechtes Rohr (Achse y), Aussenradius `ro`, Innenradius `ri`, auf dem Bett: die Bohrung ist ein runder Ueberhang.
+fn tube_mesh(ro: f64, ri: f64, y0: f64, y1: f64) -> (Vec<f64>, Vec<u32>) {
+    let n = 96;
+    let (cx, cz) = (50.0, ro);
+    let pt = |r: f64, a: f64, y: f64| [cx + r * a.cos(), y, cz + r * a.sin()];
+    let mut v: Vec<[f64; 3]> = Vec::new();
+    let mut tri = |p: [f64; 3], q: [f64; 3], r: [f64; 3], flip: bool| {
+        if flip { v.extend([p, q, r]) } else { v.extend([p, r, q]) }
+    };
+    for i in 0..n {
+        let (a, b) = (std::f64::consts::TAU * i as f64 / n as f64, std::f64::consts::TAU * (i + 1) as f64 / n as f64);
+        // aussen (Normale nach aussen), innen (Normale zur Achse), Stirnflaechen
+        for (r, flip) in [(ro, false), (ri, true)] {
+            tri(pt(r, a, y0), pt(r, b, y0), pt(r, b, y1), flip);
+            tri(pt(r, a, y0), pt(r, b, y1), pt(r, a, y1), flip);
+        }
+        tri(pt(ri, a, y0), pt(ro, a, y0), pt(ro, b, y0), false);
+        tri(pt(ri, a, y0), pt(ro, b, y0), pt(ri, b, y0), false);
+        tri(pt(ri, a, y1), pt(ro, b, y1), pt(ro, a, y1), false);
+        tri(pt(ri, a, y1), pt(ri, b, y1), pt(ro, b, y1), false);
+    }
+    let vertices: Vec<f64> = v.iter().flatten().copied().collect();
+    let indices = (0..(vertices.len() / 3) as u32).collect();
+    (vertices, indices)
+}
+
+#[test]
+fn a_bore_gets_one_big_fan_standing_on_its_lowest_line() {
+    let (vertices, indices) = tube_mesh(22.0, 16.0, 40.0, 64.0);
+    let world = super::generate::World::new(vertices.clone(), indices.clone());
+    let settings = Settings { style: "auto".into(), allow_bore_fan: true, ..Settings::default() };
+    let supports = generate::automatic(&world, &settings, None).supports;
+    let mut counts = std::collections::BTreeMap::new();
+    for p in &supports { *counts.entry((p.style.clone().unwrap_or_default(), p.landing.clone().unwrap_or_default())).or_insert(0) += 1; }
+    println!("BORE {} {:?}", supports.len(), counts);
+    println!("BORE heights {:?}", supports.iter().take(30).map(|p| (p.x.round(), p.bottom_z.round(), p.surface_z.round(), p.mixed)).collect::<Vec<_>>());
+    let field = SolidField::new(&[Solid { vertices: &vertices, indices: &indices }]);
+    let ctx = Context::new(&field, env(), BED, false);
+    for (x, z, r) in [(50.0, 30.0, 1.4), (50.0, 20.0, 1.4), (50.0, 12.0, 1.4), (50.0, 30.0, 0.6), (52.0, 20.0, 1.4)] {
+        println!("BORE landing x{x} z{z} r{r}: floor {} -> {:?}", field.floor_below(x, 52.0, z), ctx.landing([x, 52.0, z, r]).map(|l| (l.foot, l.floor, l.pad.len())));
+    }
+    let routed = route_supports(&ctx, &supports, &RouteCache::default());
+    println!("BORE sizes {:?}", routed.groups.iter().map(|g| g.contacts.len()).filter(|n| *n >= 2).collect::<Vec<_>>());
+    let biggest = routed.groups.iter().map(|g| g.contacts.len()).max().unwrap_or(0);
+    assert!(biggest >= 20, "ein grosser Faecher statt vieler kleiner: {biggest}");
+    assert!(routed.groups.iter().filter(|g| g.contacts.len() >= 2).count() <= 12);
+    // Der Stamm des grossen Faechers steht auf dem Boden der Bohrung (z 6), nicht im Bauteil und nicht in der Luft.
+    let big = routed.groups.iter().find(|g| g.contacts.len() == biggest).unwrap();
+    let low = routed.branches[big.branches.clone()].iter().flatten().map(|p| p[2]).fold(f64::INFINITY, f64::min);
+    assert!((5.9..=7.1).contains(&low), "Stammfuss auf der Auflage: {low}");
+    println!("BORE routed groups {} multi {} ok {} tree-fallback {}", routed.groups.len(), routed.groups.iter().filter(|g| g.contacts.len() >= 2).count(), routed.routes.iter().filter(|r| r.ok).count(), routed.routes.iter().filter(|r| r.as_tree).count());
+}

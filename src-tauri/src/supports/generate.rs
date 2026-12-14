@@ -229,6 +229,31 @@ fn refine_shapes(world: &World, lookup: &Lookup, supports: &mut [Support], areas
             set(&mut supports[i], "fan");
         }
     }
+    // Bohrung/Rundung: viele Stuetzen, die auf derselben Auflage des Teils stehen, werden ein Faecher statt vieler Einzelstuetzen.
+    // Bewusst eng gefasst (BORE_LEAST, gleiche Auflage): sonst werden normale Ueberhaenge auf dem Teil zu Faechern.
+    let on_part: Vec<usize> = if !s.allow_bore_fan { Vec::new() } else { (0..supports.len())
+        .filter(|&i| tree(&supports[i]) && !taken[i] && areas.get(i).is_some_and(|&a| a > 0.0 && a <= s.fan_area) && supports[i].landing.as_deref() == Some("model") && supports[i].surface_z - supports[i].bottom_z >= BORE_HEIGHT)
+        .collect() };
+    for &first in &on_part {
+        if taken[first] {
+            continue;
+        }
+        let a = &supports[first];
+        let mut group: Vec<(f64, usize)> = on_part
+            .iter()
+            .filter(|&&i| !taken[i])
+            .map(|&i| ((supports[i].x - a.x).hypot(supports[i].y - a.y), i))
+            .filter(|&(d, i)| d <= FAN_RADIUS && (supports[i].bottom_z - a.bottom_z).abs() <= BORE_FLOOR_SPREAD)
+            .collect();
+        if group.len() < BORE_LEAST {
+            continue;
+        }
+        group.sort_by(|p, q| p.0.total_cmp(&q.0).then(p.1.cmp(&q.1)));
+        for &(_, i) in group.iter().take(most) {
+            taken[i] = true;
+            set(&mut supports[i], "fan");
+        }
+    }
 }
 
 /// Über dem Bett: Knotenblech nur, wenn der Weg zur Wand höchstens diesen Anteil der Höhe beträgt (sonst teilen sich Bäume einen Stamm).
@@ -236,6 +261,10 @@ const GUSSET_SHARE: f64 = 0.35;
 const FAN_LEAST: usize = 3;
 const FAN_RADIUS: f64 = 24.0;
 const FAN_HEIGHT: f64 = 10.0;
+/// Auf dem Teil: mindestens so viele Stuetzen auf derselben Auflage (Hoehenunterschied hoechstens `BORE_FLOOR_SPREAD` mm).
+const BORE_LEAST: usize = 10;
+const BORE_HEIGHT: f64 = 4.0;
+const BORE_FLOOR_SPREAD: f64 = 8.0;
 
 /// Waagerechter Weg (zugleich Höhenverlust bei 45°) von der Spitze zu einer Wand, an der ein Knotenblech ankern kann.
 fn wall_distance(world: &World, lookup: &Lookup, support: &Support, s: &Settings) -> Option<f64> {
