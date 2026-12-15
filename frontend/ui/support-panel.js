@@ -36,7 +36,7 @@ export function renderSupportPanel(s) {
   if (!s?.model) return '<p class="d-note">Bitte zuerst ein Modell auswählen.</p>';
   const v = s.settings;
   const {styles: STYLES, limits: SHAPE_LIMITS} = s.schema;
-  const tabs = {place: 'surfaces', shape: 'body', fold: 'closed', ...s.tabs};
+  const tabs = {place: 'surfaces', shape: 'body', fold: 'closed', view: 'auto', ...s.tabs};
   const off = s.ready ? '' : 'disabled';
 
   const tabRow = group => `<div class="support-tabs${TABS[group].length > 4 ? " many" : ""}" role="tablist">${TABS[group].map(([id, label]) =>
@@ -118,18 +118,34 @@ export function renderSupportPanel(s) {
   const group = (title, keys) => `<div class="support-group"><h5>${title}</h5><div class="stack two">${keys.map(mode).join('')}</div></div>`;
   // Nur bei „Gemischt“: einzelne Formen sperren, falls man sie nicht möchte.
   const allowed = v.style === 'auto' ? `<div class="support-allowed"><h5>Erlaubte Formen</h5>${[['allowMini', 'Mini'], ['allowPillar', 'Pfeiler'], ['allowTree', 'Baum'], ['allowGusset', 'Knotenblech'], ['allowFan', 'Fächer']].map(([key, label]) => check(label, key)).join('')}</div>` : '';
-  const generate = box('1 · Stützen erzeugen', `<div class="style-grid">${styles}</div>${experimental}${allowed}`
-    + choice('Optimierung', 'optimizeGoal', [['off', 'aus'], ['balanced', 'Intelligente Automatik'], ['stability', 'Maximale Stabilität'], ['material', 'Material sparen'], ['time', 'Druckzeit optimieren'], ['removal', 'Einfache Entfernbarkeit']])
-    + choice('Vorhandene', 'existing', [['replace', 'ersetzen'], ['add', 'behalten, ergänzen']])
-    + `<button class="support-action full primary-action" data-action="support-generate" ${off}><span>Automatische Stützen erzeugen</span></button>`);
-  const manual = box('2 · Von Hand nachbessern', group('Setzen', ['add', 'fill']) + group('Ändern', ['move', 'edit', 'editarea', 'take', 'lock'])
-    + group('Löschen', ['remove', 'wipe', 'removearea'])
-    + `<div class="stack two"><button data-action="support-edit-all" ${s.count ? off : 'disabled'}>Einstellungen auf alle anwenden</button>
-      <button data-action="support-clear-auto" ${s.automatic?.length ? '' : 'disabled'}>Automatische entfernen</button>
-      <button data-action="support-clear-all" ${s.count ? '' : 'disabled'}>Alle Stützen entfernen</button></div>`);
+  const view = tabs.view === 'manual' ? 'manual' : 'auto';
+  const switcher = `<div class="support-switch" role="tablist">${[['auto', 'Automatisch'], ['manual', 'Manuell']].map(([id, label]) =>
+    `<button role="tab" aria-selected="${view === id}" class="${view === id ? 'active' : ''}" data-action="support-tab" data-group="view" data-tab="${id}">${label}</button>`).join('')}</div>`;
+  const tool = key => {
+    const [label, hint] = SUPPORT_MODES[key];
+    return `<button class="support-tool ${s.mode === key ? 'active' : ''}" data-action="support-mode" data-mode="${key}" title="${hint}" ${off}><span>${label}</span></button>`;
+  };
+  // Automatisch: vier Angaben und ein Knopf. Alles Weitere steht unter „Erweitert“.
+  const autoView = `<div class="style-grid">${styles}</div>`
+    + choice('Platzierung', 'placement', [['everywhere', 'Überall'], ['buildplate', 'Nur Druckbett']])
+    + field('Überhangwinkel', 'overhangAngle', 1, '°', [0, 89.9])
+    + field('Stützen-Abstand', 'spacing', 0.5, 'mm', [0.5, 30])
+    + `<button class="support-action full primary-action" data-action="support-generate" ${off}><span>Stützen erzeugen</span></button>`
+    + `<button class="full" data-action="support-clear-all" ${s.count ? '' : 'disabled'}>Alle Stützen entfernen</button>`;
+  // Manuell: Werkzeuge zum Setzen, Entfernen und Verschieben; die Einstellungen der neuen Stütze stehen direkt darunter.
+  const manualView = `<div class="support-group"><h5>Hinzufügen</h5><div class="stack two">${['add', 'fill'].map(tool).join('')}</div></div>`
+    + `<div class="support-group"><h5>Entfernen</h5><div class="stack two">${['remove', 'wipe', 'removearea'].map(tool).join('')}</div></div>`
+    + `<div class="support-group"><h5>Ändern</h5><div class="stack two">${['move', 'lock'].map(tool).join('')}</div></div>`
+    + field('Breite neuer Stützen', 'bodyWidth', 0.1, 'mm')
+    + `<button class="full" data-action="support-clear-auto" ${s.automatic?.length ? '' : 'disabled'}>Nur die automatischen entfernen</button>`;
   const open = tabs.fold === 'open';
-  const fine = `<section class="d-group"><h4><button class="fold" data-action="support-fold" aria-expanded="${open}">${open ? '▾' : '▸'} 3 · Feineinstellung (Platzierung, Form)</button></h4>`
-    + (open ? `<div class="d-box"><h5>Wo wird gestützt</h5>${tabRow('place')}${place()}<h5>Wie sehen die Stützen aus</h5>${tabRow('shape')}${shape()}</div>` : '') + '</section>';
+  const extraManual = `<h5>Einstellungen übertragen</h5><div class="stack two">${['edit', 'editarea', 'take'].map(mode).join('')}</div>`
+    + `<button class="full" data-action="support-edit-all" ${s.count ? off : 'disabled'}>Einstellungen auf alle anwenden</button>`;
+  const extraAuto = (v.style === 'auto' ? `<div class="support-allowed"><h5>Erlaubte Formen</h5>${[['allowMini', 'Mini'], ['allowPillar', 'Pfeiler'], ['allowTree', 'Baum'], ['allowGusset', 'Knotenblech'], ['allowFan', 'Fächer']].map(([key, label]) => check(label, key)).join('')}</div>` : '')
+    + choice('Optimierung', 'optimizeGoal', [['off', 'aus'], ['balanced', 'Intelligente Automatik'], ['stability', 'Maximale Stabilität'], ['material', 'Material sparen'], ['time', 'Druckzeit optimieren'], ['removal', 'Einfache Entfernbarkeit']])
+    + choice('Vorhandene', 'existing', [['replace', 'ersetzen'], ['add', 'behalten, ergänzen']]);
+  const fine = `<section class="d-group"><h4><button class="fold" data-action="support-fold" aria-expanded="${open}">${open ? '▾' : '▸'} Erweitert</button></h4>`
+    + (open ? `<div class="d-box">${view === 'auto' ? extraAuto : extraManual}<h5>Wo wird gestützt</h5>${tabRow('place')}${place()}<h5>Wie sehen die Stützen aus</h5>${tabRow('shape')}${shape()}</div>` : '') + '</section>';
 
   const counts = new Map();
   for (const p of [...(s.automatic || []), ...(s.manual || [])]) {
@@ -139,7 +155,7 @@ export function renderSupportPanel(s) {
   const summary = [...counts].map(([style, n]) => `<div class="d-info"><span>${STYLES[style] || esc(style)}</span><b>${n}</b></div>`).join('');
   const hint = SUPPORT_MODES[s.mode]?.[1];
 
-  return generate + manual + fine
+  return switcher + `<section class="d-group"><div class="d-box">${view === 'auto' ? autoView : manualView}</div></section>` + fine
     + (hint ? `<p class="d-note mode-hint">${hint}</p>` : '')
     + (s.stale ? '<p class="d-note bad">Modell verändert: Die Stützen werden beim Slicen automatisch angepasst.</p>' : '')
     + box('Übersicht', `${summary}<div class="d-info"><span>Stützen</span><b>${s.count} (${s.manual?.length || 0} manuell)</b></div>

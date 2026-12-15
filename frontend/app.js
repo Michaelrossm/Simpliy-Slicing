@@ -341,7 +341,7 @@ const sectionState={enabled:false,orientation:'+Z',position:0,showPlane:true,sho
 const toolOptions={kind:'support',state:1,radius:3,paintMode:'brush',fillAngle:30,planeAngle:2,smoothAngle:25,heightFrom:0,heightTo:5,gapArea:4,angle:45,front:true,uniform:true,cutHeight:null,cutAxis:2,cutTilt:0};
 let strokeActive=false,strokeApplied=false;
 let supportMode='none',supportMoving=null;
-const supportTabs={place:'surfaces',shape:'body',fold:'closed'};
+const supportTabs={place:'surfaces',shape:'body',fold:'closed',view:'auto'};
 let jobPolling=false,cancelAll=false;
 // Gesamtfortschritt: Engine 0-84, Pruefung 84-90, Vorschau 90-100. Bei mehreren Platten anteilig.
 const progress={value:0,shown:false,from:0,span:100};

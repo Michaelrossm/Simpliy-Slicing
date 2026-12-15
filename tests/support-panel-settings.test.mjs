@@ -50,18 +50,26 @@ test('Stützen-Panel: druckbarer Zusatzwinkel, Fasen- und Bohrungsregeln sind ei
   for (const k of ['boreMax', 'chamferMax', 'chamferTol']) assert.ok(r.includes(`data-support-setting="${k}"`), k);
 });
 
-test('Stützen-Panel: Ablauf in drei Schritten, Feineinstellung ist eingeklappt', () => {
+test('Stützen-Panel: Automatisch und Manuell getrennt, Erweitert ist eingeklappt', () => {
   const closed = base('body'); closed.tabs.fold = 'closed';
   const html = renderSupportPanel(closed);
-  assert.match(html, /1 · Stützen erzeugen/);
-  assert.match(html, /2 · Von Hand nachbessern/);
+  assert.match(html, /data-group="view" data-tab="auto"/);
+  assert.match(html, /data-group="view" data-tab="manual"/);
+  assert.match(html, /data-action="support-generate"/);
+  for (const k of ['overhangAngle', 'spacing', 'placement']) assert.match(html, new RegExp(`data-support-setting="${k}"`), k);
+  assert.doesNotMatch(html, /data-mode="add"/);
   assert.match(html, /data-action="support-fold"[^>]*aria-expanded="false"/);
   assert.doesNotMatch(html, /data-support-setting="branchAngle"/);
-  for (const mode of ['add', 'fill', 'move', 'edit', 'editarea', 'take', 'lock', 'remove', 'wipe', 'removearea']) assert.match(html, new RegExp(`data-mode="${mode}"`), mode);
+  const manual = base('body'); manual.tabs.view = 'manual';
+  const m = renderSupportPanel(manual);
+  assert.doesNotMatch(m, /data-action="support-generate"/);
+  for (const mode of ['add', 'fill', 'move', 'lock', 'remove', 'wipe', 'removearea']) assert.match(m, new RegExp(`data-mode="${mode}"`), mode);
+  manual.tabs.fold = 'open';
+  for (const mode of ['edit', 'editarea', 'take']) assert.match(renderSupportPanel(manual), new RegExp(`data-mode="${mode}"`), mode);
 });
 
 test('Stützen-Panel: bei „Gemischt“ lassen sich einzelne Formen sperren', () => {
-  const auto = base('body'); auto.settings.style = 'auto';
+  const auto = base('body'); auto.settings.style = 'auto'; auto.tabs.fold = 'open';
   Object.assign(auto.settings, {allowMini: true, allowPillar: true, allowTree: false, allowGusset: true, allowFan: true});
   const html = renderSupportPanel(auto);
   for (const key of ['allowMini', 'allowPillar', 'allowTree', 'allowGusset', 'allowFan']) assert.match(html, new RegExp(`data-support-setting="${key}"`), key);

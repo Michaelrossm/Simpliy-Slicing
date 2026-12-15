@@ -66,10 +66,10 @@ try {
   await page.waitForSelector('[data-action=support-style][data-style=fan]', {timeout: 60000});
   await page.locator('[data-action=support-style][data-style=fan]').hover(); await warte(1200);
   const stil = (await sichtbar(page).count()) ? await sichtbar(page).first().innerText() : '';
-  pruefe('Stilkarte Fächer: Bild des überfahrenen Stils, „Aktuell eingestellt“ bleibt der gewählte', /Stützstil/.test(stil) && /Bild: Fächer/.test(stil) && /Aktuell eingestellt: Pfeiler/.test(stil), stil.slice(0, 400));
+  pruefe('Stilkarte Fächer: Bild des überfahrenen Stils, „Aktuell eingestellt“ bleibt der gewählte', /Stützstil/.test(stil) && /Bild: Fächer/.test(stil) && /Aktuell eingestellt: (Gemischt|Auto)/.test(stil), stil.slice(0, 400));
   pruefe('Stilkarte Fächer: Bildbeschriftung nennt den überfahrenen Stil', (await sichtbar(page).locator('svg text').allTextContents()).some(x => /Fächer/.test(x)));
   if (bilder) await page.screenshot({path: path.join(bilder, 'tooltip-stil-faecher.png')});
-  await page.locator('[data-action=support-tab][data-group=shape][data-tab=body]').click(); await warte(600);
+  if (await page.locator('[data-action=support-fold][aria-expanded=false]').count()) await page.locator('[data-action=support-fold]').click(); await page.locator('[data-action=support-tab][data-group=shape][data-tab=body]').click(); await warte(600);
   await page.locator('.d-row', {has: page.locator('[data-support-setting=optimizeGoal]')}).locator('label').first().hover(); await warte(1200);
   const ziel = (await sichtbar(page).count()) ? await sichtbar(page).first().innerText() : '';
   pruefe('Automatische Optimierung: Hilfe beschreibt die Ziele', /Automatische Optimierung/.test(ziel) && /Intelligente Automatik/.test(ziel), ziel.slice(0, 300));
