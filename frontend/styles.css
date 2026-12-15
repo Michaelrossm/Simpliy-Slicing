@@ -802,3 +802,29 @@ button.pd-errors:hover { background: #e53935; }
 .d-box .stack.two { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 .d-box .stack.two button { min-height: 26px; padding: 2px 4px; font-size: 11.5px; line-height: 1.15; white-space: normal; }
 .d-box .stack.two button:only-child, .d-box .stack.two button:last-child:nth-child(odd) { grid-column: 1 / -1; }
+
+/* Hersteller-Filter: Knöpfe nie abschneiden, bei Platzmangel umbrechen und begrenzt scrollen */
+.maker-chips { flex-wrap: wrap; max-height: 96px; overflow-y: auto; }
+.maker-chips > button { flex: none; white-space: nowrap; }
+.maker-chips > input[type="search"] { flex: 1 1 100%; }
+
+/* Kleine Fenster (bis 1150 x 700): Leisten bleiben erreichbar, das 3D-Bild behält Platz */
+@media (max-width: 1150px) {
+  .toolbar { gap: 2px; }
+  .toolbar button { padding: 0 4px; font-size: 11.5px; }
+  .viewport-header { flex-wrap: wrap; height: auto; row-gap: 2px; }
+  .viewport-header .flat-btn, .viewport-header .view-tab { padding: 0 6px; }
+  .quickbar .quick-tool { min-width: 46px; padding: 1px 2px; font-size: 10px; }
+  .quickbar { gap: 1px; padding: 2px 3px; }
+}
+@media (max-height: 700px) {
+  .dock-panel.open { width: 300px; }
+}
+
+/* Stützen: Umschalter Automatisch / Manuell und Werkzeugknöpfe */
+.support-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 0; margin: 4px 0 8px; border: 1px solid #5b6672; border-radius: 4px; overflow: hidden; }
+.support-switch button { height: 32px; border: 0; border-radius: 0; font-weight: 600; background: #2b3036; }
+.support-switch button.active { background: #31465c; box-shadow: inset 0 -2px 0 #62a6e8; color: #fff; }
+.support-tool { display: flex; align-items: center; justify-content: center; min-height: 34px; width: 100%; font-size: 12px; }
+.support-tool.active { background: #31465c; box-shadow: inset 0 0 0 1px #62a6e8; }
+.primary-action { min-height: 38px; margin: 8px 0 4px; font-weight: 600; background: #2f6fb0; }

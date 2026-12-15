@@ -802,13 +802,14 @@ mod tests {
     #[test]
     fn stacked_overhangs_get_their_own_supports() {
         let world = boxes(&[[20.0, 20.0, 4.0, 20.0, 20.0, 12.0], [20.0, 20.0, 4.0, 20.0, 20.0, 22.0]]);
+        let pillars = Settings { style: "pillar".into(), ..settings() };
         let mut centre: Vec<Support> =
-            automatic(&world, &settings(), None).supports.into_iter().filter(|p| p.x == 18.0 && p.y == 18.0).collect();
+            automatic(&world, &pillars, None).supports.into_iter().filter(|p| p.x == 18.0 && p.y == 18.0).collect();
         centre.sort_by(|a, b| a.top_z.total_cmp(&b.top_z));
         assert_eq!(centre.len(), 2);
         assert_eq!((centre[0].bottom_z, centre[0].surface_z), (0.0, 10.0));
         assert_eq!((centre[1].bottom_z, centre[1].surface_z), (14.0, 20.0));
-        let bed_only = Settings { placement: "buildplate".into(), ..settings() };
+        let bed_only = Settings { placement: "buildplate".into(), ..pillars.clone() };
         assert!(automatic(&world, &bed_only, None).supports.iter().all(|p| p.landing.as_deref() != Some("model")));
     }
 

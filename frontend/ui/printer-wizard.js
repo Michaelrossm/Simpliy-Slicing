@@ -54,7 +54,7 @@ export function renderWizard(model) {
     const cards = shown.map(c => `<button class="wizard-card ${a.catalog === c.id ? 'primary' : ''}" data-action="wizard-pick" data-id="${esc(c.id)}">${esc(c.model)}<div class="meta">${esc(c.maker)} · ${c.x} × ${c.y} × ${c.z} mm${c.tools > 1 ? ` · ${c.tools} Werkzeuge` : ''}${c.compat?.level === 'eingeschraenkt' ? ' · <b title="Nicht alle Herstellerfunktionen übernommen">eingeschränkt</b>' : ''}</div></button>`).join('');
     body = `${first ? '<p>Willkommen bei Simpliy Slicing. In wenigen Schritten richten wir deinen Drucker ein. Alles lässt sich später unter „Drucker verwalten“ ändern.</p>' : ''}
       <h4>Drucker suchen <span class="meta">${(model.catalog || []).length} im Katalog</span></h4>
-      <div class="row"><input type="search" data-live="wizard-filter" value="${esc(model.query || '')}" placeholder="Hersteller oder Modell, z. B. MK4, XL, I655" aria-label="Drucker suchen" autocomplete="off">${chips}</div>
+      <div class="row wrap maker-chips"><input type="search" data-live="wizard-filter" value="${esc(model.query || '')}" placeholder="Hersteller oder Modell, z. B. MK4, XL, I655" aria-label="Drucker suchen" autocomplete="off">${chips}</div>
       <div class="wizard-cards">${cards}
       <button class="wizard-card ${a.catalog === '' ? 'primary' : ''}" data-action="wizard-pick" data-id="">Eigener Drucker<div class="meta">Werte selbst eingeben</div></button></div>
       ${hits.length > shown.length ? `<p class="hint">${hits.length - shown.length} weitere Treffer. Suche eingrenzen.</p>` : hits.length ? '' : '<p class="hint">Kein Treffer. Du kannst „Eigener Drucker“ wählen.</p>'}

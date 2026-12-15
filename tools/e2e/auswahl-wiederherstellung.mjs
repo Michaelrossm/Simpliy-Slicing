@@ -133,9 +133,14 @@ try {
   cdp.send('Page.crash').catch(() => {});
   await warte(8000);
   await app.browser.close().catch(() => {});
-  app.browser = await chromium.connectOverCDP(`http://127.0.0.1:${app.port}`);
-  // Nach dem Neustart steht die Verbindung manchmal, bevor die Seite angemeldet ist.
-  for (let i = 0; i < 100 && !app.browser.contexts()[0]?.pages()[0]; i++) await warte(300);
+  // Nach dem Neustart steht die Verbindung manchmal, bevor die Seite angemeldet ist: bis zu viermal neu verbinden.
+  for (let versuch = 0; versuch < 4; versuch++) {
+    app.browser = await chromium.connectOverCDP(`http://127.0.0.1:${app.port}`);
+    for (let i = 0; i < 50 && !app.browser.contexts()[0]?.pages()[0]; i++) await warte(300);
+    if (app.browser.contexts()[0]?.pages()[0]) break;
+    await app.browser.close().catch(() => {});
+    await warte(3000);
+  }
   page = app.page = app.browser.contexts()[0].pages()[0];
   await page.waitForSelector('[data-action=slice-now]', {timeout: 30000});
   await warte(3000);

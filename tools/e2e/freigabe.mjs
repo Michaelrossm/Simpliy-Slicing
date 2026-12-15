@@ -51,7 +51,7 @@ try {
   await page.locator('[data-action=support-style][data-style=auto]').click(); await warte(700);
   // Knotenblech und Fächer sind voreingestellt aus; --knotenblech schaltet sie ein, --ohne-reparatur schaltet die Reparatur nach dem Slicen ab.
   if (process.argv.includes('--knotenblech') || process.argv.includes('--ohne-reparatur')) {
-    await page.locator('[data-action=support-tab][data-group=place][data-tab=rules]').click(); await warte(500);
+    if (await page.locator('[data-action=support-fold][aria-expanded=false]').count()) await page.locator('[data-action=support-fold]').click(); await page.locator('[data-action=support-tab][data-group=place][data-tab=rules]').click(); await warte(500);
     if (process.argv.includes('--knotenblech')) for (const [k, v] of [['gussetReach', '12'], ['fanArea', '120']]) { const f = page.locator(`[data-support-setting=${k}]`); await f.fill(v); await f.press('Tab'); await warte(700); }
     if (process.argv.includes('--ohne-reparatur')) { await page.locator('[data-support-setting=repairFloating]').uncheck(); await warte(700); }
   }
@@ -83,7 +83,7 @@ try {
   const gesperrt = r => /Nicht freigegeben/.test(r.fehler || '');
 
   // 1. Ohne Reparatur: schwebende Bahnen, kein Weg gibt die Datei heraus.
-  await page.locator('[data-action=support-tab][data-group=place][data-tab=rules]').click(); await warte(500);
+  if (await page.locator('[data-action=support-fold][aria-expanded=false]').count()) await page.locator('[data-action=support-fold]').click(); await page.locator('[data-action=support-tab][data-group=place][data-tab=rules]').click(); await warte(500);
   await page.locator('[data-support-setting=repairFloating]').uncheck(); await warte(900);
   let datei = await slicen();
   let text = fs.readFileSync(datei, 'utf8');
@@ -96,7 +96,7 @@ try {
   await page.getByRole('button', {name: 'Vorschaumodus verlassen'}).click(); await warte(1500);
   if (!await page.locator('[data-support-setting=repairFloating]').isVisible()) {
     await page.locator('[data-action=select-tool][data-tool=supports]').first().click(); await warte(1200);
-    if (!await page.locator('[data-support-setting=repairFloating]').isVisible()) { await page.locator('[data-action=support-tab][data-group=place][data-tab=rules]').click(); await warte(700); }
+    if (!await page.locator('[data-support-setting=repairFloating]').isVisible()) { if (await page.locator('[data-action=support-fold][aria-expanded=false]').count()) await page.locator('[data-action=support-fold]').click(); await page.locator('[data-action=support-tab][data-group=place][data-tab=rules]').click(); await warte(700); }
   }
   await page.locator('[data-support-setting=repairFloating]').check(); await warte(900);
   datei = await slicen();

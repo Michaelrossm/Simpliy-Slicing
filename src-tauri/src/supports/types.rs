@@ -287,7 +287,7 @@ impl Default for Settings {
             min_height: 0.8,
             bed_z: 0.0,
             build: "snug".into(),
-            style: "pillar".into(),
+            style: "auto".into(),
             existing: "replace".into(),
             detect_surfaces: true,
             detect_edges: false,
