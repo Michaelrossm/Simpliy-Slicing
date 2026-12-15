@@ -285,6 +285,12 @@ pub fn chamfers(surface: &Surface, angle: f64, tol: f64, max_width: f64) -> Vec<
         .collect()
 }
 
+/// Flaechen, die mittelgrosse bis grosse Bohrungen sind (`min_diameter` <= Durchmesser <= `max_diameter`): nur dort lohnt ein
+/// Faecher auf dem Teil. Darueber reicht ein Faecher nicht mehr fuer die ganze Bohrung.
+pub fn large_bores(surface: &Surface, min_diameter: f64, max_diameter: f64) -> Vec<i64> {
+    kinds(surface).into_iter().filter(|(_, kind)| matches!(kind, Kind::Bore(d) if *d >= min_diameter && *d <= max_diameter)).map(|(region, _)| region).collect()
+}
+
 /// Flaechen, die kleine Bohrungen sind (Durchmesser <= `max_diameter`).
 pub fn small_bores(surface: &Surface, max_diameter: f64) -> Vec<i64> {
     if max_diameter <= 0.0 {

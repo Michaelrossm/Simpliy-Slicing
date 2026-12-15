@@ -363,10 +363,21 @@ fn tube_mesh(ro: f64, ri: f64, y0: f64, y1: f64) -> (Vec<f64>, Vec<u32>) {
 }
 
 #[test]
+fn a_small_bore_gets_no_fan_standing_on_the_part() {
+    // Durchmesser 16 mm: unter der Grenze fuer Faecher auf dem Teil.
+    let (vertices, indices) = tube_mesh(12.0, 8.0, 40.0, 64.0);
+    let world = super::generate::World::new(vertices, indices);
+    let settings = Settings { style: "auto".into(), ..Settings::default() };
+    let supports = generate::automatic(&world, &settings, None).supports;
+    let on_part_fans = supports.iter().filter(|p| p.style.as_deref() == Some("fan") && p.landing.as_deref() == Some("model")).count();
+    assert_eq!(on_part_fans, 0, "kleine Bohrung: keine Faecher auf dem Teil");
+}
+
+#[test]
 fn a_bore_gets_one_big_fan_standing_on_its_lowest_line() {
     let (vertices, indices) = tube_mesh(22.0, 16.0, 40.0, 64.0);
     let world = super::generate::World::new(vertices.clone(), indices.clone());
-    let settings = Settings { style: "auto".into(), allow_bore_fan: true, ..Settings::default() };
+    let settings = Settings { style: "auto".into(), ..Settings::default() };
     let supports = generate::automatic(&world, &settings, None).supports;
     let mut counts = std::collections::BTreeMap::new();
     for p in &supports { *counts.entry((p.style.clone().unwrap_or_default(), p.landing.clone().unwrap_or_default())).or_insert(0) += 1; }

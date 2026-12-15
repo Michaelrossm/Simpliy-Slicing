@@ -1059,21 +1059,35 @@ fn fan(ctx: &Context, tips: &mut [Tip], group: Vec<usize>, out: &mut Output) -> 
             pad = Some(below.pad);
         }
         let hub = [hx, hy, hz, body];
-        if !ends.iter().all(|&end| ctx.clear(end, hub)) {
+        // Laenglicher Uebergang: eine kurze Leiste in der Hauptrichtung der Spitzen. Die Strahlen enden verteilt auf ihr,
+        // der Stamm laeuft darunter gerade und gleich breit weiter (keine Spitze, keine Glocke).
+        let spread = trunk - body;
+        let (mut sxx, mut syy, mut sxy) = (0.0, 0.0, 0.0);
+        for &t in &group {
+            let (vx, vy) = (tips[t].x - hx, tips[t].y - hy);
+            sxx += vx * vx;
+            syy += vy * vy;
+            sxy += vx * vy;
+        }
+        let angle = 0.5 * (2.0 * sxy).atan2(sxx - syy);
+        let (ux, uy) = (angle.cos(), angle.sin());
+        let along: Vec<f64> = group.iter().map(|&t| (tips[t].x - hx) * ux + (tips[t].y - hy) * uy).collect();
+        let reach = along.iter().fold(0.0_f64, |m, a| m.max(a.abs()));
+        let half = spread.min(reach * 0.6);
+        let scale = if reach > 1e-6 { half / reach } else { 0.0 };
+        let joins: Vec<Point> = along.iter().map(|a| [hx + ux * a * scale, hy + uy * a * scale, hz, body]).collect();
+        if !ends.iter().zip(&joins).all(|(&end, &join)| ctx.clear(end, join)) {
             continue;
         }
-        // Breiter Stammkopf statt Spitze: die Strahlen treffen sich auf einem Kopf, der breiter ist als sie, und der Stamm
-        // verjuengt sich nur kurz (1,5 x Aufweitung) zum vollen Querschnitt. Verteilte Strahlenenden ergaben im Test
-        // schwebende Bahnen ueber dem hohlen Stamm und bleiben deshalb aus.
-        let spread = trunk - body;
-        let taper = (ground + shape.base_height).max(hz - 1.5 * spread);
-        let head = [hx, hy, hz, body + spread * 0.5];
-        let stem = if taper < hz - 1e-3 { vec![head, [hx, hy, taper, trunk], [hx, hy, ground, trunk]] } else { vec![hub, [hx, hy, ground, body]] };
+        let stem = if spread > 1e-3 { vec![[hx, hy, hz, trunk], [hx, hy, ground, trunk]] } else { vec![hub, [hx, hy, ground, body]] };
         let base = if pad.is_some() { None } else { ctx.flare(&stem, &shape, f64::INFINITY) };
         let from = (out.branches.len(), out.feet.len());
-        for &t in &group {
-            out.push(tips[t].points.iter().copied().chain([hub]).collect(), std::iter::once(tips[t].id.clone()));
+        for (&t, &join) in group.iter().zip(&joins) {
+            out.push(tips[t].points.iter().copied().chain([join]).collect(), std::iter::once(tips[t].id.clone()));
             tips[t].done = true;
+        }
+        if half > 1e-3 {
+            out.push(vec![[hx - ux * half, hy - uy * half, hz, body], [hx + ux * half, hy + uy * half, hz, body]], group.iter().map(|&t| tips[t].id.clone()));
         }
         out.push(stem, group.iter().map(|&t| tips[t].id.clone()));
         if let Some(base) = base {

@@ -173,8 +173,8 @@ pub fn styled(mut support: Support, s: &Settings, area: f64) -> Support {
 /// „Gemischt“, zweiter Durchgang: Wo es die Geometrie hergibt, ersetzen Knotenblech und Fächer den Baum.
 /// Knotenblech: eine Wand steht nah genug, um die Spitze schräg abzufangen (spart den Weg bis unten und Narben auf Oberseiten).
 /// Fächer: wenige dicht beieinander liegende Punkte unter einer kleinen Fläche, hoch genug für einen gemeinsamen Stamm.
-fn refine(world: &World, lookup: &Lookup, supports: &mut [Support], areas: &[f64], s: &Settings) {
-    refine_shapes(world, lookup, supports, areas, s);
+fn refine(world: &World, lookup: &Lookup, supports: &mut [Support], areas: &[f64], in_bore: &[Option<i64>], s: &Settings) {
+    refine_shapes(world, lookup, supports, areas, in_bore, s);
     if !s.allow_tree {
         // Gesperrter Baum: Übrige werden zur Säule (oder Mini, wenn Säulen auch gesperrt sind).
         let instead = if s.allow_pillar { "pillar" } else { "mini" };
@@ -184,7 +184,7 @@ fn refine(world: &World, lookup: &Lookup, supports: &mut [Support], areas: &[f64
     }
 }
 
-fn refine_shapes(world: &World, lookup: &Lookup, supports: &mut [Support], areas: &[f64], s: &Settings) {
+fn refine_shapes(world: &World, lookup: &Lookup, supports: &mut [Support], areas: &[f64], in_bore: &[Option<i64>], s: &Settings) {
     let set = |support: &mut Support, style: &str| {
         support.size = None;
         support.shape = Some(s.shape().to_map());
@@ -230,12 +230,15 @@ fn refine_shapes(world: &World, lookup: &Lookup, supports: &mut [Support], areas
         }
     }
     // Bohrung/Rundung: viele Stuetzen, die auf derselben Auflage des Teils stehen, werden ein Faecher statt vieler Einzelstuetzen.
-    // Bewusst eng gefasst (BORE_LEAST, gleiche Auflage): sonst werden normale Ueberhaenge auf dem Teil zu Faechern.
-    let on_part: Vec<usize> = if !s.allow_bore_fan { Vec::new() } else { (0..supports.len())
-        .filter(|&i| tree(&supports[i]) && !taken[i] && areas.get(i).is_some_and(|&a| a > 0.0 && a <= s.fan_area) && supports[i].landing.as_deref() == Some("model") && supports[i].surface_z - supports[i].bottom_z >= BORE_HEIGHT)
-        .collect() };
+    // Nur in grossen Bohrungen (BORE_FAN_MIN mm Durchmesser, erkannt aus der Flaeche) und bei BORE_LEAST Stuetzen auf derselben
+    // Auflage: kleine Bohrungen und normale Ueberhaenge bleiben bei Baum, Pfeiler und Knotenblech.
+    let region_of = |i: usize| in_bore.get(i).copied().flatten();
+    let on_part: Vec<usize> = (0..supports.len())
+        .filter(|&i| region_of(i).is_some() && tree(&supports[i]) && !taken[i] && areas.get(i).is_some_and(|&a| a > 0.0 && a <= s.fan_area) && supports[i].landing.as_deref() == Some("model") && supports[i].surface_z - supports[i].bottom_z >= BORE_HEIGHT)
+        .collect();
+    let mut served: Vec<i64> = Vec::new();
     for &first in &on_part {
-        if taken[first] {
+        if taken[first] || region_of(first).is_some_and(|r| served.contains(&r)) {
             continue;
         }
         let a = &supports[first];
@@ -243,17 +246,73 @@ fn refine_shapes(world: &World, lookup: &Lookup, supports: &mut [Support], areas
             .iter()
             .filter(|&&i| !taken[i])
             .map(|&i| ((supports[i].x - a.x).hypot(supports[i].y - a.y), i))
-            .filter(|&(d, i)| d <= FAN_RADIUS && (supports[i].bottom_z - a.bottom_z).abs() <= BORE_FLOOR_SPREAD)
+            .filter(|&(d, i)| d <= FAN_RADIUS && region_of(i) == region_of(first) && (supports[i].bottom_z - a.bottom_z).abs() <= BORE_FLOOR_SPREAD)
             .collect();
         if group.len() < BORE_LEAST {
             continue;
         }
         group.sort_by(|p, q| p.0.total_cmp(&q.0).then(p.1.cmp(&q.1)));
+        // Hoechstens ein Faecher je Bohrung.
+        served.extend(region_of(first));
         for &(_, i) in group.iter().take(most) {
             taken[i] = true;
             set(&mut supports[i], "fan");
         }
     }
+}
+
+/// Groesste Kantenlaenge eines zusammengefassten Pfeilers in Rasterzellen (4 x 4 Zellen = 16 mm bei 4 mm Raster).
+const PILLAR_MERGE_MAX: i64 = 4;
+
+/// Benachbarte Pfeiler auf einer ebenen Flaeche (gleiche Hoehe von Boden, Spitze und Flaeche) werden zu einem groesseren
+/// Pfeiler: aus 16 Zellen wird einer. Nur volle Bloecke, deshalb bleiben Rand und Ecken der Flaeche bei der feinen Teilung.
+fn merge_pillars(supports: &mut Vec<Support>, pitch: f64) {
+    if pitch <= 0.0 {
+        return;
+    }
+    let plain = |p: &Support| p.style.as_deref() == Some("pillar") && p.size.is_some_and(|w| (w - pitch).abs() < 1e-9) && p.placed.is_none() && p.source.as_deref() == Some("automatic") && p.landing.as_deref() == Some("bed");
+    let mm = |v: f64| (v * 1000.0).round() as i64;
+    let cell = |v: f64| (v / pitch).floor() as i64;
+    let mut groups: FastMap<(i64, i64, i64), FastMap<(i64, i64), usize>> = FastMap::default();
+    for (i, p) in supports.iter().enumerate() {
+        if plain(p) {
+            groups.entry((mm(p.surface_z), mm(p.bottom_z), mm(p.top_z))).or_default().insert((cell(p.x), cell(p.y)), i);
+        }
+    }
+    let mut gone = vec![false; supports.len()];
+    let mut grown: Vec<(usize, f64, f64, f64)> = Vec::new();
+    let mut keys: Vec<_> = groups.keys().copied().collect();
+    keys.sort_unstable();
+    for key in keys {
+        let cells = &groups[&key];
+        let mut order: Vec<(i64, i64)> = cells.keys().copied().collect();
+        order.sort_unstable();
+        for k in (2..=PILLAR_MERGE_MAX).rev() {
+            for &(x0, y0) in &order {
+                let block: Vec<usize> = (0..k).flat_map(|dx| (0..k).map(move |dy| (x0 + dx, y0 + dy))).filter_map(|c| cells.get(&c).copied()).collect();
+                if block.len() as i64 != k * k || block.iter().any(|&i| gone[i]) {
+                    continue;
+                }
+                let keep = block[0];
+                for &i in &block {
+                    gone[i] = true;
+                }
+                gone[keep] = false;
+                let (cx, cy) = ((x0 as f64 + k as f64 / 2.0) * pitch, (y0 as f64 + k as f64 / 2.0) * pitch);
+                grown.push((keep, cx, cy, k as f64 * pitch));
+            }
+        }
+    }
+    for (i, x, y, w) in grown {
+        supports[i].x = x;
+        supports[i].y = y;
+        supports[i].size = Some(w);
+    }
+    let mut index = 0;
+    supports.retain(|_| {
+        index += 1;
+        !gone[index - 1]
+    });
 }
 
 /// Über dem Bett: Knotenblech nur, wenn der Weg zur Wand höchstens diesen Anteil der Höhe beträgt (sonst teilen sich Bäume einen Stamm).
@@ -263,6 +322,10 @@ const FAN_RADIUS: f64 = 24.0;
 const FAN_HEIGHT: f64 = 10.0;
 /// Auf dem Teil: mindestens so viele Stuetzen auf derselben Auflage (Hoehenunterschied hoechstens `BORE_FLOOR_SPREAD` mm).
 const BORE_LEAST: usize = 10;
+/// Kleinster Bohrungsdurchmesser (mm), in dem ein Faecher auf dem Teil in Frage kommt.
+const BORE_FAN_MIN: f64 = 20.0;
+/// Groesster Durchmesser (mm), den ein Faecher (Radius `FAN_RADIUS`) noch ganz abdeckt.
+const BORE_FAN_MAX: f64 = 48.0;
 const BORE_HEIGHT: f64 = 4.0;
 const BORE_FLOOR_SPREAD: f64 = 8.0;
 
@@ -487,6 +550,8 @@ pub fn automatic(world: &World, s: &Settings, only: Option<usize>) -> Generated 
 
     let mut supports: Vec<Support> = Vec::new();
     let mut areas: Vec<f64> = Vec::new();
+    let mut in_bore: Vec<Option<i64>> = Vec::new();
+    let big_bores: Vec<i64> = analysed.as_ref().filter(|_| s.style == "auto" && s.allow_fan).map(|surface| super::surface_kinds::large_bores(surface, BORE_FAN_MIN, BORE_FAN_MAX)).unwrap_or_default();
     let limit = s.max_supports as usize;
     'cells: for ((ix, iy), levels) in &mut cells {
         levels.sort_by(|a, b| a.z.total_cmp(&b.z));
@@ -507,6 +572,7 @@ pub fn automatic(world: &World, s: &Settings, only: Option<usize>) -> Generated 
                     .unwrap_or(0.0);
                 supports.push(styled(support, s, area));
                 areas.push(area);
+                in_bore.push(analysed.as_ref().map(|surface| surface.region[spot.face as usize]).filter(|r| big_bores.contains(r)));
             }
             if supports.len() >= limit {
                 truncated = true;
@@ -542,7 +608,10 @@ pub fn automatic(world: &World, s: &Settings, only: Option<usize>) -> Generated 
         }
     }
     if s.style == "auto" {
-        refine(world, &lookup, &mut supports, &areas, s);
+        refine(world, &lookup, &mut supports, &areas, &in_bore, s);
+    }
+    if only.is_none() && s.style == "auto" {
+        merge_pillars(&mut supports, pitch);
     }
     Generated { supports, truncated }
 }
@@ -746,6 +815,50 @@ mod tests {
         // Große Fläche über dem Bett bleibt Pfeiler, niedrige bleibt Mini
         assert!(styles(&boxes(&[[30.0, 30.0, 2.0, 50.0, 50.0, 31.0]]), &auto).iter().all(|s| s == "pillar"));
         assert!(styles(&boxes(&[[10.0, 10.0, 2.0, 50.0, 50.0, 4.0]]), &auto).iter().all(|s| s == "mini"));
+    }
+
+    #[test]
+    fn a_wide_flat_plate_gets_few_big_pillars_instead_of_many_small_ones() {
+        let auto = Settings { style: "auto".into(), ..settings() };
+        let plate = boxes(&[[40.0, 40.0, 2.0, 50.0, 50.0, 31.0]]);
+        let made = automatic(&plate, &auto, None).supports;
+        let pillars: Vec<_> = made.iter().filter(|p| p.style.as_deref() == Some("pillar")).collect();
+        // Bei 4 mm Raster waeren es 100 Pfeiler; zusammengefasst nur noch ein Bruchteil.
+        assert!(!pillars.is_empty() && pillars.len() <= 20, "{}", pillars.len());
+        assert!(pillars.iter().any(|p| p.size.is_some_and(|w| w >= 15.9)), "es gibt grosse Pfeiler");
+        // Die Flaeche bleibt ganz belegt: die Pfeiler decken zusammen mindestens 90 % der Plattenflaeche ab.
+        let covered: f64 = pillars.iter().map(|p| p.size.unwrap_or(0.0).powi(2)).sum();
+        assert!(covered >= 0.9 * 1600.0, "{covered}");
+        // Keine zwei Pfeiler ueberlappen.
+        for (i, a) in pillars.iter().enumerate() {
+            for b in &pillars[i + 1..] {
+                let reach = (a.size.unwrap_or(0.0) + b.size.unwrap_or(0.0)) / 2.0;
+                assert!((a.x - b.x).abs() >= reach - 1e-6 || (a.y - b.y).abs() >= reach - 1e-6, "{} {} / {} {}", a.x, a.y, b.x, b.y);
+            }
+        }
+    }
+
+    /// Diagnose: SIMPLIY_TEST_STL=pfad.stl cargo test --lib pillars_on_real_mesh -- --ignored --nocapture
+    #[test]
+    #[ignore = "braucht eine STL-Datei"]
+    fn pillars_on_real_mesh() {
+        let bytes = std::fs::read(std::env::var("SIMPLIY_TEST_STL").unwrap()).unwrap();
+        let mesh = crate::mesh::Mesh::from_stl(&bytes).unwrap();
+        let vertices: Vec<f64> = mesh.vertices.iter().flatten().map(|v| f64::from(*v)).collect();
+        let indices: Vec<u32> = mesh.triangles.iter().flatten().copied().collect();
+        let world = World::new(vertices, indices);
+        let auto = Settings { style: "auto".into(), ..settings() };
+        let made = automatic(&world, &auto, None).supports;
+        let pillars: Vec<_> = made.iter().filter(|p| p.style.as_deref() == Some("pillar")).collect();
+        let mut sizes = std::collections::BTreeMap::new();
+        let mut levels = std::collections::BTreeMap::new();
+        for p in &pillars {
+            *sizes.entry((p.size.unwrap_or(0.0) * 10.0).round() as i64).or_insert(0) += 1;
+            *levels.entry(((p.surface_z * 1000.0).round() as i64, p.landing.clone().unwrap_or_default())).or_insert(0) += 1;
+        }
+        println!("PILLARS {} sizes {:?}", pillars.len(), sizes);
+        println!("PILLAR flaechen (surface_z*1000, landing) -> Anzahl: {:?}", levels.iter().filter(|(_, n)| **n >= 4).collect::<Vec<_>>());
+        println!("PILLAR einzelne Hoehen: {}", levels.len());
     }
 
     #[test]

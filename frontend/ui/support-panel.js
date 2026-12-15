@@ -117,7 +117,7 @@ export function renderSupportPanel(s) {
   // Arbeitsablauf: 1. erzeugen, 2. von Hand nachbessern, 3. Feinheiten nur bei Bedarf (eingeklappt).
   const group = (title, keys) => `<div class="support-group"><h5>${title}</h5><div class="stack two">${keys.map(mode).join('')}</div></div>`;
   // Nur bei „Gemischt“: einzelne Formen sperren, falls man sie nicht möchte.
-  const allowed = v.style === 'auto' ? `<div class="support-allowed"><h5>Erlaubte Formen</h5>${[['allowMini', 'Mini'], ['allowPillar', 'Pfeiler'], ['allowTree', 'Baum'], ['allowGusset', 'Knotenblech'], ['allowFan', 'Fächer'], ['allowBoreFan', 'Fächer in Bohrungen (experimentell)']].map(([key, label]) => check(label, key)).join('')}</div>` : '';
+  const allowed = v.style === 'auto' ? `<div class="support-allowed"><h5>Erlaubte Formen</h5>${[['allowMini', 'Mini'], ['allowPillar', 'Pfeiler'], ['allowTree', 'Baum'], ['allowGusset', 'Knotenblech'], ['allowFan', 'Fächer']].map(([key, label]) => check(label, key)).join('')}</div>` : '';
   const generate = box('1 · Stützen erzeugen', `<div class="style-grid">${styles}</div>${experimental}${allowed}`
     + choice('Optimierung', 'optimizeGoal', [['off', 'aus'], ['balanced', 'Intelligente Automatik'], ['stability', 'Maximale Stabilität'], ['material', 'Material sparen'], ['time', 'Druckzeit optimieren'], ['removal', 'Einfache Entfernbarkeit']])
     + choice('Vorhandene', 'existing', [['replace', 'ersetzen'], ['add', 'behalten, ergänzen']])
