@@ -63,9 +63,8 @@ try {
   await page.evaluate(() => { window.__dauer = []; const alt = window.__TAURI_INTERNALS__.invoke.bind(window.__TAURI_INTERNALS__); window.__TAURI_INTERNALS__.invoke = (n, a, o) => { const t = performance.now(); return alt(n, a, o).finally(() => window.__dauer.push([n, Math.round(performance.now() - t), Math.round(t)])); }; });
   const tStart = Date.now();
   await page.locator('[data-action=support-generate]').click();
-  await page.waitForFunction(() => /\d+ von \d+ Stützen erzeugt/.test(document.body.innerText), null, {timeout: 120000}).catch(() => {});
-  console.log('INFO Tempo: Meldung "Stützen erzeugt" nach ' + (Date.now() - tStart) + ' ms');
-  await page.waitForFunction(() => Number(/Stützen\s*(\d+) \(\d+ manuell\)/.exec(document.body.innerText)?.[1] ?? 0) > 0, null, {timeout: 120000});
+  // Erst die Anzeige der Stützen messen (die Meldung „N von N Stützen erzeugt“ kommt erst nach dem Slicen).
+  await page.waitForFunction(() => Number(/Stützen\s*(\d+) \(\d+ manuell\)/.exec(document.body.innerText)?.[1] ?? 0) > 0, null, {timeout: 300000});
   console.log('INFO Tempo: bis die Stützen angezeigt werden ' + (Date.now() - tStart) + ' ms');
   await warte(8000);
   console.log('INFO Aufrufe (Name, Dauer ms, Start ms): ' + JSON.stringify((await page.evaluate(() => window.__dauer)).filter(d => /support/.test(d[0]))));

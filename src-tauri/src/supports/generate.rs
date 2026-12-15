@@ -909,7 +909,9 @@ mod tests {
         let indices: Vec<u32> = mesh.triangles.iter().flatten().copied().collect();
         let world = World::new(vertices, indices);
         let auto = Settings { style: "auto".into(), ..settings() };
+        let started = std::time::Instant::now();
         let made = automatic(&world, &auto, None).supports;
+        println!("PILLARS automatic dauert {:?} fuer {} Stuetzen", started.elapsed(), made.len());
         let pillars: Vec<_> = made.iter().filter(|p| p.style.as_deref() == Some("pillar")).collect();
         let mut sizes = std::collections::BTreeMap::new();
         let mut levels = std::collections::BTreeMap::new();
