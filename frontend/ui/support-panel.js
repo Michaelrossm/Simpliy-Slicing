@@ -128,6 +128,7 @@ export function renderSupportPanel(s) {
   // Automatisch: vier Angaben und ein Knopf. Alles Weitere steht unter „Erweitert“.
   const autoView = `<div class="style-grid">${styles}</div>`
     + choice('Platzierung', 'placement', [['everywhere', 'Überall'], ['buildplate', 'Nur Druckbett']])
+    + check('Winkel und Breite aus dem Prozess', 'useProcess')
     + field('Überhangwinkel', 'overhangAngle', 1, '°', [0, 89.9])
     + field('Stützen-Abstand', 'spacing', 0.5, 'mm', [0.5, 30])
     + `<button class="support-action full primary-action" data-action="support-generate" ${off}><span>Stützen erzeugen</span></button>`
@@ -136,6 +137,7 @@ export function renderSupportPanel(s) {
   const manualView = `<div class="support-group"><h5>Hinzufügen</h5><div class="stack two">${['add', 'fill'].map(tool).join('')}</div></div>`
     + `<div class="support-group"><h5>Entfernen</h5><div class="stack two">${['remove', 'wipe', 'removearea'].map(tool).join('')}</div></div>`
     + `<div class="support-group"><h5>Ändern</h5><div class="stack two">${['move', 'lock'].map(tool).join('')}</div></div>`
+    + check('Winkel und Breite aus dem Prozess', 'useProcess')
     + field('Breite neuer Stützen', 'bodyWidth', 0.1, 'mm')
     + `<button class="full" data-action="support-clear-auto" ${s.automatic?.length ? '' : 'disabled'}>Nur die automatischen entfernen</button>`;
   const open = tabs.fold === 'open';

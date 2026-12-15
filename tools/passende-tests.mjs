@@ -13,7 +13,7 @@ const REGELN = [
   [/advice\.js$|frontend\/app\.js$/, ['freigabe', 'kugel-schichten', 'auswahl-wiederherstellung'], []],
   [/nozzle|duese/, ['duese-linienbreite', 'duese-regeln', 'duese-werte', 'duese-ableitung'], []],
   [/zone/, ['zonen-mehrere-modelle', 'zonen-ueberlappung', 'prozess-kollision'], ['zone']],
-  [/src-tauri\/src\/supports\/|frontend\/.*support/, ['stuetzen-gemischt', 'freigabe'], ['supports::']],
+  [/src-tauri\/src\/supports\/|frontend\/.*support/, ['stuetzen-gemischt', 'stuetzen-manuell-auto', 'freigabe'], ['supports::']],
   [/src-tauri\/src\/(slicing|release|gcode|project|bgcode)/, ['freigabe', 'gcode-oeffnen', 'kugel-schichten'], ['supports::']],
   [/src-tauri\/src\/|frontend\//, RAUCH, []],
 ];

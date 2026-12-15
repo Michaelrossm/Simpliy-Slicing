@@ -355,4 +355,5 @@ export const PAIRS_J = [
 ["Einstellungen übertragen", "Transfer settings"],
 ["Breite neuer Stützen", "Width of new supports"],
 ["Nur die automatischen entfernen", "Remove only the automatic ones"],
+["Winkel und Breite aus dem Prozess", "Angle and width from the process"],
 ];
