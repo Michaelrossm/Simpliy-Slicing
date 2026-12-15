@@ -263,9 +263,14 @@ fn refine_shapes(world: &World, lookup: &Lookup, supports: &mut [Support], areas
 
 /// Groesste Kantenlaenge eines zusammengefassten Pfeilers in Rasterzellen (4 x 4 Zellen = 16 mm bei 4 mm Raster).
 const PILLAR_MERGE_MAX: i64 = 4;
+/// Hoechste Abweichung (mm) der Zellhoehen von einer gemeinsamen Ebene, damit sie zu einem Pfeiler werden.
+const PILLAR_PLANE_TOL: f64 = 0.2;
+/// Steilste Neigung (Hoehe je Breite) der Flaeche, auf der Pfeiler zusammengefasst werden.
+const PILLAR_MERGE_SLOPE: f64 = 1.2;
 
-/// Benachbarte Pfeiler auf einer ebenen Flaeche (gleiche Hoehe von Boden, Spitze und Flaeche) werden zu einem groesseren
-/// Pfeiler: aus 16 Zellen wird einer. Nur volle Bloecke, deshalb bleiben Rand und Ecken der Flaeche bei der feinen Teilung.
+/// Benachbarte Pfeiler auf derselben ebenen Flaeche (flach oder geneigt, gleicher Boden) werden zu einem groesseren
+/// Pfeiler. Fuer die Engine ist ein Pfeiler nur ein Aktivierungsbereich; Hoehenbereich und Pruefung entstehen aus der
+/// Flaeche unter ihm. Nur volle Bloecke, deshalb bleiben Rand und Ecken der Flaeche bei der feinen Teilung.
 fn merge_pillars(supports: &mut Vec<Support>, pitch: f64) {
     if pitch <= 0.0 {
         return;
@@ -273,14 +278,15 @@ fn merge_pillars(supports: &mut Vec<Support>, pitch: f64) {
     let plain = |p: &Support| p.style.as_deref() == Some("pillar") && p.size.is_some_and(|w| (w - pitch).abs() < 1e-9) && p.placed.is_none() && p.source.as_deref() == Some("automatic") && p.landing.as_deref() == Some("bed");
     let mm = |v: f64| (v * 1000.0).round() as i64;
     let cell = |v: f64| (v / pitch).floor() as i64;
-    let mut groups: FastMap<(i64, i64, i64), FastMap<(i64, i64), usize>> = FastMap::default();
+    let mut groups: FastMap<i64, FastMap<(i64, i64), Vec<usize>>> = FastMap::default();
     for (i, p) in supports.iter().enumerate() {
         if plain(p) {
-            groups.entry((mm(p.surface_z), mm(p.bottom_z), mm(p.top_z))).or_default().insert((cell(p.x), cell(p.y)), i);
+            groups.entry(mm(p.bottom_z)).or_default().entry((cell(p.x), cell(p.y))).or_default().push(i);
         }
     }
     let mut gone = vec![false; supports.len()];
-    let mut grown: Vec<(usize, f64, f64, f64)> = Vec::new();
+    let mut used = vec![false; supports.len()];
+    let mut grown: Vec<(usize, f64, f64, f64, f64, f64)> = Vec::new();
     let mut keys: Vec<_> = groups.keys().copied().collect();
     keys.sort_unstable();
     for key in keys {
@@ -289,24 +295,55 @@ fn merge_pillars(supports: &mut Vec<Support>, pitch: f64) {
         order.sort_unstable();
         for k in (2..=PILLAR_MERGE_MAX).rev() {
             for &(x0, y0) in &order {
-                let block: Vec<usize> = (0..k).flat_map(|dx| (0..k).map(move |dy| (x0 + dx, y0 + dy))).filter_map(|c| cells.get(&c).copied()).collect();
-                if block.len() as i64 != k * k || block.iter().any(|&i| gone[i]) {
+                // Jede Zelle des Blocks mit genau einer Stuetze (mehrere Ebenen uebereinander: nicht zusammenfassen).
+                let mut block: Vec<usize> = Vec::new();
+                for dx in 0..k {
+                    for dy in 0..k {
+                        match cells.get(&(x0 + dx, y0 + dy)).map(|v| v.as_slice()) {
+                            Some([one]) if !used[*one] => block.push(*one),
+                            _ => break,
+                        }
+                    }
+                }
+                if block.len() as i64 != k * k {
+                    continue;
+                }
+                let at = |dx: i64, dy: i64| &supports[block[(dx * k + dy) as usize]];
+                let step = (k - 1) as f64 * pitch;
+                let gx = (at(k - 1, 0).surface_z - at(0, 0).surface_z) / step;
+                let gy = (at(0, k - 1).surface_z - at(0, 0).surface_z) / step;
+                if gx.hypot(gy) > PILLAR_MERGE_SLOPE {
+                    continue;
+                }
+                let flat = (0..k).all(|dx| {
+                    (0..k).all(|dy| {
+                        let q = at(dx, dy);
+                        let plane = at(0, 0).surface_z + gx * (q.x - at(0, 0).x) + gy * (q.y - at(0, 0).y);
+                        (q.surface_z - plane).abs() <= PILLAR_PLANE_TOL && (q.top_z - q.surface_z - (at(0, 0).top_z - at(0, 0).surface_z)).abs() <= PILLAR_PLANE_TOL
+                    })
+                });
+                if !flat {
                     continue;
                 }
                 let keep = block[0];
                 for &i in &block {
-                    gone[i] = true;
+                    used[i] = true;
+                    gone[i] = i != keep;
                 }
-                gone[keep] = false;
                 let (cx, cy) = ((x0 as f64 + k as f64 / 2.0) * pitch, (y0 as f64 + k as f64 / 2.0) * pitch);
-                grown.push((keep, cx, cy, k as f64 * pitch));
+                let surface = at(0, 0).surface_z + gx * (cx - at(0, 0).x) + gy * (cy - at(0, 0).y);
+                let top = surface + (at(0, 0).top_z - at(0, 0).surface_z);
+                grown.push((keep, cx, cy, k as f64 * pitch, surface, top));
             }
         }
     }
-    for (i, x, y, w) in grown {
-        supports[i].x = x;
-        supports[i].y = y;
-        supports[i].size = Some(w);
+    for (i, x, y, w, surface, top) in grown {
+        let p = &mut supports[i];
+        p.x = x;
+        p.y = y;
+        p.size = Some(w);
+        p.surface_z = surface;
+        p.top_z = top;
     }
     let mut index = 0;
     supports.retain(|_| {
@@ -835,6 +872,30 @@ mod tests {
                 let reach = (a.size.unwrap_or(0.0) + b.size.unwrap_or(0.0)) / 2.0;
                 assert!((a.x - b.x).abs() >= reach - 1e-6 || (a.y - b.y).abs() >= reach - 1e-6, "{} {} / {} {}", a.x, a.y, b.x, b.y);
             }
+        }
+    }
+
+    #[test]
+    fn a_sloped_plate_also_gets_few_big_pillars() {
+        // Rampe: Unterseite steigt in x von 10 auf 30 mm (Neigung 0,5), 40 x 40 mm, 2 mm dick.
+        let p = |x: f64, y: f64, z: f64| [x, y, z];
+        let (a, b, c, d) = (p(30.0, 30.0, 10.0), p(70.0, 30.0, 30.0), p(70.0, 70.0, 30.0), p(30.0, 70.0, 10.0));
+        let up = |q: [f64; 3]| [q[0], q[1], q[2] + 2.0];
+        let (a2, b2, c2, d2) = (up(a), up(b), up(c), up(d));
+        let tris = [[a, d, c], [a, c, b], [a2, b2, c2], [a2, c2, d2], [a, b, a2], [b, b2, a2], [b, c, b2], [c, c2, b2], [c, d, c2], [d, d2, c2], [d, a, d2], [a, a2, d2]];
+        let vertices: Vec<f64> = tris.iter().flatten().flatten().copied().collect();
+        let indices: Vec<u32> = (0..(vertices.len() / 3) as u32).collect();
+        let world = World::new(vertices, indices);
+        let auto = Settings { style: "auto".into(), ..settings() };
+        let made = automatic(&world, &auto, None).supports;
+        let pillars: Vec<_> = made.iter().filter(|p| p.style.as_deref() == Some("pillar")).collect();
+        assert!(!pillars.is_empty() && pillars.len() <= 30, "statt 100 Pfeilern: {}", pillars.len());
+        assert!(pillars.iter().any(|p| p.size.is_some_and(|w| w >= 7.9)), "grosse Pfeiler auf der Schraege");
+        // Die Oberkante jedes Pfeilers liegt in der Mitte auf der Flaeche (z = 10 + 0,5 (x - 30)) minus dem Kontaktabstand.
+        for p in &pillars {
+            let plane = 10.0 + 0.5 * (p.x - 30.0);
+            assert!((p.surface_z - plane).abs() < 0.3, "{} {}", p.surface_z, plane);
+            assert!(p.top_z <= p.surface_z + 1e-6);
         }
     }
 
