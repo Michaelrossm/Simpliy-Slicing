@@ -105,6 +105,7 @@ try {
   const schwebend = Number(/(\d+) schwebende Stellen/.exec(status)?.[1] ?? 0);
   pruefe('Stützkontrolle ist gelaufen', /\d+ von \d+ Stützen erzeugt/.test(status), status.slice(-300));
   pruefe(`keine neuen Stützbahnen in der Luft (${schwebend}, bekannt ${bekannt})`, schwebend <= bekannt && (bekannt || !/in der Luft/.test(status)), /\d+ (Stützbahnen[^…]{0,120}|schwebende Stellen)/.exec(status)?.[0]);
+  console.log('INFO Luft-Stellen', /Stützbahnen hängen in der Luft:[^·]{0,260}/.exec(status)?.[0] || 'keine');
   // Verschmolzene Bahnen sind ein Befund, kein Nebengeräusch.
   const verschmolzen = Number(/(\d+) eigene Stützbahnen verschmelzen/.exec(status)?.[1] ?? 0);
   pruefe(`keine unbeabsichtigt verschmolzenen Bahnen (${verschmolzen})`, verschmolzen === 0, /\d+ eigene Stützbahnen verschmelzen[^…]{0,160}/.exec(status)?.[0]);

@@ -1062,13 +1062,13 @@ fn fan(ctx: &Context, tips: &mut [Tip], group: Vec<usize>, out: &mut Output) -> 
         if !ends.iter().all(|&end| ctx.clear(end, hub)) {
             continue;
         }
-        // Oben so schmal wie die Strahlen, sonst beginnt deren Wand ueber dem hohlen Stamm.
-        let taper = (ground + shape.base_height).max(hz - 3.0 * (trunk - body));
-        let stem = if taper < hz - 1e-3 {
-            vec![hub, [hx, hy, taper, trunk], [hx, hy, ground, trunk]]
-        } else {
-            vec![hub, [hx, hy, ground, body]]
-        };
+        // Breiter Stammkopf statt Spitze: die Strahlen treffen sich auf einem Kopf, der breiter ist als sie, und der Stamm
+        // verjuengt sich nur kurz (1,5 x Aufweitung) zum vollen Querschnitt. Verteilte Strahlenenden ergaben im Test
+        // schwebende Bahnen ueber dem hohlen Stamm und bleiben deshalb aus.
+        let spread = trunk - body;
+        let taper = (ground + shape.base_height).max(hz - 1.5 * spread);
+        let head = [hx, hy, hz, body + spread * 0.5];
+        let stem = if taper < hz - 1e-3 { vec![head, [hx, hy, taper, trunk], [hx, hy, ground, trunk]] } else { vec![hub, [hx, hy, ground, body]] };
         let base = if pad.is_some() { None } else { ctx.flare(&stem, &shape, f64::INFINITY) };
         let from = (out.branches.len(), out.feet.len());
         for &t in &group {
