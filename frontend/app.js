@@ -1666,7 +1666,7 @@ function renderFilamentDialog(){
 }
 function renderEngineDialog(){return renderEngine({state})}
 // ---- Hilfe: Ueber Simpliy, Lizenzen, Aktualisierungen, Slicing-Engine, Programmsymbol ----
-let legal=null,updateInfo=null,engineList=null,helpTab='about',busy='';
+let legal=null,updateInfo=null,engineList=null,helpTab='usage',busy='';
 function renderHelpDialog(){return renderHelp({state,legal,updateInfo,engineList,helpTab,busy,expertHtml:helpTab==='expert'?expertRules.render():''})}
 function applyBranding(){
   document.documentElement.style.setProperty('--brand-icon',`url("${state.ui.app_icon?`data:image/png;base64,${state.ui.app_icon}`:'assets/icon-64.png'}")`);

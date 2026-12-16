@@ -6,7 +6,7 @@ import {shell} from '../frontend/ui/dialog-shell.js';
 const base = {state: {ui: {}, engine_path: 'C:/x/PrusaSlicer.exe'}, legal: {version: '9.9', license: 'L', notices: 'N', inventory: 'I'}, updateInfo: null, engineList: null, busy: ''};
 
 test('Hilfe: jeder Reiter rendert und maskiert Eingaben', () => {
-  const tabs = {about: /Version 9\.9/, updates: /Nach Updates suchen/, engine: /PrusaSlicer\.exe/, licenses: /Wird geladen|<pre class="legal">/};
+  const tabs = {usage: /Tastenkürzel/, about: /Version 9\.9/, updates: /Nach Updates suchen/, engine: /PrusaSlicer\.exe/, licenses: /Wird geladen|<pre class="legal">/};
   for (const [helpTab, expected] of Object.entries(tabs)) {
     const html = renderHelp({...base, helpTab});
     assert.match(html, expected, helpTab);

@@ -152,7 +152,7 @@ export function createNavigationActions(env) {
 
   async function helpAction() {
     env.openModal('help');
-    env.helpTab = 'about';
+    env.helpTab = 'usage';
     env.render();
     if (!env.legal && window.__TAURI__)
       env

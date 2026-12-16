@@ -25,15 +25,23 @@ export function renderEngineBox({state,engineList,busy}){
 }
 
 export function renderHelp({state, legal, updateInfo, engineList, helpTab, busy, expertHtml = ''}){
-  const tabs=[['about','Über'],['updates','Updates'],['engine','Slicing-Engine'],['expert','Experte'],['licenses','Lizenzen']]
+  const tabs=[['usage','Bedienung'],['about','Über'],['updates','Updates'],['engine','Slicing-Engine'],['expert','Experte'],['licenses','Lizenzen']]
     .map(([id,l])=>`<button class="${helpTab===id?'active':''}" data-action="help-tab" data-tab="${id}">${l}</button>`).join('');
   let body='';
-  if(helpTab==='about'){
+  if(helpTab==='usage'){
+    const keys=[['Strg + S','Projekt speichern'],['Strg + Z / Strg + Y','Rückgängig / Wiederholen'],['Entf','Markierte Modelle oder Prozess löschen'],['Strg + A','Alles in der Liste markieren'],['Strg + C / Strg + V','Modell kopieren / einfügen'],['Strg + G','Modelle gruppieren (mit Umschalt: Gruppe lösen)'],['F2','Platte umbenennen'],['Esc','Dialog schließen, Werkzeug abbrechen']];
+    body=`<div class="help-text"><h3>In fünf Schritten zum G-Code</h3>
+      <ol><li>Drucker einrichten (Menü „Einrichtung“, nur beim ersten Mal).</li><li>Modell importieren oder STL-Datei ins Fenster ziehen.</li><li>Bei Überhängen: Werkzeug „Stützen“, Reiter „Automatisch“, „Stützen erzeugen“.</li><li>Schichthöhe, Material und Füllung im Prozess einstellen („Prozesseinstellungen bearbeiten“).</li><li>„Jetzt slicen“, Vorschau prüfen, „G-Code speichern“ oder „An Drucker senden“.</li></ol>
+      <h3>Stützen</h3><p>„Automatisch“ erzeugt Stützen mit einem Klick. „Manuell“ setzt, füllt und entfernt einzelne Stützen. Beides lässt sich mischen: Neu erzeugen behält die von Hand gesetzten Stützen. Alle weiteren Einstellungen stehen unter „Erweitert“.</p>
+      <h3>3D-Ansicht</h3><p>Linke Maustaste dreht, rechte verschiebt, Mausrad zoomt. Die Knöpfe „Oben“, „Vorne“ und „Einpassen“ setzen die Ansicht zurück.</p>
+      <h3>Tastenkürzel</h3><table class="engines"><tbody>${keys.map(([k,t])=>`<tr><td><b>${k}</b></td><td>${t}</td></tr>`).join('')}</tbody></table>
+      <h3>Probleme melden</h3><p>Nenne bitte die Version (Reiter „Über“), was du getan hast und die Meldung im roten Hinweis unten rechts.</p></div>`;
+  }else if(helpTab==='about'){
     body=`<div class="about"><img class="about-logo" src="${esc(state.ui.app_logo||'assets/logo.png')}" alt="Logo">
       <div><h3>Simpliy Slicing</h3><p>Version ${esc(legal?.version||'')}</p><p>© 2026 Michael Roßmann · Freie Software unter AGPL-3.0-or-later, ohne Gewährleistung</p>
       <p class="meta">Simpliy ist ein eigenständiges Programm und kein Fork von PrusaSlicer. Als externer Slicing-Kern startet es das unveränderte, separat installierte PrusaSlicer (AGPLv3, Prusa Research und Mitwirkende). Simpliy ist kein offizielles Prusa-Produkt.</p>
-      <div class="row wrap"><button data-action="choose-app-icon">Programmsymbol ändern…</button><button data-action="choose-app-logo">Logo ändern…</button><button data-action="reset-branding">Standard wiederherstellen</button></div>
-      <p class="meta">Eigenes Symbol: PNG oder ICO (quadratisch, bis 1 MB). Eigenes Logo: PNG/JPG/WebP bis 2 MB.</p></div></div>
+      <details><summary>Aussehen anpassen</summary><div class="row wrap"><button data-action="choose-app-icon">Programmsymbol ändern…</button><button data-action="choose-app-logo">Logo ändern…</button><button data-action="reset-branding">Standard wiederherstellen</button></div>
+      <p class="meta">Eigenes Symbol: PNG oder ICO (quadratisch, bis 1 MB). Eigenes Logo: PNG/JPG/WebP bis 2 MB.</p></details></div></div>
       <div class="help-text">
       <h3>Ablauf</h3><p>Modell importieren, im Prozess Drucker, Material und Schichthöhe wählen, „Jetzt slicen“.</p>
       <h3>Ansicht</h3><p>Linke Taste dreht, rechte verschiebt, Mausrad zoomt.</p>
