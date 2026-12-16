@@ -39,7 +39,7 @@ export const PAIRS_C = [
 ["Projekt wird geöffnet", "Opening project"],
 ["geöffnet: {} Modelle auf der aktuellen Platte", "opened: {} models on the current plate"],
 ["Projekt geöffnet: {}", "Project opened: {}"],
-["Alle Platten leeren? Der Arbeitsbereich wird vorher gesichert.", "Clear all plates? The workspace is backed up first."],
+["Alle Platten leeren? Modelle und Stützen werden entfernt, nicht gespeicherte Änderungen gehen verloren. Der Arbeitsbereich wird vorher gesichert.", "Clear all plates? Models and supports are removed and unsaved changes are lost. The workspace is backed up first."],
 ["Keine Schrift gewählt", "No font selected"],
 ["Netz wird geprüft", "Checking mesh"],
 ["Netzprüfung fertig", "Mesh check finished"],

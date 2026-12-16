@@ -339,7 +339,7 @@ export function renderSidebar({models, assignment = '', usage = new Map(), selec
   return `<aside class="sidebar ${collapsed ? 'collapsed' : ''}">
     <div class="left-group">
       <div class="left-title">Modelle</div>
-      <div class="left-items" data-keep-scroll="models">${modelRows || '<div class="mini-empty">Kein Modell geladen</div>'}</div>
+      <div class="left-items" data-keep-scroll="models">${modelRows || '<div class="mini-empty">Kein Modell geladen. STL-Datei hierher ziehen oder „Importieren“ wählen.</div>'}</div>
       <div class="button-row"><button data-action="model-upload">Importieren</button><button data-action="delete-model">Entfernen</button></div>
       <div class="button-row"><button data-action="model-order-up" title="Früher drucken (Reihenfolge beim sequentiellen Druck)">▲ Früher</button><button data-action="model-order-down" title="Später drucken (Reihenfolge beim sequentiellen Druck)">▼ Später</button></div>
       <button class="full" data-action="arrange-models">Zentrieren und anordnen</button>

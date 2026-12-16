@@ -193,7 +193,7 @@ export function createFeatures(env) {
 
   async function newProject() {
     if (projectLocked()) return;
-    if (state().models.length && !await env.confirm('Alle Platten leeren? Der Arbeitsbereich wird vorher gesichert.')) return;
+    if (state().models.length && !await env.confirm('Alle Platten leeren? Modelle und Stützen werden entfernt, nicht gespeicherte Änderungen gehen verloren. Der Arbeitsbereich wird vorher gesichert.')) return;
     if (projectLocked()) return;
     await replaceWorkspace(() => {
       const s = state();

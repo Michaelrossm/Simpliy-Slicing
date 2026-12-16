@@ -94,7 +94,7 @@ let state=null,catalog=[],catalogByKey=new Map();
 let saveTimer=null,lastSynced='',saveChain=Promise.resolve(),toastTimer=null;
 // Dialoge
 let modal='',modalReturn='',dialogSnapshot=null;
-let settingEditTarget='smart',activeSettingTab='Extruder',settingsPage={},settingSearch='',highlightKey='';
+let settingEditTarget='smart',activeSettingTab='Schicht',settingsPage={},settingSearch='',highlightKey='';
 let netMessage=null,printerFilter='',materialFilter='',printerMaterialFilter='',printerMaterialSort='type',materialMaker='';
 
 // Auto-Konfigurationen: Liste der Optionen je Kategorie und die zugewiesenen Einstellungen.

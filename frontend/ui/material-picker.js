@@ -17,7 +17,7 @@ export function renderMaterialPicker({items, selected, query, maker, loading = f
   for (const m of shown) (groups.get(m.manufacturer) || groups.set(m.manufacturer, []).get(m.manufacturer)).push(m);
   const rows = [...groups].sort(([a], [b]) => byMaker(a, b)).map(([name, list]) => `<h5 class="meta">${esc(name)} (${list.length})</h5><div class="check-grid">`
     + list.map(m => `<label class="check"><input type="checkbox" ${names.check}="${esc(m.id)}" ${selected.has(m.id) ? 'checked' : ''}> ${esc(m.name.replace(/^CR-3D\+\s*/, ''))}`
-      + `${m.type ? ` <span class="meta">${esc(m.type)}</span>` : ''}${m.own ? ' <span class="tag ok">eigenes</span>' : ''}</label>`).join('') + '</div>').join('');
+      + `${m.type && !m.name.toLowerCase().includes(String(m.type).toLowerCase()) ? ` <span class="meta">${esc(m.type)}</span>` : ''}${m.own ? ' <span class="tag ok">eigenes</span>' : ''}</label>`).join('') + '</div>').join('');
   const chips = [['', 'Alle Hersteller'], ...makers.map(m => [m, m])].map(([v, l]) => `<button class="${maker === v ? 'primary' : ''}" data-action="${names.maker}" data-maker="${esc(v)}">${esc(l)}</button>`).join('');
   return `<h4>Materialien <span class="meta">${selected.size} gewählt · ${items.length} verfügbar${loading ? ' · Prusa-Profile werden geladen …' : ''}</span></h4>
     <div class="row wrap maker-chips">${chips}</div>

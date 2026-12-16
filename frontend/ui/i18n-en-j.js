@@ -356,4 +356,5 @@ export const PAIRS_J = [
 ["Breite neuer Stützen", "Width of new supports"],
 ["Nur die automatischen entfernen", "Remove only the automatic ones"],
 ["Winkel und Breite aus dem Prozess", "Angle and width from the process"],
+["Kein Modell geladen. STL-Datei hierher ziehen oder „Importieren“ wählen.", "No model loaded. Drag an STL file here or choose “Import”."],
 ];
