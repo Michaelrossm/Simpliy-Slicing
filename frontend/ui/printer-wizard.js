@@ -66,7 +66,7 @@ export function renderWizard(model) {
       ? `${field('x', 'Durchmesser', a.x, {type: 'number', unit: 'mm', attrs: 'min="1" step="any"'})}${field('z', 'Höhe (Z)', a.z, {type: 'number', unit: 'mm', attrs: 'min="1" step="any"'})}`
       : `${field('x', 'Breite (X)', a.x, {type: 'number', unit: 'mm', attrs: 'min="1" step="any"'})}${field('y', 'Tiefe (Y)', a.y, {type: 'number', unit: 'mm', attrs: 'min="1" step="any"'})}${field('z', 'Höhe (Z)', a.z, {type: 'number', unit: 'mm', attrs: 'min="1" step="any"'})}`;
     const ratio = round ? 1 : Number(a.x) > 0 && Number(a.y) > 0 ? Number(a.x) / Number(a.y) : 1;
-    body = `<p>Form und Größe des Druckbereichs. Zu finden im Datenblatt oder in der Firmware (Marlin: X_BED_SIZE, Y_BED_SIZE, Z_MAX_POS; Delta: DELTA_PRINTABLE_RADIUS).</p>
+    body = `<p>Form und Größe des Druckbereichs. Die Werte stehen im Datenblatt oder in der Anleitung deines Druckers.</p>
       <div class="form-grid">${select('bedKind', 'Bettform', [['rect', 'Rechteckig'], ['round', 'Rund (Delta)']], a.bedKind)}${size}</div>
       ${round ? `<label class="check"><input type="checkbox" data-wiz="originCenter" ${a.originCenter !== false ? 'checked' : ''}> Nullpunkt in der Mitte des Betts (bei Delta-Druckern üblich)</label>` : ''}
       <div class="wizard-bed" aria-hidden="true"><div style="aspect-ratio:${ratio};max-width:220px;max-height:180px;${round ? 'border-radius:50%' : ''}"></div></div>`;
@@ -93,10 +93,10 @@ export function renderWizard(model) {
     body = `<p>Das wird angelegt:</p><table class="wizard-summary">
       <tr><th>Name</th><td>${esc(a.name)}</td></tr><tr><th>Firmware</th><td>${esc(fw?.label || '')}</td></tr>
       <tr><th>Bauraum</th><td>${a.bedKind === 'round' ? `rund, Ø ${esc(a.x)} × ${esc(a.z)} mm${a.originCenter !== false ? ', Nullpunkt in der Mitte' : ''}` : `${esc(a.x)} × ${esc(a.y)} × ${esc(a.z)} mm`}</td></tr><tr><th>Düse</th><td>${esc(a.nozzle)} mm, ${esc(a.tools)} Werkzeug${Number(a.tools) > 1 ? 'e' : ''}</td></tr>
-      ${Object.keys(a.params || {}).length ? `<tr><th>Hersteller-Werte</th><td>${Object.keys(a.params).length} Maschinenwerte aus dem Originalprofil (${esc(a.source)})</td></tr>` : ''}
+      ${Object.keys(a.params || {}).length ? `<tr><th>Hersteller-Werte</th><td>${Object.keys(a.params).length} Druckerwerte aus dem Herstellerprofil (${esc(a.source)})</td></tr>` : ''}
       ${(a.compat?.disabled || []).length ? `<tr><th>Abgeschaltet</th><td>${esc(a.compat.disabled.join(', '))}: von Simpliy nicht unterstützt, im Skript deaktiviert (ein Dateiname kann sie nicht einschalten)</td></tr>` : ''}
-      <tr><th>Herstellerskripte</th><td>${Object.values(a.scripts || {}).some(Boolean) ? `${Object.values(a.scripts).filter(Boolean).length} Skripte (Start, Ende, Schicht …) in die Schreibweise der Prusa-Engine übertragen` : 'keine'}</td></tr>
-      ${Object.keys(a.process || {}).length ? `<tr><th>Rückzug/Hub</th><td>${Object.keys(a.process).length} Vorgaben des Herstellers werden auf den aktiven Prozess gelegt</td></tr>` : ''}
+      <tr><th>Herstellerskripte</th><td>${Object.values(a.scripts || {}).some(Boolean) ? `${Object.values(a.scripts).filter(Boolean).length} Skripte (Start, Ende, Schicht …) übernommen` : 'keine'}</td></tr>
+      ${Object.keys(a.process || {}).length ? `<tr><th>Rückzug/Hub</th><td>${Object.keys(a.process).length} Empfehlungen des Herstellers werden im aktiven Prozess gesetzt</td></tr>` : ''}
       <tr><th>Materialien</th><td>${(a.materials || []).length ? `${a.materials.length} freigegeben` : 'keine'}</td></tr>
       <tr><th>Verbindung</th><td>${a.connect ? esc(a.address) : 'später'}</td></tr></table>
       ${a.compat?.level === 'eingeschraenkt' ? `<div class="note-banner" role="alert"><b>Nur eingeschränkt übernommen:</b><ul>${(a.compat.notes || []).concat(a.catalogNotes || []).map(n => `<li>${esc(n)}</li>`).join('')}</ul>

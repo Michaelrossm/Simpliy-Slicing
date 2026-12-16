@@ -167,7 +167,7 @@ export const PAIRS_A = [
 ["Es ist kein Material hinterlegt; Slicen ist möglich, die Temperaturen bitte vor dem Druck prüfen.", "No material is stored; slicing is possible, please check the temperatures before printing."],
 ["Drucker „{}“ ist angelegt und aktiv.{}", "Printer “{}” is created and active.{}"],
 ["Bitte zuerst die Adresse eintragen.", "Please enter the address first."],
-["Willkommen: Drucker einrichten", "Welcome: set up printer"],
+["Willkommen bei Simpliy Slicing", "Welcome to Simpliy Slicing"],
 ["Geführte Einrichtung in wenigen Schritten", "Guided setup in a few steps"],
 ["Drucken ab Z-Höhe", "Print from Z height"],
 ["Hör auf, in Z-Höhe zu drucken", "Stop printing at Z height"],

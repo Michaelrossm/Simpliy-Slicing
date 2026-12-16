@@ -231,7 +231,7 @@ export function createWizardActions(env) {
     return true;
   }
 
-  const render = () => env.shell(model.first ? 'Willkommen: Drucker einrichten' : 'Neuer Drucker', 'Geführte Einrichtung in wenigen Schritten', renderWizard({...model, materialItems: materialItems(), checks: selectedOwn().map(m => ({id: m.id, ...temperatureCheck(m)})), standard: defaultMaterial(), engine: env.engineView?.(), printerCount: env.state.printers.filter(p => p.id !== 'demo-printer').length}), wizardFoot(model), false);
+  const render = () => env.shell(model.first ? 'Willkommen bei Simpliy Slicing' : 'Neuer Drucker', 'Geführte Einrichtung in wenigen Schritten', renderWizard({...model, materialItems: materialItems(), checks: selectedOwn().map(m => ({id: m.id, ...temperatureCheck(m)})), standard: defaultMaterial(), engine: env.engineView?.(), printerCount: env.state.printers.filter(p => p.id !== 'demo-printer').length}), wizardFoot(model), false);
 
   return {actions, change, start, render, model};
 }

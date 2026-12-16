@@ -205,7 +205,7 @@ test('Originalwerte werden übernommen, aber nur in Felder des Druckerkastens', 
   const fewer = printerFromAnswers({...a, tools: 2}, deps());
   assert.equal(fewer.settings.extruder_offset, undefined, 'bei geänderter Werkzeuganzahl passt der Versatz nicht mehr');
   assert.ok(fewer.settings.machine_max_acceleration_x, 'übrige Maschinenwerte bleiben');
-  assert.match(renderWizard({step: 5, answers: a, first: false, error: '', test: null, catalog: CATALOG, query: '', maker: ''}), /Maschinenwerte aus dem Originalprofil/);
+  assert.match(renderWizard({step: 5, answers: a, first: false, error: '', test: null, catalog: CATALOG, query: '', maker: ''}), /Druckerwerte aus dem Herstellerprofil/);
 });
 
 test('Herstellerskripte, Rückzug und Eignung werden mit dem Drucker übernommen', () => {

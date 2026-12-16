@@ -828,3 +828,6 @@ button.pd-errors:hover { background: #e53935; }
 .support-tool { display: flex; align-items: center; justify-content: center; min-height: 34px; width: 100%; font-size: 12px; }
 .support-tool.active { background: #31465c; box-shadow: inset 0 0 0 1px #62a6e8; }
 .primary-action { min-height: 38px; margin: 8px 0 4px; font-weight: 600; background: #2f6fb0; }
+
+/* Startseite des Assistenten: kompakter Dialog statt riesiger leerer Fläche */
+.dialog:has(.wizard-hub) { width: min(760px, 94vw); height: auto; max-height: 90vh; }
