@@ -2993,7 +2993,7 @@ async function boot(){
     if(window.__TAURI__)await supports.load();
     lastSynced=JSON.stringify(state);
     if (movedManufacturerMaterials) { update(); notify(`${movedManufacturerMaterials} Herstellerprofile wurden nach Sicherung den Druckern zugeordnet.`); }
-    if(!activeProcess())state.processes.push({id:id('proc'),name:'Modell',role:'model',profile_id:state.active_profile_id,selections:{},overrides:{},enabled:true});
+    if(!activeProcess())state.processes.push({id:id('proc'),name:'Standardprozess',role:'model',profile_id:state.active_profile_id,selections:{},overrides:{},enabled:true});
     state.active_process_id=activeProcess().id;
     state.ui??={};
     state.ui.tool??='select';

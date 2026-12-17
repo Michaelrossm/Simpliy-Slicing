@@ -140,7 +140,7 @@
         "processes": [
           {
             "id": "model",
-            "name": "Modell",
+            "name": "Standardprozess",
             "assignments": {},
             "manual_overrides": {}
           },
@@ -197,7 +197,7 @@
   "processes": [
     {
       "id": "model",
-      "name": "Modell",
+      "name": "Standardprozess",
       "role": "model",
       "profile_id": "example-prusa-mk3s",
       "selections": {},
