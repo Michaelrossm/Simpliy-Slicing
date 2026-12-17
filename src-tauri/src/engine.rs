@@ -381,6 +381,13 @@ Zonen-Protokoll:
             crate::engine_compat::adapt(&mut adapted.config);
             return self.slice(&adapted, output);
         }
+        let mut adapted = job.clone();
+        let dropped = crate::engine_compat::drop_newer(&mut adapted.config, &effective);
+        if !dropped.is_empty() {
+            let mut sliced = self.slice(&adapted, output)?;
+            sliced.notes.push(format!("Diese Einstellungen gibt es erst ab PrusaSlicer 3.0.0-beta1 und wurden nicht angewendet: {}", dropped.join(", ")));
+            return Ok(sliced);
+        }
         let lost = lost_values(&job.config, &effective, &job.applied);
         if !lost.is_empty() {
             return Err(format!("Die Engine hat diese Werte nicht übernommen: {}", lost.join(", ")));

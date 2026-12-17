@@ -221,6 +221,9 @@ export const LAYOUT = {
         wipe_tower_cone_angle Winkel Stützkegel
         wipe_tower_bridging Max. Brückenlänge
         wipe_tower_no_sparse_layers Keine spärlichen Schichten`),
+      group('Spülmaterial nutzen', `
+        wipe_into_infill In die Füllung spülen
+        wipe_into_objects In dieses Objekt spülen`),
       group('Spülen', `
         wipe_tower_extra_spacing Linienabstand
         wipe_tower_extra_flow Zusätzlicher Fluss
@@ -254,7 +257,9 @@ export const LAYOUT = {
         solid_infill_below_area Massiv unter Fläche von`),
       group('Brücken', `
         bridge_angle Brückenwinkel
-        bridge_flow_ratio Brückenfluss`)),
+        bridge_flow_ratio Brückenfluss
+        thick_internal_bridges Dicke innere Brücken
+        internal_bridge_flow_ratio Fluss innere Brücken`)),
   ]},
 
   'Stützen': {list: 'Stützen Bereiche', pages: [
@@ -639,6 +644,7 @@ export const LAYOUT = {
       take('Multimaterial', 'Werkzeugzuordnung', 'Werkzeug je Druckbereich'),
       take('Multimaterial', 'Werkzeugzuordnung', 'Materialgrenzen'),
       take('Multimaterial', 'Reinigungsturm', 'Form', 'Reinigungsturm'),
+      take('Multimaterial', 'Reinigungsturm', 'Spülmaterial nutzen'),
       take('Multimaterial', 'Reinigungsturm', 'Spülen', 'Reinigungsturm: Spülen'),
       take('Multimaterial', 'Nachtropfen', 'Nachtropfschutz')]}]},
     'Filamentwechsel': tab('Filamentwechsel',

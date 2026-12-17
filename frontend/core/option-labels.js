@@ -36,6 +36,10 @@ export const OWN_TIPS = {
   bed_custom_texture: 'Bilddatei für die Darstellung des Betts; ändert den Druck nicht.',
   over_support_interface_speed: 'Höchstgeschwindigkeit für Bauteilbahnen direkt über dem Stützkontakt.',
   over_support_interface_acceleration: 'Höchstbeschleunigung für Bauteilbahnen direkt über dem Stützkontakt.',
+  thick_internal_bridges: 'Druckt Brücken im Inneren des Bauteils (erste geschlossene Schicht über der Füllung) als dickere, runde Bahnen. Trägt besser über lockerer Füllung, braucht etwas mehr Material. Ab PrusaSlicer 3.0.0-beta1.',
+  internal_bridge_flow_ratio: 'Materialmenge für Brücken im Inneren. 0 = Standard der Engine. 1,2 = 20 % mehr. Werte unter 1 wirken nur bei dicken inneren Brücken. Ab PrusaSlicer 3.0.0-beta1.',
+  wipe_into_infill: 'Nutzt das Material, das beim Farb- oder Materialwechsel gespült werden muss, für die Füllung. Spart Filament und macht den Reinigungsturm kleiner. Bei dünnen oder hellen Wänden kann die Mischfarbe durchscheinen. Nur bei Mehrfarbdruck mit Reinigungsturm. Ab PrusaSlicer 3.0.0-beta1.',
+  wipe_into_objects: 'Druckt das Spülmaterial in dieses Objekt, es bekommt dadurch zufällige Farben. Nur für Teile, deren Farbe egal ist: am besten einen eigenen Prozess anlegen und nur diesem Modell zuweisen. Nur bei Mehrfarbdruck mit Reinigungsturm. Ab PrusaSlicer 3.0.0-beta1.',
 };
 ['Brücke, keine Auflage', '25 % Auflage', '50 % Auflage', '75 % Auflage'].forEach((share, i) => {
   OWN_TIPS[`overhang_speed_${i}`] = `Geschwindigkeit für Überhangbahnen mit ${share} auf der Schicht darunter.`;

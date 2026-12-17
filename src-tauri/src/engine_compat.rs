@@ -25,6 +25,29 @@ pub fn needed(sent: &Value, echoed: &Value) -> bool {
     })
 }
 
+/// Einstellungen, die es erst seit 3.0.0-beta1 gibt.
+const NEWER: [&str; 4] = ["thick_internal_bridges", "internal_bridge_flow_ratio", "wipe_into_infill", "wipe_into_objects"];
+
+/// Entfernt Einstellungen, die die Engine in ihrem Rückecho nicht kennt, und nennt sie.
+pub fn drop_newer(config: &mut Value, echoed: &Value) -> Vec<&'static str> {
+    let mut dropped = Vec::new();
+    for key in NEWER {
+        if echoed["configuration"]["print_settings"].get(key).is_some() {
+            continue;
+        }
+        let mut found = false;
+        for section in SECTIONS {
+            if let Some(values) = config["configuration"].get_mut(section).and_then(Value::as_object_mut) {
+                found |= values.remove(key).is_some();
+            }
+        }
+        if found {
+            dropped.push(key);
+        }
+    }
+    dropped
+}
+
 fn numbers(value: &Value) -> Vec<f64> {
     match value {
         Value::Array(list) => list.iter().flat_map(numbers).collect(),
@@ -61,7 +84,7 @@ pub fn adapt(config: &mut Value) {
     let speed = smallest("max_print_speed", config);
     let flow = smallest("max_volumetric_speed", config);
     for section in SECTIONS {
-        let Some(values) = config["configuration"][section].as_object_mut() else { continue };
+        let Some(values) = config["configuration"].get_mut(section).and_then(Value::as_object_mut) else { continue };
         for (key, _) in LIMITS {
             values.remove(key);
         }
@@ -120,6 +143,17 @@ mod tests {
         assert!(!needed(&sent, &sent));
         assert!(needed(&sent, &config(json!({}), json!({}))));
         assert!(!needed(&config(json!({}), json!({})), &config(json!({}), json!({}))));
+    }
+
+    #[test]
+    fn newer_keys_are_dropped_only_for_older_engines() {
+        let sent = config(json!({"wipe_into_infill": true, "infill_speed": 80}), json!({}));
+        let mut new = sent.clone();
+        assert!(drop_newer(&mut new, &sent).is_empty());
+        assert_eq!(new, sent);
+        let mut old = sent.clone();
+        assert_eq!(drop_newer(&mut old, &config(json!({}), json!({}))), ["wipe_into_infill"]);
+        assert_eq!(old, config(json!({"infill_speed": 80}), json!({})));
     }
 
     #[test]
