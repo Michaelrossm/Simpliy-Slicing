@@ -700,3 +700,17 @@ for (const [tab, {pages}] of Object.entries(LAYOUT)) {
     }
   });
 }
+
+let engineExtras = [];
+/** Einstellungen, die erst die installierte Engine kennt (core/engine-schema.js), als eigene Gruppe unter „Fortgeschritten“ führen. */
+export function setEngineExtras(specs) {
+  const page = LAYOUT['Fortgeschritten'].pages[0];
+  for (const key of engineExtras) PLACE.delete(key);
+  page.groups = page.groups.filter(g => !g.engineExtras);
+  const rows = specs.filter(s => !PLACE.has(s.key)).map(s => ({key: s.key, label: s.label}));
+  engineExtras = rows.map(r => r.key);
+  if (!rows.length) return;
+  const title = 'Neu in deiner Engine';
+  page.groups.push({title, engineExtras: true, rows});
+  for (const r of rows) PLACE.set(r.key, {label: r.label, tab: 'Fortgeschritten', page: page.name, pageIndex: 0, group: title});
+}

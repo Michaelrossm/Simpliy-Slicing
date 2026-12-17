@@ -113,7 +113,9 @@ Testinstanz: `APPDATA`, `LOCALAPPDATA`, `WEBVIEW2_USER_DATA_FOLDER` auf einen Te
 
 ## Prusa-Engine-Version
 
-`engine::VERSION` ist nur die zuletzt geprüfte Referenz (derzeit 3.0.0-alpha15). Jede 3.x-Engine, die die benötigten Kommandozeilen-Optionen hat (`engine::probe`), wird akzeptiert. `actions/engine-update.js` holt beim Start (höchstens alle 12 h, abschaltbar im Engine-Dialog) die neueste 3.x-Version über `engine_auto_update` (Rust `updates::auto_update_engine`), prüft sie und schaltet um; die alte Version bleibt installiert. Neue Prusa-Optionen einer neuen Version erscheinen unter „Freie Parameter“, bis sie in `engine-catalog.json` und `settings-layout.js` eingetragen sind (Vergleich: `PrusaSlicer.exe --help-fff` beider Versionen).
+`engine::VERSION` ist nur die zuletzt geprüfte Referenz (derzeit 3.0.0-beta1). Jede 3.x-Engine, die die benötigten Kommandozeilen-Optionen hat (`engine::probe`), wird akzeptiert. `actions/engine-update.js` holt beim Start (höchstens alle 12 h, abschaltbar im Engine-Dialog) die neueste 3.x-Version über `engine_auto_update` (Rust `updates::auto_update_engine`), prüft sie und schaltet um; die alte Version bleibt installiert. Neue Prusa-Optionen einer neuen Version erscheinen unter „Freie Parameter“, bis sie in `engine-catalog.json` und `settings-layout.js` eingetragen sind (Vergleich: `PrusaSlicer.exe --help-fff` beider Versionen).
+
+Neue FDM-Einstellungen einer Engine erkennt Simpliy selbst: `engine_schema` liest `--export-config-schema`, `core/engine-schema.js` zeigt unbekannte Schalter, Zahlen und Auswahlen unter Fortgeschritten › „Neu in deiner Engine“. Wird eine Einstellung später fest in Katalog und Layout aufgenommen, verschwindet sie dort von allein.
 
 ## Eigene Stützen: Einstellungen
 

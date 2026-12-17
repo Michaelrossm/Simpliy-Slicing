@@ -3,7 +3,8 @@ import {visibleProcesses} from './core/process-utils.js';
 import {Viewport, ROLE_COLOURS as PREVIEW_ROLE_COLOURS} from './ui/viewport.js';
 import {readPacket, readMesh} from './core/native.js';
 import {readPreview} from './core/preview-data.js';
-import {PLACE} from './core/settings-layout.js';
+import {PLACE,setEngineExtras} from './core/settings-layout.js';
+import {newSpecs} from './core/engine-schema.js';
 import {applyEngineTexts} from './core/option-labels.js';
 import {getLanguagePreference, getLanguage, setLanguagePreference, translateDOM, watchTranslations} from './ui/i18n.js';
 import {createSerialPanel} from './ui/serial-panel.js'; // --simpliy-usb-monitor-alpha2
@@ -1692,9 +1693,9 @@ async function helpAction(action,el){
       const v=el.dataset.version,tested=el.dataset.tested==='1';
       if(!tested&&!await confirmRemove(`PrusaSlicer ${v} ist mit Simpliy NICHT geprüft.\n\nEs können Probleme auftreten: abweichende Einstellungen, Fehler beim Slicen, falscher G-Code oder Abstürze. Bitte jeden G-Code vor dem Druck in der Vorschau prüfen.\n\nTrotzdem installieren und verwenden?`))return true;
       busy='engine';render();pollDownload();
-      try{const path=await invoke('install_engine',{version:v,url:el.dataset.url,confirmed:!tested});state.engine_path=path;baseKey='';prusaPrinters=[];prusaProfiles=[];update();notify(`PrusaSlicer ${v} installiert und aktiv.`);engineList=await invoke('engine_releases').catch(()=>engineList)}
+      try{const path=await invoke('install_engine',{version:v,url:el.dataset.url,confirmed:!tested});state.engine_path=path;baseKey='';prusaPrinters=[];prusaProfiles=[];syncEngineSchema();update();notify(`PrusaSlicer ${v} installiert und aktiv.`);engineList=await invoke('engine_releases').catch(()=>engineList)}
       catch(e){notify(String(e),true)}busy='';render();return true}
-    case'use-engine':state.engine_path=el.dataset.path;baseKey='';prusaPrinters=[];prusaProfiles=[];update();notify('Slicing-Engine gewechselt.');return true;
+    case'use-engine':state.engine_path=el.dataset.path;baseKey='';prusaPrinters=[];prusaProfiles=[];syncEngineSchema();update();notify('Slicing-Engine gewechselt.');return true;
     case'choose-app-icon':pickFile('.png,.ico',async f=>{if(f.size>1048576)return notify('Symbol größer als 1 MB.',true);state.ui.app_icon=await fileBase64(f);applyBranding();update()});return true;
     case'choose-app-logo':pickFile('.png,.jpg,.jpeg,.webp',async f=>{if(f.size>2097152)return notify('Logo größer als 2 MB.',true);state.ui.app_logo=`data:${f.type||'image/png'};base64,${await fileBase64(f)}`;update()});return true;
     case'reset-branding':delete state.ui.app_icon;delete state.ui.app_logo;applyBranding();if(window.__TAURI__)invoke('set_app_icon',{pngBase64:''}).catch(()=>{});update();return true;
@@ -2938,7 +2939,7 @@ document.addEventListener('change', event=>{
   setThemePreference(event.target.value);
 }, true);
 // Anwendungsweite Sprache; bewusst NICHT im Arbeitsbereich oder Projekt gespeichert.
-let rawLanguageCatalog=null;
+let rawLanguageCatalog=null,schemaPath=null,engineSchema=null;
 async function refreshLanguageCatalog() {
   if (!rawLanguageCatalog) return;
   const lang=getLanguage();
@@ -2948,7 +2949,24 @@ async function refreshLanguageCatalog() {
   catalog=applyEngineTexts(original,texts,lang)
     .map(c=>({...c,label:lang==='de'?(PLACE.get(c.key)?.label||c.label):c.label}));
   for(const spec of [...P.AUTO_WIDTH_SPECS,...P.COASTING_SPECS])if(!catalog.some(c=>c.key===spec.key))catalog.push({...spec,tab:'Extruder',group:'',options:[]});
+  applyEngineSchema();
+}
+function applyEngineSchema(){
+  catalog=catalog.filter(c=>!c.fromSchema);
+  const extra=newSpecs(engineSchema,catalog).map(c=>({...c,fromSchema:true}));
+  catalog.push(...extra);setEngineExtras(extra);
   catalogByKey=new Map(catalog.map(c=>[c.key,c]));
+}
+/** Schema der aktiven Engine laden, sobald sich die Engine ändert. */
+function syncEngineSchema(){
+  if(!window.__TAURI__||!rawLanguageCatalog)return;
+  const path=state.engine_path||'';
+  if(path===schemaPath)return;
+  schemaPath=path;
+  (path?invoke('engine_schema',{enginePath:path}):Promise.resolve(null)).catch(error=>{console.error('Engine-Schema:',error);return null}).then(schema=>{
+    if(path!==schemaPath)return;
+    engineSchema=schema;applyEngineSchema();render();
+  });
 }
 document.addEventListener('change',async event=>{
   if (event.target?.id!=='simpliy-language') return;
@@ -2987,6 +3005,7 @@ async function boot(){
       const found=await fetch('/api/engine').then(r=>r.json()).catch(()=>({}));
       if(found.detected?.length)state.engine_path=found.detected[0];
     }
+    syncEngineSchema();
     bindViewport();
     applyBranding();
     if(window.__TAURI__&&!legal)invoke('legal_texts').then(x=>{legal=x}).catch(()=>{});

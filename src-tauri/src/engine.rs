@@ -242,6 +242,17 @@ impl Engine {
         Ok(config)
     }
 
+    /// Beschreibung aller Einstellungen, die diese Engine kennt.
+    pub fn config_schema(&self) -> Result<Value, String> {
+        let scratch = Scratch::new()?;
+        let saved = scratch.file("schema.json");
+        // Eigener leerer Datenordner: die Engine stürzt ab, wenn parallele Aufrufe denselben Ordner einrichten, und braucht hier keine Profile.
+        let data = scratch.file("data");
+        fs::create_dir(&data).map_err(|e| e.to_string())?;
+        let result = hidden_engine(&self.exe).arg("--no-single-instance").arg("--datadir").arg(&data).arg("--export-config-schema").arg(&saved).output().map_err(|e| e.to_string())?;
+        read_json(&saved).map_err(|_| explain(&String::from_utf8_lossy(&result.stderr)))
+    }
+
     /// Netz eines Modells. Andere Formate als STL wandelt die Engine um.
     pub fn load_mesh(&self, path: &str) -> Result<Mesh, String> {
         let source = Path::new(path);

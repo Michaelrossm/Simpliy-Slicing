@@ -226,7 +226,7 @@ if (auswahl.has('engine')) {
 // ---------------------------------------------------------------- EXE-Tests mit der echten Engine
 const E2E = [
   ['prozessauswahl', []], ['tooltips', []], ['vorschau-usb', []], ['bambu-drucker', []], ['expert-regeln', []], ['duese-linienbreite', []], ['duese-regeln', []],
-  ['gcode-oeffnen', []], ['gcode-editor', []], ['coasting', []], ['beta-einstellungen', []], ['dimension', []], ['zonen-mehrere-modelle', []],
+  ['gcode-oeffnen', []], ['gcode-editor', []], ['coasting', []], ['beta-einstellungen', []], ['engine-schema', []], ['dimension', []], ['zonen-mehrere-modelle', []],
   ['prozess-kollision', ['--szenario', 'hoch']], ['prozess-kollision', ['--szenario', 'eng']], ['prozess-kollision', ['--szenario', 'zone']],
   ['druckreihenfolge', ['--ui', '--reihe', 'AB']], ['druckreihenfolge', ['--reihe', 'BA']],
   ['kollision-bahnen', ['--szenario', 'ok']], ['kollision-bahnen', ['--szenario', 'brim']], ['kollision-bahnen', ['--szenario', 'xy']],
