@@ -14,7 +14,7 @@ use std::{
 
 /// Zuletzt mit Simpliy geprueft. Neuere 3.x-Versionen nimmt Simpliy automatisch, wenn sie die benoetigten
 /// Kommandozeilen-Funktionen haben (`probe`); aeltere Versionen und 2.x bleiben ausgeschlossen.
-pub const VERSION: &str = "3.0.0-alpha15";
+pub const VERSION: &str = "3.0.0-beta1";
 /// Kommandozeilen-Optionen, ohne die Simpliys Slicing-Ablauf nicht funktioniert.
 const REQUIRED_FLAGS: [&str; 6] = ["--load", "--save", "--output", "--export-gcode", "--dont-arrange", "--no-ensure-on-bed"];
 
@@ -237,7 +237,9 @@ impl Engine {
             command.arg(flag).arg(value);
         }
         let result = command.arg("--save").arg(&saved).output().map_err(|e| e.to_string())?;
-        read_json(&saved).map_err(|_| explain(&String::from_utf8_lossy(&result.stderr)))
+        let mut config = read_json(&saved).map_err(|_| explain(&String::from_utf8_lossy(&result.stderr)))?;
+        crate::engine_compat::complete(&mut config);
+        Ok(config)
     }
 
     /// Netz eines Modells. Andere Formate als STL wandelt die Engine um.
@@ -374,6 +376,11 @@ Zonen-Protokoll:
         fs::write(&sent, serde_json::to_vec(&job.config).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         let check = self.command().arg("--load").arg(&sent).arg("--save").arg(&echoed).output().map_err(|e| e.to_string())?;
         let effective = read_json(&echoed).map_err(|_| explain(&String::from_utf8_lossy(&check.stderr)))?;
+        if crate::engine_compat::needed(&job.config, &effective) {
+            let mut adapted = job.clone();
+            crate::engine_compat::adapt(&mut adapted.config);
+            return self.slice(&adapted, output);
+        }
         let lost = lost_values(&job.config, &effective, &job.applied);
         if !lost.is_empty() {
             return Err(format!("Die Engine hat diese Werte nicht übernommen: {}", lost.join(", ")));

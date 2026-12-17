@@ -9,6 +9,7 @@ mod contact_roles;
 mod endcheck;
 mod gcode_motion;
 mod engine;
+mod engine_compat;
 mod flash;
 mod gcode;
 mod instance;

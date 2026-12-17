@@ -8,7 +8,7 @@
 | Rust (stable, MSVC) | rustc 1.95.0, cargo 1.95.0 |
 | Visual Studio Build Tools, Arbeitslast „Desktopentwicklung mit C++“ | vorhanden, Version nicht festgehalten |
 | Microsoft Edge WebView2 Runtime | zum Starten |
-| PrusaSlicer 3.0 (separat, unverändert) | 3.0.0-alpha15, zum Slicen und für Engine-/GUI-Tests |
+| PrusaSlicer 3.0 (separat, unverändert) | 3.0.0-beta1, zum Slicen und für Engine-/GUI-Tests |
 
 Andere Versionen können funktionieren, sind aber nicht geprüft.
 

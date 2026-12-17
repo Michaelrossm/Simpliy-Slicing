@@ -35,6 +35,7 @@ async function drucker(page, id, groesse) {
   const bestaetigung = page.locator('[data-wiz=ackLimited]');
   if (await bestaetigung.count()) { await bestaetigung.check(); await warte(200); }
   await page.locator('[data-action=wizard-finish]').click();
+  await page.locator('[data-action=wizard-finish]').waitFor({state: 'detached', timeout: 60000}); // Anlegen kann länger dauern
   await warte(1500);
 }
 
@@ -63,6 +64,7 @@ try {
   await page.locator('[data-action=wizard-start]').click().catch(() => {});
   await warte(500);
   const hub = page.locator('[data-action=wizard-view][data-view=wizard]').first();
+  await hub.or(page.locator('[data-live=wizard-filter]')).first().waitFor({timeout: 30000}).catch(() => {});
   if (await hub.count()) { await hub.click(); await warte(300); }
   await drucker(page, 'bambu-p2s-04-preview', '0.4');
   w = workspace();

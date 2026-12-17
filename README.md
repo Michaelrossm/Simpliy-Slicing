@@ -63,7 +63,7 @@ G-Code wird nach der Vorbereitung ausdrücklich gespeichert oder an einen entspr
 ## Download und Start
 
 1. Unter [Releases](../../releases) das ZIP für Windows herunterladen und vollständig entpacken.
-2. **Microsoft Edge WebView2 Runtime** und eine kompatible PrusaSlicer-Version installieren. Für den Entwicklungsstand geprüft ist die Engine **3.0.0-alpha15** (veröffentlichte Alpha 1: alpha14); PrusaSlicer ist nicht im Paket enthalten und kann vom [offiziellen Projekt](https://github.com/prusa3d/PrusaSlicer/releases) bezogen werden.
+2. **Microsoft Edge WebView2 Runtime** und eine kompatible PrusaSlicer-Version installieren. Für den Entwicklungsstand geprüft ist die Engine **3.0.0-beta1** (alpha15 läuft weiterhin; veröffentlichte Alpha 1: alpha14); PrusaSlicer ist nicht im Paket enthalten und kann vom [offiziellen Projekt](https://github.com/prusa3d/PrusaSlicer/releases) bezogen werden.
 3. `simpliy-slicing.exe` starten. Falls erforderlich, den Pfad zur installierten Engine im Programm auswählen.
 4. Drucker- und Materialprofil prüfen, Modell importieren, Stützen einstellen und slicen.
 5. Schichten, Kontaktstellen und Druckparameter prüfen; danach G-Code speichern oder hochladen.

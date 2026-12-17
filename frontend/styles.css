@@ -431,6 +431,7 @@ input[type=color] { width: 52px; padding: 1px; }
 
 .toast {
   position: fixed;
+  pointer-events: none;
   z-index: 60;
   right: 52px;
   bottom: 32px;

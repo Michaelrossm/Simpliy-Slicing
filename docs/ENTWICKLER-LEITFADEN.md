@@ -8,7 +8,7 @@ Kurzüberblick für Entwickler. Stand: 0.0.2-alpha.1. Ergänzt `ARCHITEKTUR.md` 
 |---|---|---|
 | Oberfläche | `frontend/` (`core/`, `ui/`, `actions/`, `app.js`), `styles.css` | ES-Module ohne Build-Schritt. Die Slicing-Pipeline liegt in Rust, JS ist Oberfläche und Datenmodell. |
 | Kern | `src-tauri/src/*.rs` | Tauri-Befehle (`lib.rs`), Engine-Aufruf (`engine.rs`), G-Code (`gcode.rs`, `fans.rs`, `temps.rs`, `zones/`), Stützen (`supports/`), Netzwerk, Seriell. |
-| Engine | PrusaSlicer 3.0 (extern, geprüft: 3.0.0-alpha15) | Nur per CLI, nie verändert. Immer mit `--datadir`. |
+| Engine | PrusaSlicer 3.0 (extern, geprüft: 3.0.0-beta1) | Nur per CLI, nie verändert. Immer mit `--datadir`. |
 
 ## Frontend-Schichten (nach dem Vorbild von PrusaSlicer: `libslic3r` ohne Oberfläche, `slic3r/GUI` mit Oberfläche)
 

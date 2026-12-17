@@ -81,7 +81,7 @@ try {
 
   // 5. Test gegen Druckerprofile und Markierungstest
   await page.locator('[data-action=expert-test]').click();
-  await page.waitForFunction(() => /Profile geprüft/.test(document.body.innerText), null, {timeout: 20000});
+  await page.waitForFunction(() => /Test: \d+ Profile geprüft/.test(document.body.innerText), null, {timeout: 120000});
   const test = await meldung();
   pruefe('Regeltest: Katalogprofile geprüft, keine Probleme', /Test: \d+ Profile geprüft, keine Probleme/.test(test), test.match(/Test: [^\n]*/)?.[0]);
   const eingabe = page.locator('input[data-expert-marker]');
@@ -102,6 +102,8 @@ try {
     ['unbekannter Abschnitt', r => { r.skript = 'node x.js'; return r; }, /Unbekannter Abschnitt/],
     ['Verweiszyklus', r => { r.variables.a = {kind: 'alias', of: 'b'}; r.variables.b = {kind: 'alias', of: 'a'}; return r; }, /zyklus/],
   ];
+  // Erst warten, bis die zuvor übernommenen Regeln im Arbeitsbereich gespeichert sind (sonst schlägt die erste Prüfung zufällig fehl).
+  for (let i = 0; i < 60 && workspace().vendor_rules?.defaults?.chamber_temperatures !== 40; i++) await warte(500);
   for (const [name, aendere, muster] of fehler) {
     const r = JSON.parse(gut); r.substitutions ??= {};
     await setzeEditor(JSON.stringify(aendere(r), null, 2));
