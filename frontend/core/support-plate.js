@@ -14,7 +14,7 @@ export function quickSupports({models, meshes, bed}) {
     const mesh = meshes.get(model.path);
     if (!stored || !mesh || model.enabled === false) continue;
     const box = placement(model, mesh, bed);
-    if (stored.signature !== supportSignature(model, mesh, box)) continue;
+    if (!sameSupportPlace(stored.signature, supportSignature(model, mesh, box))) continue;
     const spacing = Number(stored.settings?.spacing) || 3;
     for (const p of [...(stored.automatic || []), ...(stored.manual || [])]) {
       if (!(p.topZ > p.bottomZ)) continue;
@@ -36,6 +36,21 @@ const isCut = model => (model.volumes || []).some(volume => volume.cut);
 export function supportSignature(model, mesh, box) {
   return JSON.stringify([model.path, mesh.signature ?? null, box.rows, box.offset,
     (model.volumes || []).filter(v => v.cut).map(v => [v.cut, v.position, v.size])]);
+}
+
+/**
+ * Gleiche Lage wie beim Erzeugen. Ein anderer Pfad mit gleichem Inhalts-Hash ist dasselbe Netz
+ * (Projekt öffnen legt Modelle als Kopie ab); wie `aligned` in src-tauri/src/supports/input.rs.
+ */
+export function sameSupportPlace(stored, now) {
+  if (stored === now) return true;
+  try {
+    const [oldPath, oldHash, ...oldRest] = JSON.parse(stored);
+    const [nowPath, nowHash, ...nowRest] = JSON.parse(now);
+    return oldPath !== nowPath && oldHash != null && oldHash === nowHash && JSON.stringify(oldRest) === JSON.stringify(nowRest);
+  } catch {
+    return false;
+  }
 }
 
 /**

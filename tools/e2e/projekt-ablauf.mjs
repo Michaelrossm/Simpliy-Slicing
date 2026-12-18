@@ -1,5 +1,5 @@
 // Echte EXE und Engine: Ablauf eines neuen Benutzers mit Projekt speichern, Neustart und Wiederöffnen.
-// Modell verschieben/skalieren/drehen und eine Einstellung ändern (über die Oberfläche), slicen, G-Code speichern, Projekt speichern, beenden,
+// Modell verschieben/skalieren/drehen, Stützen erzeugen und eine Einstellung ändern (über die Oberfläche), slicen, G-Code speichern, Projekt speichern, beenden,
 // neu starten (leere Platte), Projekt öffnen, Zustand vergleichen, erneut slicen.
 // Die echten Windows-Dateidialoge werden per Tastatur bedient (Fenster über seinen Titel aktiviert; ohne Treffer wird nichts gesendet).
 // Aufruf: node tools/e2e/projekt-ablauf.mjs [--exe <Pfad>]   (Engine über SIMPLIY_TEST_ENGINE)
@@ -110,11 +110,21 @@ try {
     await page.locator(`[data-action=select-tool][data-tool=${werkzeug}]`).first().click(); await warte(700);
     const f = page.locator(`[data-transform=${name}][data-axis="${achse}"]`).first(); await f.fill(String(wert)); await f.press('Tab'); await warte(1200);
   };
-  await setze('move', 'position', 0, 95);
   await setze('scale', 'scale', 0, 120);
   await setze('rotate', 'rotation', 2, 30);
+  { const f = page.locator('[data-transform=rotation][data-axis="0"]').first(); await f.fill('45'); await f.press('Tab'); await warte(1200); }
+  await setze('move', 'position', 0, 95); // nach dem Drehen: die Lage bezieht sich auf die gedrehte Hülle
+  // Stützen erzeugen: Sie müssen nach dem Öffnen des Projekts (Modell liegt dort als Kopie unter neuem Pfad) gültig bleiben.
+  await page.locator('[data-action=select-tool][data-tool=supports]').first().click();
+  await page.waitForSelector('[data-action=support-generate]:not([disabled])', {timeout: 60000});
+  await page.locator('[data-action=support-generate]').click();
+  await page.waitForFunction(() => /Stützen\s*[1-9]\d* \(\d+ manuell\)/.test(document.body.innerText), null, {timeout: 300000}).catch(() => {});
+  await warte(2000);
+  const stuetzen = async () => { const m = /Stützen\s*(\d+) \((\d+) manuell\)/.exec(await page.locator('body').innerText()); return m ? [Number(m[1]), Number(m[2])] : null; };
+  const stVorher = await stuetzen();
+  pruefe('Stützen erzeugt', stVorher && stVorher[0] > 0, JSON.stringify(stVorher));
   const vorher = modellZustand(lies());
-  pruefe('Verschieben, Skalieren, Drehen wirken', vorher && Math.abs(vorher.position[0] - 95) < 0.6 && vorher.scale.some(s => Math.abs(s - 120) < 0.6) && Math.abs((vorher.rotation || [0, 0, 0])[2] - 30) < 0.6, JSON.stringify(vorher));
+  pruefe('Verschieben, Skalieren, Drehen wirken', vorher && Math.abs(vorher.position[0] - 95) < 0.6 && vorher.scale.some(s => Math.abs(s - 120) < 0.6) && Math.abs((vorher.rotation || [0, 0, 0])[2] - 30) < 0.6 && Math.abs((vorher.rotation || [0, 0, 0])[0] - 45) < 0.6, JSON.stringify(vorher));
   // Einstellung ändern: Perimeter 3
   await page.locator('[data-action=open-process]').first().click(); await warte(900);
   await page.locator('[data-live=search]').first().fill('perimeters'); await warte(500);
@@ -148,6 +158,12 @@ try {
   for (let i = 0; i < 3; i++) if (await page.locator('.app-dialog [data-action=dlg-ok]').count()) { protokoll(`App-Dialog bestätigt: ${await page.locator('.app-dialog').first().innerText()}`); await page.locator('.app-dialog [data-action=dlg-ok]').click(); await warte(1500); }
   await warte(3000);
   await diagnose(page, 'nach Projekt öffnen');
+  await page.locator('[data-action=pick-model]').first().click(); await warte(500);
+  if (!(await page.locator('.dock-panel.open [data-action=support-generate]').count())) { await page.locator('[data-action=select-tool][data-tool=supports]').first().click(); await warte(1500); }
+  await warte(2000);
+  const stNachher = await stuetzen();
+  const veraltet = /Modell verändert: Die Stützen/.test(await page.locator('body').innerText());
+  pruefe('Projekt geöffnet: Stützen gleich und gültig (nicht „Modell verändert“)', JSON.stringify(stNachher) === JSON.stringify(stVorher) && !veraltet, `${JSON.stringify(stVorher)} / ${JSON.stringify(stNachher)}, veraltet ${veraltet}`);
   const nachher = lies();
   const n = modellZustand(nachher);
   pruefe('Projekt geöffnet: Modellposition, Größe, Drehung und Prozess gleich', n && JSON.stringify(n) === JSON.stringify(vorher), `${JSON.stringify(vorher)} / ${JSON.stringify(n)}`);

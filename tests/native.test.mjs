@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readPacket, readMesh, latest} from '../frontend/core/native.js';
 import {PaintMesh} from '../frontend/core/paint-core.js';
 import {meshGeometry} from '../frontend/ui/surface-shading.js';
-import {supportSignature} from '../frontend/core/support-plate.js';
+import {supportSignature, sameSupportPlace} from '../frontend/core/support-plate.js';
 import {createSupportClient} from '../frontend/core/support-client.js';
 
 test('packets from Rust are read without a detour through text', () => {
@@ -44,6 +44,14 @@ test('only the newest question gets an answer', async () => {
 test('the saved signature format does not change', () => {
   const text = supportSignature({path: 'x'}, {signature: 5}, {rows: [[1, 0, 0]], offset: [1, 2, 0]});
   assert.equal(text, '["x",5,[[1,0,0]],[1,2,0],[]]');
+});
+
+test('a copied model file with the same content keeps its supports visible', () => {
+  const sig = (path, hash, x = 1) => supportSignature({path}, {signature: hash}, {rows: [[1, 0, 0]], offset: [x, 2, 0]});
+  assert.ok(sameSupportPlace(sig('alt.stl', 5), sig('projekt/model-0.stl', 5)));
+  assert.ok(!sameSupportPlace(sig('alt.stl', 5), sig('projekt/model-0.stl', 6)));
+  assert.ok(!sameSupportPlace(sig('alt.stl', null), sig('projekt/model-0.stl', null)));
+  assert.ok(!sameSupportPlace(sig('alt.stl', 5), sig('projekt/model-0.stl', 5, 9)));
 });
 
 test('edits follow each other, a changed model rejects the answer', async () => {

@@ -7,7 +7,7 @@ use super::{
     test_support::{box_mesh, boxes},
     types::{Settings, Support},
 };
-use serde_json::json;
+use serde_json::{json, Value};
 
 const BED: Bed = Bed { min_x: 0.0, max_x: 100.0, min_y: 0.0, max_y: 100.0 };
 
@@ -187,6 +187,29 @@ fn moving_keeps_supports_and_rotating_marks_them_stale() {
     let mesh = std::sync::Arc::new(crate::mesh::Mesh { vertices: Vec::new(), triangles: Vec::new() });
     assert!(!Item::new(input(110.0, 1.0), mesh.clone(), BED).unwrap().stale);
     assert!(Item::new(input(100.0, 2.0), mesh, BED).unwrap().stale);
+}
+
+#[test]
+fn other_path_with_same_mesh_keeps_supports() {
+    // Projekt öffnen legt das Modell als Kopie unter neuem Pfad ab; Inhalts-Hash bleibt gleich.
+    let signature = |path: &str, hash: Value| json!([path, hash, [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [100, 80, 0], []]).to_string();
+    let input = |stored_path: &str, now_path: &str, hash: Value| ModelInput {
+        id: "m".into(),
+        path: now_path.into(),
+        signature: signature(now_path, hash.clone()),
+        rows: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        offset: [100.0, 80.0, 0.0],
+        cut: false,
+        parts: Vec::new(),
+        stored: json!({"schema": 1, "signature": signature(stored_path, hash), "automatic": [], "manual": [contact("tree", 10.0)]}),
+        resolved: Default::default(),
+        range_heights: Vec::new(),
+        range_spans: Vec::new(),
+    };
+    let mesh = || std::sync::Arc::new(crate::mesh::Mesh { vertices: Vec::new(), triangles: Vec::new() });
+    assert!(!Item::new(input("alt.stl", "projekt/model-0.stl", json!(42)), mesh(), BED).unwrap().stale);
+    // Ohne Inhalts-Hash bleibt ein anderer Pfad ein anderes Modell.
+    assert!(Item::new(input("alt.stl", "projekt/model-0.stl", Value::Null), mesh(), BED).unwrap().stale);
 }
 
 #[test]

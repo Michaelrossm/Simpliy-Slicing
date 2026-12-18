@@ -92,7 +92,9 @@ pub fn aligned(input: &ModelInput) -> Data {
     let (Some(old), Some(now)) = (parse(&data.signature), parse(&input.signature)) else { return data };
     let at = |list: &Value, i: usize| list[3][i].as_f64();
     let same = |i: usize| numbers_equal(&old[i], &now[i]);
-    if at(&old, 2) != at(&now, 2) || ![0, 1, 2, 4].into_iter().all(same) {
+    // Anderer Pfad mit gleichem Inhalts-Hash ist dasselbe Netz (z. B. Modellkopie beim Projekt öffnen).
+    let same_file = same(0) || (!old[1].is_null() && same(1));
+    if at(&old, 2) != at(&now, 2) || !same_file || ![1, 2, 4].into_iter().all(same) {
         return data;
     }
     let (Some(x0), Some(y0), Some(x1), Some(y1)) = (at(&old, 0), at(&old, 1), at(&now, 0), at(&now, 1)) else { return data };
