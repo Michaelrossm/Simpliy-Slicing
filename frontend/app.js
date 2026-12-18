@@ -1239,8 +1239,8 @@ function render(){
   </select>
 </label>
 <div class="sep"></div><span class="toolbar-group" role="group" aria-label="Drucker"><button data-action="open-calibration" title="Flow- und PA-Test drucken und auswerten (RepRapFirmware, Marlin, Klipper)">Kalibrierung</button><button data-action="serial-open" title="USB/COM: Monitor und einfache Steuerung (Referenzfahrt, Verfahren, Temperaturen)">USB-Steuerung</button><button data-action="flash-open" title="Firmware (.hex oder .bin) auf ein Board aufspielen">Firmware</button></span><div class="sep"></div><button data-action="plugins-open" title="Einstellungen → Erweiterungen">Erweiterungen</button>
-      <label class="simpliy-language-select" title="Sprache / Language" style="display:inline-flex;align-items:center;gap:5px;font-size:12px">🌐
-  <select id="simpliy-language" aria-label="Sprache / Language" style="max-width:145px">
+      <label class="simpliy-language-select" title="Sprache / Language" style="display:inline-flex;flex:none;align-items:center;gap:5px;font-size:12px">🌐
+  <select id="simpliy-language" aria-label="Sprache / Language" style="min-width:112px;max-width:145px">
     <option value="auto" ${getLanguagePreference()==='auto'?'selected':''}>Automatisch</option>
     <option value="de" ${getLanguagePreference()==='de'?'selected':''}>Deutsch</option>
     <option value="en" ${getLanguagePreference()==='en'?'selected':''}>English</option>
