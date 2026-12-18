@@ -339,7 +339,7 @@ input[type=color] { width: 52px; padding: 1px; }
 .s-group { display: inline-block; width: 100%; margin-bottom: 6px; break-inside: avoid; }
 .s-group h4 { margin: 0 0 2px; font-weight: 400; }
 .s-box { padding: 3px 5px; border: 1px solid var(--line); }
-.s-row { display: grid; grid-template-columns: 5px minmax(0, 1fr) 154px 14px; align-items: center; gap: 5px; min-height: 24px; }
+.s-row { display: grid; grid-template-columns: 5px minmax(0, 1fr) 176px 14px; align-items: center; gap: 5px; min-height: 24px; }
 .s-row > label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .s-row.found { background: #24496a; }
 .s-row.invalid :is(input, select, textarea), .setpoints .invalid input { border-color: var(--bad); }
