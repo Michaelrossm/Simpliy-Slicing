@@ -1015,7 +1015,7 @@ function supportContext(model){
     model,settings:supports.settings(model),schema:supports.schema(),mode:supportMode,tabs:supportTabs,
     automatic:stored?.automatic||[],manual:stored?.manual||[],count:supportCount(model),
     ready:meshes.has(model.path)&&model.enabled!==false,
-    stale:!!view?.stale,fallback:view?.fallback||0,substituted:view?.substituted||0,skipped:view?.skipped||0,
+    stale:!!view?.stale,cut:(model.volumes||[]).some(v=>v.cut),fallback:view?.fallback||0,substituted:view?.substituted||0,skipped:view?.skipped||0,
   };
 }
 function supportSource({allowCut=false}={}){

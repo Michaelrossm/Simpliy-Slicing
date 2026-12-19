@@ -159,7 +159,8 @@ export function renderSupportPanel(s) {
 
   return switcher + `<section class="d-group"><div class="d-box">${view === 'auto' ? autoView : manualView}</div></section>` + fine
     + (hint ? `<p class="d-note mode-hint">${hint}</p>` : '')
-    + (s.stale ? '<p class="d-note bad">Modell verändert: Die Stützen werden beim Slicen automatisch angepasst.</p>' : '')
+    // Geschnittene Modelle kann Rust nicht nachziehen (supports/edit.rs, refreshed): dann keine falsche Zusage.
+    + (s.stale ? `<p class="d-note bad">${s.cut ? 'Nach dem Schneiden passen die Stützen nicht mehr. Bitte „Alle Stützen entfernen“ oder den Schnitt zurücknehmen.' : 'Modell verändert: Die Stützen werden beim Slicen automatisch angepasst.'}</p>` : '')
     + box('Übersicht', `${summary}<div class="d-info"><span>Stützen</span><b>${s.count} (${s.manual?.length || 0} manuell)</b></div>
         ${s.substituted ? info('Als Einzelstütze', s.substituted) : ''}
         ${s.fallback ? info('Als Pfeiler (kein freier Weg)', s.fallback) : ''}

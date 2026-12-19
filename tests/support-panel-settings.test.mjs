@@ -77,3 +77,12 @@ test('Stützen-Panel: bei „Gemischt“ lassen sich einzelne Formen sperren', (
   const single = base('body'); single.settings.style = 'pillar';
   assert.doesNotMatch(renderSupportPanel(single), /allowTree/);
 });
+
+test('Stützen-Panel: nach dem Schneiden kein Versprechen „beim Slicen angepasst“', () => {
+  const moved = base('body'); moved.count = 3; moved.stale = true;
+  assert.match(renderSupportPanel(moved), /beim Slicen automatisch angepasst/);
+  const cut = base('body'); cut.count = 3; cut.stale = true; cut.cut = true;
+  const html = renderSupportPanel(cut);
+  assert.doesNotMatch(html, /beim Slicen automatisch angepasst/);
+  assert.match(html, /Nach dem Schneiden passen die Stützen nicht mehr/);
+});
