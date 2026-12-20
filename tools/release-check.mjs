@@ -21,7 +21,7 @@ export function vertraeglich(ausdruck) {
 }
 
 /** Verzeichnisse und Dateien, die nicht zum veröffentlichten Quellstand gehören. */
-const AUSSEN = /^(Testprotokolle|Sicherungen|videos|target-dev|test-prusa-data|profiles|\.simpliy-patch-backups|node_modules)\/|^src-tauri\/(target[^/]*|gen\/schemas)\/|^(ENTWICKLUNGSSTAND|FUNKTIONSVERGLEICH_S3D)\.md$|^docs\/SSC-ANALYSE\.md$|^legal\/rust-deps\.txt$|\.(log|tmp|bak|dmp|exe|msi)$|(^|\/)\.env$/;
+const AUSSEN = /^(Testprotokolle|Sicherungen|videos|target-dev|test-prusa-data|profiles|\.simpliy-patch-backups|node_modules)\/|^src-tauri\/(target[^/]*|gen\/schemas)\/|^(ENTWICKLUNGSSTAND|FUNKTIONSVERGLEICH_S3D|CLAUDE|AGENTS|CODEX)\.md$|^docs\/PROMPTS\.md$|^(test-cube\.(stl|gcode)|support-check\.gcode|profile-check\.gcode|profiles-query\.json|printer-query\.json)$|^docs\/SSC-ANALYSE\.md$|^legal\/rust-deps\.txt$|\.(log|tmp|bak|dmp|exe|msi)$|(^|\/)\.env$/;
 
 export function quelldateien() {
   return run('git', ['-c', 'core.quotepath=false', 'ls-files', '--cached', '--others', '--exclude-standard', '-z']).split('\0')

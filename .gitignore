@@ -24,3 +24,15 @@ src-tauri/gen/schemas/
 *.exe
 *.msi
 .env
+
+# Arbeitsanweisungen für KI-Agenten und lose Prüfdateien: nur lokal
+/CLAUDE.md
+/AGENTS.md
+/CODEX.md
+/docs/PROMPTS.md
+/.claude/
+/test-cube.*
+/support-check.gcode
+/profile-check.gcode
+/profiles-query.json
+/printer-query.json
