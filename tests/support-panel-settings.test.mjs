@@ -64,6 +64,8 @@ test('Stützen-Panel: Automatisch und Manuell getrennt, Erweitert ist eingeklapp
   const m = renderSupportPanel(manual);
   assert.doesNotMatch(m, /data-action="support-generate"/);
   for (const mode of ['add', 'fill', 'move', 'lock', 'remove', 'wipe', 'removearea']) assert.match(m, new RegExp(`data-mode="${mode}"`), mode);
+  // Form der neuen Stütze ist auch im manuellen Modus wählbar.
+  for (const style of ['pillar', 'tree']) assert.match(m, new RegExp(`data-action="support-style" data-style="${style}"`), style);
   manual.tabs.fold = 'open';
   for (const mode of ['edit', 'editarea', 'take']) assert.match(renderSupportPanel(manual), new RegExp(`data-mode="${mode}"`), mode);
 });

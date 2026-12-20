@@ -3,7 +3,7 @@
 //! `engine::VERSION` ist die zuletzt geprueft Version; neuere 3.x-Versionen werden bei Bedarf automatisch installiert
 //! und vor der Benutzung auf die benoetigten Funktionen geprueft (`engine::probe`).
 use serde_json::{json, Value};
-use std::{fs, io::Read, path::PathBuf};
+use std::{fs, io::Read, path::{Path, PathBuf}};
 
 /// GitHub-Repository von Simpliy ("besitzer/name"). Leer, solange noch nichts veroeffentlicht ist.
 pub const APP_REPO: &str = "";
@@ -300,6 +300,31 @@ pub fn newest_installed_engine() -> Option<PathBuf> {
     found.into_iter().next().map(|(_, p)| p)
 }
 
+/// Ordner einer installierten Engine in Simpliys eigenem Engine-Ordner; nur gültige Versionsnamen.
+fn engine_folder(root: &Path, version: &str) -> Result<PathBuf, String> {
+    if version.is_empty() || !version.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c)) || version.starts_with('.') {
+        return Err("Version ungültig.".into());
+    }
+    Ok(root.join(version))
+}
+
+/// Installierte Engine löschen. Nur in Simpliys eigenem Ordner, nie die aktive Engine.
+pub fn remove_engine(version: &str, active: &str) -> Result<(), String> {
+    remove_engine_in(&engines_dir()?, version, active)
+}
+
+fn remove_engine_in(root: &Path, version: &str, active: &str) -> Result<(), String> {
+    let folder = engine_folder(root, version)?;
+    if !folder.is_dir() {
+        return Err(format!("PrusaSlicer {version} ist nicht in Simpliys Engine-Ordner installiert."));
+    }
+    let norm = |p: &Path| p.to_string_lossy().replace('\\', "/").to_lowercase();
+    if !active.is_empty() && norm(Path::new(active)).starts_with(&format!("{}/", norm(&folder))) {
+        return Err("Die aktive Engine kann nicht gelöscht werden. Bitte zuerst eine andere Version verwenden.".into());
+    }
+    fs::remove_dir_all(&folder).map_err(|e| format!("Löschen fehlgeschlagen: {e}"))
+}
+
 /// Engine herunterladen und nach engines/<Version> entpacken (Windows: ZIP; Linux: ZIP oder AppImage). Nicht gepruefte Versionen nur mit `confirmed`.
 pub fn install_engine(version: &str, url: &str, confirmed: bool, progress: &dyn Fn(u64, u64)) -> Result<String, String> {
     if !version.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c)) || version.is_empty() {
@@ -418,6 +443,24 @@ pub fn allow_engine(version: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn removing_an_engine_keeps_the_active_one_and_stays_in_its_folder() {
+        let root = std::env::temp_dir().join(format!("simpliy-engine-remove-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for v in ["3.0.0-alpha14", "3.0.0-beta1"] {
+            std::fs::create_dir_all(root.join(v)).unwrap();
+            std::fs::write(root.join(v).join("PrusaSlicer.exe"), b"x").unwrap();
+        }
+        let active = root.join("3.0.0-beta1").join("PrusaSlicer.exe").to_string_lossy().into_owned();
+        assert!(super::remove_engine_in(&root, "3.0.0-beta1", &active).unwrap_err().contains("aktive"));
+        assert!(super::remove_engine_in(&root, "..", &active).is_err());
+        assert!(super::remove_engine_in(&root, "../x", &active).is_err());
+        assert!(super::remove_engine_in(&root, "3.0.0-alpha9", &active).is_err());
+        super::remove_engine_in(&root, "3.0.0-alpha14", &active).unwrap();
+        assert!(!root.join("3.0.0-alpha14").exists() && root.join("3.0.0-beta1").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     use super::*;
 
     #[test]

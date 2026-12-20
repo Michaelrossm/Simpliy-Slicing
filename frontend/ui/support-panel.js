@@ -134,7 +134,9 @@ export function renderSupportPanel(s) {
     + `<button class="support-action full primary-action" data-action="support-generate" ${off}><span>Stützen erzeugen</span></button>`
     + `<button class="full" data-action="support-clear-all" ${s.count ? '' : 'disabled'}>Alle Stützen entfernen</button>`;
   // Manuell: Werkzeuge zum Setzen, Entfernen und Verschieben; die Einstellungen der neuen Stütze stehen direkt darunter.
-  const manualView = `<div class="support-group"><h5>Hinzufügen</h5><div class="stack two">${['add', 'fill'].map(tool).join('')}</div></div>`
+  // Die Form gilt auch für von Hand gesetzte Stützen, deshalb steht die Auswahl in beiden Ansichten.
+  const manualView = `<div class="support-group"><h5>Form der neuen Stütze</h5><div class="style-grid">${styles}</div></div>`
+    + `<div class="support-group"><h5>Hinzufügen</h5><div class="stack two">${['add', 'fill'].map(tool).join('')}</div></div>`
     + `<div class="support-group"><h5>Entfernen</h5><div class="stack two">${['remove', 'wipe', 'removearea'].map(tool).join('')}</div></div>`
     + `<div class="support-group"><h5>Ändern</h5><div class="stack two">${['move', 'lock'].map(tool).join('')}</div></div>`
     + check('Winkel und Breite aus dem Prozess', 'useProcess')

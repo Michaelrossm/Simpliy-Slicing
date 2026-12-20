@@ -12,14 +12,15 @@ export function renderEngineBox({state,engineList,busy}){
       return `<tr class="${r.tested?'tested':''}"><td><b>${esc(r.version)}</b>${r.tested?' <span class="tag ok">geprüft</span>':' <span class="tag warn">nicht geprüft</span>'}</td>
         <td>${esc(String(r.published||'').slice(0,10))}</td><td>${r.flatpak?"Flatpak":fmtMB(r.size)}</td>
         <td>${active?'<b>aktiv</b>':r.installed?`<button data-action="use-engine" data-path="${esc(r.path)}">Verwenden</button>`:''}</td>
-        <td><button data-action="install-engine" data-version="${esc(r.version)}" data-url="${esc(r.url)}" data-tested="${r.tested?1:0}" ${busy?'disabled':''}>${r.installed?'Neu installieren':'Installieren'}</button></td></tr>`}).join('');
+        <td><button data-action="install-engine" data-version="${esc(r.version)}" data-url="${esc(r.url)}" data-tested="${r.tested?1:0}" ${busy?'disabled':''}>${r.installed?'Neu installieren':'Installieren'}</button></td>
+        <td>${r.installed&&!active&&!r.flatpak?`<button data-action="remove-engine" data-version="${esc(r.version)}" title="Diese Version aus Simpliys Engine-Ordner löschen" ${busy?'disabled':''}>Löschen</button>`:''}</td></tr>`}).join('');
     return `<div class="form-field"><label>Pfad zur Prusa-Engine (PrusaSlicer.exe unter Windows, prusa-slicer oder .AppImage unter Linux)</label><input data-field="engine-path" value="${esc(state.engine_path||'')}" placeholder="noch keine Engine gewählt" autocomplete="off"></div>
       <p>Zuletzt geprüft: <b>PrusaSlicer ${esc(l?.tested||'3.0.0-beta1')}</b>. Neuere 3.x-Versionen bietet Simpliy nach einer Rückfrage an. Ist eine Version neuer als die geprüfte, warnt Simpliy vor möglichen Problemen; die bisherige Version bleibt installiert.</p>
       <div class="row"><label class="check"><input type="checkbox" data-field="engine-auto-update" ${state.ui.engine_auto_update===false?'':'checked'}> Beim Start nach neuer Prusa-Engine suchen (installiert wird nur nach Rückfrage)</label><button data-action="engine-check-now" ${busy?'disabled':''}>Jetzt nach neuer Version suchen</button></div>
       <div class="row"><button data-action="list-engines" ${busy?'disabled':''}>Versionen von GitHub laden</button></div>
       ${l?.error?`<p class="bad">${esc(l.error)}</p>`:''}
       ${l?.note&&!rows?`<p class="warn">${esc(l.note)}</p>`:''}
-      ${rows?`<table class="engines"><thead><tr><th>Version</th><th>Veröffentlicht</th><th>Größe</th><th></th><th></th></tr></thead><tbody>${rows}</tbody></table>`:''}
+      ${rows?`<table class="engines"><thead><tr><th>Version</th><th>Veröffentlicht</th><th>Größe</th><th></th><th></th><th></th></tr></thead><tbody>${rows}</tbody></table>`:''}
       ${busy==='engine'?`<p id="download-state">Download läuft…</p>`:''}
       <p class="meta">Installiert wird nur in Simpliys eigenen Ordner (Windows: %LOCALAPPDATA%\\SimpliySlicing\\engines, Linux: ~/.local/share/SimpliySlicing/engines). Bestehende PrusaSlicer-Installationen und Prusa-Einstellungen bleiben unberührt. Quelle: github.com/prusa3d/PrusaSlicer (AGPLv3).</p>`;
 }

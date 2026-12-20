@@ -379,4 +379,12 @@ export const PAIRS_J = [
 ["Dialog schließen, Werkzeug abbrechen", "Close dialog, cancel tool"],
 ["Probleme melden", "Report problems"],
 ["Nenne bitte die Version (Reiter „Über“), was du getan hast und die Meldung im roten Hinweis unten rechts.", "Please state the version (tab “About”), what you did and the message in the red notice at the bottom right."],
+["Form der neuen Stütze", "Shape of new support"],
+["Löschen", "Delete"],
+["Diese Version aus Simpliys Engine-Ordner löschen", "Delete this version from Simpliy's engine folder"],
+["PrusaSlicer {} aus Simpliys Engine-Ordner löschen?\n\nDie Version lässt sich später wieder installieren.", "Delete PrusaSlicer {} from Simpliy's engine folder?\n\nThe version can be installed again later."],
+["PrusaSlicer {} gelöscht.", "PrusaSlicer {} deleted."],
+["PrusaSlicer {} ist nicht in Simpliys Engine-Ordner installiert.", "PrusaSlicer {} is not installed in Simpliy's engine folder."],
+["Die aktive Engine kann nicht gelöscht werden. Bitte zuerst eine andere Version verwenden.", "The active engine cannot be deleted. Please use another version first."],
+["Löschen fehlgeschlagen: {}", "Delete failed: {}"],
 ];

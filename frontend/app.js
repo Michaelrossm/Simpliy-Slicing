@@ -1695,6 +1695,12 @@ async function helpAction(action,el){
       busy='engine';render();pollDownload();
       try{const path=await invoke('install_engine',{version:v,url:el.dataset.url,confirmed:!tested});state.engine_path=path;baseKey='';prusaPrinters=[];prusaProfiles=[];syncEngineSchema();update();notify(`PrusaSlicer ${v} installiert und aktiv.`);engineList=await invoke('engine_releases').catch(()=>engineList)}
       catch(e){notify(String(e),true)}busy='';render();return true}
+    case'remove-engine':{
+      const v=el.dataset.version;
+      if(!await confirmRemove(`PrusaSlicer ${v} aus Simpliys Engine-Ordner löschen?\n\nDie Version lässt sich später wieder installieren.`))return true;
+      busy='list';render();
+      try{await invoke('remove_engine',{version:v,active:state.engine_path||''});notify(`PrusaSlicer ${v} gelöscht.`);engineList=await invoke('engine_releases').catch(()=>engineList)}
+      catch(e){notify(String(e),true)}busy='';render();return true}
     case'use-engine':state.engine_path=el.dataset.path;baseKey='';prusaPrinters=[];prusaProfiles=[];syncEngineSchema();update();notify('Slicing-Engine gewechselt.');return true;
     case'choose-app-icon':pickFile('.png,.ico',async f=>{if(f.size>1048576)return notify('Symbol größer als 1 MB.',true);state.ui.app_icon=await fileBase64(f);applyBranding();update()});return true;
     case'choose-app-logo':pickFile('.png,.jpg,.jpeg,.webp',async f=>{if(f.size>2097152)return notify('Logo größer als 2 MB.',true);state.ui.app_logo=`data:${f.type||'image/png'};base64,${await fileBase64(f)}`;update()});return true;
