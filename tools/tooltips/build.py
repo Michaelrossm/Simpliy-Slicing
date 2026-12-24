@@ -4,9 +4,9 @@ P=pathlib.Path(__file__).parent
 help_rows=[x.split('|') for x in (P/'help-source.txt').read_text(encoding='utf-8').splitlines() if x and not x.startswith('#')]+template_rows()
 assert all(len(x)==6 for x in help_rows)
 helpmap={x[0]:x[1:] for x in help_rows}
-assert len(helpmap)==len(help_rows)==405
+assert len(helpmap)==len(help_rows)==411
 params=[]
-for scope,file,expected in [('engine','engine-snapshot.txt',0xa2f1a422),('support','support-snapshot.txt',0x1a92e0d2)]:
+for scope,file,expected in [('engine','engine-snapshot.txt',0x4316d618),('support','support-snapshot.txt',0xb3afc137)]:
  keys=[]
  for line in (P/file).read_text(encoding='utf-8').splitlines():
   if line.startswith('#'): tab=line[2:]; continue
@@ -32,7 +32,7 @@ for scope,file,expected in [('engine','engine-snapshot.txt',0xa2f1a422),('suppor
  h=2166136261
  for c in '\n'.join(sorted(keys)): h=((h^ord(c))*16777619)&0xffffffff
  assert h==expected,(scope,hex(h))
-assert len({p['id'] for p in params})==405
+assert len({p['id'] for p in params})==411
 params.append(dict(id='ui:tool',scope='ui',tab='Extruder',label='Werkzeugkopf',de='Extruder-Werkzeugkopfnummer',en='Extruder tool number',kind='none',descDe='Wählt den Werkzeugkopf aus, dessen Extrudereinstellungen bearbeitet werden. Die Auswahl ändert nicht automatisch die Werkzeugzuordnung der Druckbereiche.',descEn='Selects the tool head whose extruder settings are edited. Selection does not automatically change the tool assignment of print features.',type='i',unit='',default=1,min=None,max=None,options=[]))
 (P.parent.parent/'frontend'/'tooltips'/'parameters.js').write_text('export const parameters = '+json.dumps(params,ensure_ascii=False,separators=(',',':'))+';\n',encoding='utf-8')
 with (P/'Parameterliste.csv').open('w',encoding='utf-8-sig',newline='') as f:

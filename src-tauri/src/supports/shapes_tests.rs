@@ -422,3 +422,72 @@ fn a_bore_gets_one_big_fan_standing_on_its_lowest_line() {
     assert!((5.9..=7.1).contains(&low), "Stammfuss auf der Auflage: {low}");
     println!("BORE routed groups {} multi {} ok {} tree-fallback {}", routed.groups.len(), routed.groups.iter().filter(|g| g.contacts.len() >= 2).count(), routed.routes.iter().filter(|r| r.ok).count(), routed.routes.iter().filter(|r| r.as_tree).count());
 }
+
+/// Hohe Stützen laufen auch weiter unten zusammen: ein Feld aus 4 × 4 Spitzen in 120 mm Höhe braucht nicht vier Stämme.
+#[test]
+fn tall_trees_keep_joining_further_down_and_stand_wider() {
+    let field = |z: f64| -> (Routed, usize) {
+        let contacts: Vec<Support> = (0..16).map(|i| serde_json::from_value(json!({
+            "id": format!("t{i}"), "x": 44.0 + 4.0 * f64::from(i % 4), "y": 44.0 + 4.0 * f64::from(i / 4),
+            "bottomZ": 0.0, "topZ": z - 0.2, "surfaceZ": z, "style": "tree"})).unwrap()).collect();
+        let routed = route(&[[20.0, 20.0, 2.0, 50.0, 50.0, z + 1.0]], &contacts, true);
+        assert!(routed.routes.iter().all(|r| r.ok));
+        let trunks = routed.groups.len();
+        (routed, trunks)
+    };
+    let (tall, trunks) = field(120.0);
+    assert_eq!(trunks, 1, "ein gemeinsamer Stamm");
+    let trunk = tall.branches.iter().filter(|b| b.first().unwrap()[2] - b.last().unwrap()[2] > 60.0).max_by(|a, b| a[0][2].total_cmp(&b[0][2])).expect("Stamm bis zum Bett");
+    let (top, foot) = (trunk.first().unwrap()[3], trunk.last().unwrap()[3]);
+    assert!(foot > top + 0.3, "unten breiter: {top} → {foot}");
+    assert!(foot <= 1.5 * 2.5 + 1e-9, "Obergrenze: {foot}");
+    // Kein Stück läuft flacher als der Astwinkel.
+    for pair in tall.branches.iter().flat_map(|b| b.windows(2)) {
+        let side = (pair[0][0] - pair[1][0]).hypot(pair[0][1] - pair[1][1]);
+        assert!(side <= (pair[0][2] - pair[1][2]) * 40f64.to_radians().tan() + 1e-6, "{pair:?}");
+    }
+    // Niedrig bleibt es bei kurzen Wegen.
+    assert!(field(12.0).1 > 1);
+}
+
+/// Nach unten breiter nur, wo Platz ist: Neben einer niedrigen Wand bleibt der geprüfte Weg frei.
+#[test]
+fn widening_towards_the_foot_is_checked_against_the_part() {
+    let (vertices, indices) = box_mesh(&[[4.0, 4.0, 6.0, 54.0, 50.0, 3.0]]);
+    let field = SolidField::new(&[Solid { vertices: &vertices, indices: &indices }]);
+    let ctx = Context::new(&field, env(), BED, false);
+    let route = [[50.0, 50.0, 100.0, 1.5], [50.0, 50.0, 0.0, 1.5]];
+    let points = super::shapes::widened_to_foot(&ctx, &route, 3.0, false);
+    assert!(points.windows(2).all(|w| ctx.clear(w[0], w[1])), "{points:?}");
+    assert!(points[1][3] < 3.0);
+    let empty = SolidField::new(&[]);
+    let free = super::shapes::widened_to_foot(&Context::new(&empty, env(), BED, false), &route, 3.0, false);
+    assert_eq!((free[0][3], free[1][3]), (1.5, 3.0));
+}
+
+/// Hohle Äste: Springt der Radius an einer Vereinigung, hängt eine Wand in der Luft (gemessen 2026-12-24 am gedrehten
+/// Stützenteil: Stamm r 2,7 unter Ästen r 2,2). Der dickste ankommende Ast und der Stamm darunter müssen gleich breit sein.
+#[test]
+fn trunks_start_exactly_as_wide_as_the_widest_arm_above() {
+    for (z, solids) in [(120.0, vec![]), (60.0, vec![[60.0, 60.0, 10.0, 50.0, 50.0, 5.0]]), (45.0, vec![[14.0, 40.0, 20.0, 42.0, 50.0, 10.0]])] {
+        let contacts: Vec<Support> = (0..36).map(|i| serde_json::from_value(json!({
+            "id": format!("t{i}"), "x": 40.0 + 4.0 * f64::from(i % 6), "y": 40.0 + 4.0 * f64::from(i / 6),
+            "bottomZ": 0.0, "topZ": z - 0.2, "surfaceZ": z, "style": "tree"})).unwrap()).collect();
+        let mut model: Vec<[f64; 6]> = solids;
+        model.push([30.0, 30.0, 2.0, 50.0, 50.0, z + 1.0]);
+        let routed = route(&model, &contacts, false);
+        let mut joints = 0;
+        for group in &routed.groups {
+            let branches = &routed.branches[group.branches.clone()];
+            for lower in branches.iter().filter(|b| b.len() > 1) {
+                let top = lower[0];
+                let widest = branches.iter().map(|b| b[b.len() - 1]).filter(|p| (0..3).all(|k| (p[k] - top[k]).abs() < 1e-6)).map(|p| p[3]).fold(0.0, f64::max);
+                if widest > 0.0 {
+                    joints += 1;
+                    assert!((widest - top[3]).abs() < 0.011, "Höhe {z}: Äste {widest:.2}, darunter {:.2}", top[3]);
+                }
+            }
+        }
+        assert!(joints > 3, "Höhe {z}: {joints}");
+    }
+}

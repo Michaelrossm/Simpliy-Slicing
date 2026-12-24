@@ -30,7 +30,7 @@ Early alpha for Windows x64. Safety rework of Simpliy's additional G-code checks
 - Material-dependent temperature floor: if a material's profile temperature is below the general floor (default 185 °C), that temperature becomes the floor.
 
 ## Known limitations
-- Support shapes are verified with the real engine but not validated by test prints. Gussets and fans stay disabled by default.
+- Support shapes are verified with the real engine but not validated by test prints. Gussets and fans are active by default in automatic mode and can be turned off with the value 0.
 - Direct binary G-code output (without preview) carries no marker line; a later change is then reported as "unchecked" instead of "changed".
 - Known sporadic PrusaSlicer engine crash with INDX printers using 8 tools (cause in the engine).
 - A sporadic crash of the WebView2 interface is not fully explained yet.

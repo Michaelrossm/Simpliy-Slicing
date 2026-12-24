@@ -47,7 +47,7 @@ test('Stützen-Panel: druckbarer Zusatzwinkel, Fasen- und Bohrungsregeln sind ei
   assert.match(html, /Gestützt ab<\/span><b>32°/); // 45 − 5 − 8
   const rules = base('body'); rules.tabs.place = 'rules';
   const r = renderSupportPanel(rules);
-  for (const k of ['boreMax', 'chamferMax', 'chamferTol']) assert.ok(r.includes(`data-support-setting="${k}"`), k);
+  for (const k of ['boreMax', 'bridgeMax', 'chamferMax', 'chamferTol']) assert.ok(r.includes(`data-support-setting="${k}"`), k);
 });
 
 test('Stützen-Panel: Automatisch und Manuell getrennt, Erweitert ist eingeklappt', () => {
@@ -58,6 +58,7 @@ test('Stützen-Panel: Automatisch und Manuell getrennt, Erweitert ist eingeklapp
   assert.match(html, /data-action="support-generate"/);
   for (const k of ['overhangAngle', 'spacing', 'placement']) assert.match(html, new RegExp(`data-support-setting="${k}"`), k);
   assert.doesNotMatch(html, /data-mode="add"/);
+  assert.match(html, /data-support-setting="tipMode"/);
   assert.match(html, /data-action="support-fold"[^>]*aria-expanded="false"/);
   assert.doesNotMatch(html, /data-support-setting="branchAngle"/);
   const manual = base('body'); manual.tabs.view = 'manual';

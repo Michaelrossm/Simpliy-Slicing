@@ -189,18 +189,29 @@ pub fn split(blocks: &[Block], layer: f64, width: f64, points: &[[f64; 2]], tip:
     };
     let parts = super::shapes::par_map(blocks, work);
     let mut rest = Vec::new();
-    let mut tops: HashMap<i64, (f64, f64, HashSet<Cell>)> = HashMap::default();
+    // Ein Block hat genau eine Oberkante, also gehoeren alle seine obersten Zellen zu einer Hoehe. Erst je Hoehe sammeln,
+    // dann die grossen Zellmengen parallel fuellen (Reihenfolge je Hoehe wie die der Bloecke).
+    type Top = (f64, f64, Vec<Vec<(i64, f64, f64, Cell)>>);
+    let mut layers: HashMap<i64, Top> = HashMap::default();
     for (mut part_rest, part_top, alone) in parts {
         if alone > 0 && std::env::var("SIMPLIY_CONTACT_STATS").is_ok() {
             STATS.with(|s| s.borrow_mut().0 += alone);
         }
         rest.append(&mut part_rest);
-        for (k, cut, z1, cell) in part_top {
-            tops.entry(k).or_insert_with(|| (cut, z1, HashSet::default())).2.insert(cell);
+        if let Some(&(k, cut, z1, _)) = part_top.first() {
+            layers.entry(k).or_insert_with(|| (cut, z1, Vec::new())).2.push(part_top);
         }
     }
+    let layers: Vec<Top> = layers.into_values().collect();
+    let tops = super::shapes::par_map_heavy(&layers, |_, (cut, z1, lists)| {
+        let mut cells: HashSet<Cell> = HashSet::default();
+        for &(_, _, _, cell) in lists.iter().flatten() {
+            cells.insert(cell);
+        }
+        (*cut, *z1, cells)
+    });
     super::plan::profile(&format!("   split Ende {} ms, {} Restquader", clock.elapsed().as_millis(), rest.len()));
-    (rest, tops.into_values().collect())
+    (rest, tops)
 }
 
 #[cfg(test)]
@@ -375,22 +386,19 @@ pub fn lines(tops: &[(f64, f64, HashSet<Cell>)], width: f64, pitch: f64, points:
 }
 
 fn lines_impl(tops: &[(f64, f64, HashSet<Cell>)], width: f64, pitch: f64, points: &[[f64; 2]], style: Style, indexed: bool) -> (Vec<Block>, Vec<Block>) {
-    let mut out = Vec::new();
-    let mut kept = Vec::new();
     let point_index = PointIndex::new(points);
     let collect_stats = std::env::var_os("SIMPLIY_CONTACT_STATS").is_some();
-    let mut reused = 0;
-    let mut computed = 0;
-    for (z0, z1, cells) in tops {
-        if super::plan::cancelled() { return (Vec::new(), Vec::new()); }
+    // Zusammenhaengende Inseln je Hoehe. Die Reihenfolge der Inseln und ihrer Zellen ist dieselbe wie bei der frueheren
+    // Schleife mit "naechste uebrige Zelle", nur ohne die Tabelle fuer jede Insel wieder von vorn abzusuchen.
+    let islands: Vec<Vec<Vec<Cell>>> = super::shapes::par_map_heavy(tops, |_, (_, _, cells)| {
         let mut left = cells.clone();
-        while let Some(&start) = left.iter().next() {
-            if super::plan::cancelled() { return (Vec::new(), Vec::new()); }
-            left.remove(&start);
+        let mut parts = Vec::new();
+        for &start in cells {
+            if !left.remove(&start) { continue; }
             let mut part = vec![start];
             let mut k = 0;
             while k < part.len() {
-                if k % 4096 == 0 && super::plan::cancelled() { return (Vec::new(), Vec::new()); }
+                if k % 4096 == 0 && super::plan::cancelled() { return Vec::new(); }
                 let (i, j) = part[k];
                 for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                     if left.remove(&(i + di, j + dj)) {
@@ -399,107 +407,129 @@ fn lines_impl(tops: &[(f64, f64, HashSet<Cell>)], width: f64, pitch: f64, points
                 }
                 k += 1;
             }
-            let (min_i, max_i) = (part.iter().map(|c| c.0).min().unwrap(), part.iter().map(|c| c.0).max().unwrap());
-            let (min_j, max_j) = (part.iter().map(|c| c.1).min().unwrap(), part.iter().map(|c| c.1).max().unwrap());
-            let local_points = if indexed { point_index.candidates((min_i, max_i, min_j, max_j)) } else { points.to_vec() };
-            // The flood fill identifies exact 4-connected islands. Keep its order because
-            // equal-cost decisions and the dense fallback must retain their original order.
-            let cache_key = (indexed && !collect_stats && (16..=MAX_CACHED_CELLS).contains(&part.len())).then(|| ContactGroup {
-                cells: part.clone(),
-                points: local_points.iter().map(|point| point.map(f64::to_bits)).collect(),
-                settings: [z0.to_bits(), z1.to_bits(), width.to_bits(), pitch.to_bits(), style.angle.to_bits(),
-                    u64::from(style.grid), u64::from(style.loops)],
-            });
-            let cached = cache_key.as_ref().and_then(|key| {
-                CONTACT_GROUPS.lock().unwrap().as_ref()?.geometry.get(key).cloned()
-            });
-            if let Some(geometry) = cached {
-                out.extend_from_slice(&geometry.0);
-                kept.extend_from_slice(&geometry.1);
-                reused += 1;
-                continue;
+            parts.push(part);
+        }
+        parts
+    });
+    if super::plan::cancelled() { return (Vec::new(), Vec::new()); }
+    let jobs: Vec<(&f64, &f64, &[Cell])> = tops.iter().zip(&islands)
+        .flat_map(|((z0, z1, _), parts)| parts.iter().map(move |part| (z0, z1, part.as_slice())))
+        .collect();
+    // Jede Insel haengt nur von ihren Zellen und den Stuetzpunkten ab.
+    let island = |_: usize, &(z0, z1, part): &(&f64, &f64, &[Cell])| -> (Arc<ContactGeometry>, bool) {
+        if super::plan::cancelled() { return Default::default(); }
+        let (min_i, max_i) = (part.iter().map(|c| c.0).min().unwrap(), part.iter().map(|c| c.0).max().unwrap());
+        let (min_j, max_j) = (part.iter().map(|c| c.1).min().unwrap(), part.iter().map(|c| c.1).max().unwrap());
+        let local_points = if indexed { point_index.candidates((min_i, max_i, min_j, max_j)) } else { points.to_vec() };
+        // The flood fill identifies exact 4-connected islands. Keep its order because
+        // equal-cost decisions and the dense fallback must retain their original order.
+        let cache_key = (indexed && !collect_stats && (16..=MAX_CACHED_CELLS).contains(&part.len())).then(|| ContactGroup {
+            cells: part.to_vec(),
+            points: local_points.iter().map(|point| point.map(f64::to_bits)).collect(),
+            settings: [z0.to_bits(), z1.to_bits(), width.to_bits(), pitch.to_bits(), style.angle.to_bits(),
+                u64::from(style.grid), u64::from(style.loops)],
+        });
+        let cached = cache_key.as_ref().and_then(|key| {
+            CONTACT_GROUPS.lock().unwrap().as_ref()?.geometry.get(key).cloned()
+        });
+        if let Some(geometry) = cached {
+            return (geometry, true);
+        }
+        let (mut out, mut kept): ContactGeometry = (Vec::new(), Vec::new());
+        let all: HashSet<Cell> = part.iter().copied().collect();
+        // Bahnen nur ueber Zellen, die rundum eine halbe Bahnbreite getragen sind: Schmaleres Polster
+        // darunter druckt die Engine nicht sicher. Der Rest der obersten Schicht bleibt frei wie zwischen Stuetzlinien.
+        let reach = ((width / 2.0) / CELL).round() as i64;
+        let set = eroded(part, reach);
+        // Schmale Stellen: Bahnen entlang der laengeren Seite, sonst bekaemen sie keine durchgehende Bahn.
+        // Breite Stellen: wie Prusa quer zum Stuetzwinkel (auf die naechste Achse gerundet).
+        let short = ((max_i - min_i).min(max_j - min_j) + 1) as f64 * CELL;
+        let along_x = if short < 3.0 * pitch {
+            (max_i - min_i) >= (max_j - min_j)
+        } else {
+            let dir = (style.angle + 90.0).rem_euclid(180.0);
+            !(45.0..135.0).contains(&dir)
+        };
+        let mut made = 0;
+        for (k, along_x) in [along_x, !along_x].into_iter().enumerate() {
+            if k == 1 && !(style.grid && short >= 3.0 * pitch) {
+                break;
             }
-            computed += 1;
-            let (out_start, kept_start) = (out.len(), kept.len());
-            let all: HashSet<Cell> = part.iter().copied().collect();
-            // Bahnen nur ueber Zellen, die rundum eine halbe Bahnbreite getragen sind: Schmaleres Polster
-            // darunter druckt die Engine nicht sicher. Der Rest der obersten Schicht bleibt frei wie zwischen Stuetzlinien.
-            let reach = ((width / 2.0) / CELL).round() as i64;
-            let set = eroded(&part, reach);
-            // Schmale Stellen: Bahnen entlang der laengeren Seite, sonst bekaemen sie keine durchgehende Bahn.
-            // Breite Stellen: wie Prusa quer zum Stuetzwinkel (auf die naechste Achse gerundet).
-            let short = ((max_i - min_i).min(max_j - min_j) + 1) as f64 * CELL;
-            let along_x = if short < 3.0 * pitch {
-                (max_i - min_i) >= (max_j - min_j)
-            } else {
-                let dir = (style.angle + 90.0).rem_euclid(180.0);
-                !(45.0..135.0).contains(&dir)
-            };
-            let mut made = 0;
-            for (k, along_x) in [along_x, !along_x].into_iter().enumerate() {
-                if k == 1 && !(style.grid && short >= 3.0 * pitch) {
-                    break;
+            made += rows_of(&set, along_x, (min_i, max_i, min_j, max_j), width, pitch, &local_points, (*z0, *z1), &mut out);
+        }
+        let (lo, hi, from, to) = if along_x { (min_j, max_j, min_i, max_i) } else { (min_i, max_i, min_j, max_j) };
+        if made > 0 {
+            // Keine Stelle darf weiter als 1,5 Bahnabstaende von einer Bahn liegen; sonst bleibt sie dicht wie bisher.
+            let mine = &out[out.len() - made..];
+            let mut far = far_cells(part, mine, 1.5 * pitch);
+            far.sort_unstable_by_key(|&(i, j)| (j, i));
+            push_runs(&far, (*z0, *z1), &mut kept);
+        }
+        if style.loops && made > 0 {
+            // Schleife um die Kontaktstelle: Randzellen in Bahnbreite (die Engine druckt sie als eine Wand).
+            let ring = (width / CELL).round() as i64;
+            let mut edge: Vec<Cell> = all
+                .iter()
+                .copied()
+                .filter(|&(i, j)| (-ring..=ring).any(|a| (-ring..=ring).any(|b| a * a + b * b <= ring * ring && !all.contains(&(i + a, j + b)))))
+                .collect();
+            edge.sort_unstable_by_key(|&(i, j)| (j, i));
+            push_runs(&edge, (*z0, *z1), &mut out);
+        }
+        if made == 0 {
+            // Schmaler als ein Bahnabstand: eine Bahn mittig.
+            made = runs(&set, along_x, (lo + hi + 1) as f64 * CELL / 2.0, (from, to), width, (*z0, *z1), &mut out);
+        }
+        if collect_stats {
+            STATS.with(|s| {
+                let mut s = s.borrow_mut();
+                s.1 += part.len();
+                s.2 += set.len();
+                if made == 0 {
+                    s.3 += part.len();
                 }
-                made += rows_of(&set, along_x, (min_i, max_i, min_j, max_j), width, pitch, &local_points, (*z0, *z1), &mut out);
+            });
+        }
+        if made == 0 {
+            // Keine durchgehende Bahn moeglich (z. B. Treppenring unter runder Decke): bleibt dichter Kontakt.
+            let mut rows: HashMap<i64, Vec<i64>> = HashMap::default();
+            for &(i, j) in part {
+                rows.entry(j).or_default().push(i);
             }
-            let (lo, hi, from, to) = if along_x { (min_j, max_j, min_i, max_i) } else { (min_i, max_i, min_j, max_j) };
-            if made > 0 {
-                // Keine Stelle darf weiter als 1,5 Bahnabstaende von einer Bahn liegen; sonst bleibt sie dicht wie bisher.
-                let mine = &out[out.len() - made..];
-                let mut far = far_cells(&part, mine, 1.5 * pitch);
-                far.sort_unstable_by_key(|&(i, j)| (j, i));
-                push_runs(&far, (*z0, *z1), &mut kept);
-            }
-            if style.loops && made > 0 {
-                // Schleife um die Kontaktstelle: Randzellen in Bahnbreite (die Engine druckt sie als eine Wand).
-                let ring = (width / CELL).round() as i64;
-                let mut edge: Vec<Cell> = all
-                    .iter()
-                    .copied()
-                    .filter(|&(i, j)| (-ring..=ring).any(|a| (-ring..=ring).any(|b| a * a + b * b <= ring * ring && !all.contains(&(i + a, j + b)))))
-                    .collect();
-                edge.sort_unstable_by_key(|&(i, j)| (j, i));
-                push_runs(&edge, (*z0, *z1), &mut out);
-            }
-            if made == 0 {
-                // Schmaler als ein Bahnabstand: eine Bahn mittig.
-                made = runs(&set, along_x, (lo + hi + 1) as f64 * CELL / 2.0, (from, to), width, (*z0, *z1), &mut out);
-            }
-            if collect_stats {
-                STATS.with(|s| {
-                    let mut s = s.borrow_mut();
-                    s.1 += part.len();
-                    s.2 += set.len();
-                    if made == 0 {
-                        s.3 += part.len();
-                    }
-                });
-            }
-            if made == 0 {
-                // Keine durchgehende Bahn moeglich (z. B. Treppenring unter runder Decke): bleibt dichter Kontakt.
-                let mut rows: HashMap<i64, Vec<i64>> = HashMap::default();
-                for &(i, j) in &part {
-                    rows.entry(j).or_default().push(i);
-                }
-                for (j, mut list) in rows {
-                    list.sort_unstable();
-                    let mut k = 0;
-                    while k < list.len() {
-                        let start = list[k];
-                        while k + 1 < list.len() && list[k + 1] == list[k] + 1 {
-                            k += 1;
-                        }
-                        kept.push([start as f64 * CELL, j as f64 * CELL, *z0, (list[k] + 1) as f64 * CELL, (j + 1) as f64 * CELL, *z1]);
+            for (j, mut list) in rows {
+                list.sort_unstable();
+                let mut k = 0;
+                while k < list.len() {
+                    let start = list[k];
+                    while k + 1 < list.len() && list[k + 1] == list[k] + 1 {
                         k += 1;
                     }
+                    kept.push([start as f64 * CELL, j as f64 * CELL, *z0, (list[k] + 1) as f64 * CELL, (j + 1) as f64 * CELL, *z1]);
+                    k += 1;
                 }
             }
-            if let Some(key) = cache_key {
-                remember_contact(key, Arc::new((out[out_start..].to_vec(), kept[kept_start..].to_vec())));
-            }
         }
+        let geometry = Arc::new((out, kept));
+        if let Some(key) = cache_key {
+            remember_contact(key, Arc::clone(&geometry));
+        }
+        (geometry, false)
+    };
+    // Die Messwerte liegen je Thread, deshalb dann nacheinander.
+    let made: Vec<(Arc<ContactGeometry>, bool)> = if collect_stats {
+        jobs.iter().enumerate().map(|(k, job)| island(k, job)).collect()
+    } else {
+        super::shapes::par_map_heavy(&jobs, island)
+    };
+    if super::plan::cancelled() { return (Vec::new(), Vec::new()); }
+    let mut out = Vec::new();
+    let mut kept = Vec::new();
+    for (geometry, _) in &made {
+        out.extend_from_slice(&geometry.0);
+        kept.extend_from_slice(&geometry.1);
     }
-    super::plan::profile(&format!("Kontaktgruppen: {} untersucht, {computed} berechnet, {reused} übernommen", computed + reused));
+    let reused = made.iter().filter(|(_, reused)| *reused).count();
+    super::plan::profile(&format!("Kontaktgruppen: {} untersucht, {} berechnet, {reused} übernommen", made.len(), made.len() - reused));
     (out, kept)
 }
 

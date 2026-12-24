@@ -30,7 +30,7 @@ Frühe Alpha-Version für Windows x64. Sicherheitsüberarbeitung der zusätzlich
 - Materialabhängige Temperatur-Untergrenze: Verarbeitet ein Material laut Profil kälter als die allgemeine Grenze (Standard 185 °C), gilt dessen Nenntemperatur als Untergrenze.
 
 ## Bekannte Einschränkungen
-- Die Stützenformen sind mit der echten Engine geprüft, aber nicht durch Probedrucke validiert. Knotenbleche und Fächer bleiben standardmäßig deaktiviert.
+- Die Stützenformen sind mit der echten Engine geprüft, aber nicht durch Probedrucke validiert. Knotenbleche und Fächer sind in der Automatik standardmäßig aktiv und lassen sich mit dem Wert 0 abschalten.
 - Bei direkter Ausgabe als binärer G-Code (ohne Vorschau) trägt die Datei keine Kennzeile; eine spätere Veränderung wird dann als „ungeprüft“ statt als „verändert“ erkannt.
 - Bekannter sporadischer Absturz der PrusaSlicer-Engine bei INDX-Druckern mit 8 Werkzeugen (Ursache in der Engine).
 - Ein sporadischer Absturz der WebView2-Oberfläche ist noch nicht abschließend geklärt.

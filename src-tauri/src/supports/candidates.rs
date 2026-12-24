@@ -18,7 +18,7 @@ const MAX_SLENDER: f64 = 45.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Rating {
-    /// Material in mm³ (Äste voll gerechnet, Kontakt und Füße als Quader).
+    /// Material in mm³ (Äste als Wand, Kontakt und Füße als Quader).
     pub volume: f64,
     /// Größte Länge je Durchmesser.
     pub slender: f64,
@@ -60,7 +60,10 @@ pub fn rate(routed: &Routed, env: Env, wall_anchored: bool) -> Option<Rating> {
             let long = across.hypot(up);
             length += long;
             thickest = thickest.max(a[3]).max(b[3]);
-            volume += PI * long / 3.0 * (a[3] * a[3] + a[3] * b[3] + b[3] * b[3]);
+            // Aeste sind hohl: Gedruckt wird die Wand, nur ganz duenne sind voll. Voll gerechnet kaemen dicke gemeinsame Staemme
+            // zu schlecht weg.
+            let solid = PI * long / 3.0 * (a[3] * a[3] + a[3] * b[3] + b[3] * b[3]);
+            volume += solid.min(PI * (a[3] + b[3]) * long * env.line_width);
             // Kürzer als eine Bahn zählt nicht als Überhang.
             if across > env.line_width {
                 lean = lean.max(across.atan2(up).to_degrees());
@@ -73,7 +76,8 @@ pub fn rate(routed: &Routed, env: Env, wall_anchored: bool) -> Option<Rating> {
     }
     let contact = routed.routes.iter().map(|route| route.reached).fold(1.0, f64::min);
     let on_model = routed.groups.iter().filter(|group| !group.feet.is_empty()).count();
-    let marks = if wall_anchored { routed.routes.len() } else { on_model };
+    let anchored = if wall_anchored { routed.routes.iter().filter(|route| !route.as_tree).count() } else { 0 };
+    let marks = anchored + on_model;
     Some(Rating { volume, slender, contact, marks, lean, pieces: routed.branches.len() })
 }
 
@@ -105,6 +109,30 @@ fn resized(support: &Support, factor: f64) -> Support {
     out
 }
 
+/// So viel aufwendiger als der Baum darf ein Fächer auf dem Teil sein.
+const FAN_ALLOWANCE: f64 = 1.15;
+
+/// Knotenbleche einer Reihe: Nachbarn bis 7 mm mit höchstens 4 mm Höhenunterschied.
+fn rows(contacts: &[Support], members: &[usize]) -> Vec<Vec<usize>> {
+    let near = |a: &Support, b: &Support| (a.x - b.x).hypot(a.y - b.y) <= 7.0 && (a.surface_z - b.surface_z).abs() <= 4.0;
+    let mut left: Vec<usize> = members.to_vec();
+    let mut rows = Vec::new();
+    while let Some(first) = left.pop() {
+        let mut row = vec![first];
+        let mut next = 0;
+        while next < row.len() {
+            let at = row[next];
+            let (found, rest): (Vec<usize>, Vec<usize>) = left.into_iter().partition(|&i| near(&contacts[at], &contacts[i]));
+            row.extend(found);
+            left = rest;
+            next += 1;
+        }
+        row.sort_unstable();
+        rows.push(row);
+    }
+    rows
+}
+
 fn as_tree(support: &Support) -> Support {
     let mut tree = support.clone();
     tree.style = Some("tree".into());
@@ -122,7 +150,7 @@ pub fn choose(ctx: &Context, contacts: &mut [Support], goal: Goal, column: impl 
     let build = |list: &[Support]| route_supports(ctx, list, &cache);
     // Knotenbleche einzeln.
     let gussets = wanted("gusset", contacts);
-    let picked: Vec<Option<Support>> = super::shapes::par_map(&gussets, |_, &i| {
+    let picked: Vec<Option<Support>> = super::shapes::par_map_heavy(&gussets, |_, &i| {
         if super::plan::cancelled() {
             return None;
         }
@@ -153,6 +181,24 @@ pub fn choose(ctx: &Context, contacts: &mut [Support], goal: Goal, column: impl 
             contacts[i] = choice;
         }
     }
+    // Einzeln verglichen muss jeder Baum seinen ganzen Stamm allein bezahlen. Nebeneinander teilen sie ihn: Deshalb entscheidet
+    // zuletzt die ganze Reihe gemeinsam, Knotenbleche oder ein gemeinsamer Baum. Das ergibt auch ein einheitliches Bild.
+    let rows = rows(contacts, &gussets);
+    let shared: Vec<bool> = super::shapes::par_map_heavy(&rows, |_, row| {
+        if row.len() < 2 || super::plan::cancelled() { return false; }
+        let own: Vec<Support> = row.iter().map(|&i| contacts[i].clone()).collect();
+        if own.iter().all(|p| p.style() == Some("tree")) { return false; }
+        let trees: Vec<Support> = own.iter().map(as_tree).collect();
+        let mut mixed = rate(&build(&own), ctx.env, false);
+        if let Some(rating) = &mut mixed { rating.marks += own.iter().filter(|p| p.style() == Some("gusset")).count(); }
+        let common = rate(&build(&trees), ctx.env, false);
+        super::plan::profile(&format!("    Reihe {}: {:?} einzeln {mixed:?} {:.2} | Baum {common:?} {:.2}", row.len(), own.iter().filter(|p| p.style() == Some("gusset")).count(),
+            mixed.map_or(f64::NAN, |r| r.weighted(row.len(), goal.weights())), common.map_or(f64::NAN, |r| r.weighted(row.len(), goal.weights()))));
+        best_for(&[mixed, common], row.len(), goal) == Some(1)
+    });
+    for (row, _) in rows.iter().zip(shared).filter(|(_, shared)| *shared) {
+        for &i in row { contacts[i] = as_tree(&contacts[i]); }
+    }
     // Fächer als Gruppe: erst bauen, welche zusammenfinden, dann jede Gruppe gegen einen Baum aus denselben Stützen.
     let fans = wanted("fan", contacts);
     if fans.is_empty() || super::plan::cancelled() {
@@ -173,14 +219,17 @@ pub fn choose(ctx: &Context, contacts: &mut [Support], goal: Goal, column: impl 
         let mut variants: Vec<Vec<Support>> = vec![fan.clone()];
         variants.extend(goal.size_variants().iter().map(|&f| fan.iter().map(|p| resized(p, f)).collect()));
         let mut ratings: Vec<Option<Rating>> = variants.iter().map(|v| rate(&build(v), ctx.env, false)).collect();
-        // Ein druckbarer Fächer gewinnt gegen den Baum: eine große Masse statt vieler einzelner Stützen (Rundungen, Bohrungen).
-        // Der Baum bleibt nur der Rückfall, wenn kein Fächer druckbar ist.
-        // Auf dem Teil (Bohrung, Rundung) gewinnt ein druckbarer Faecher: eine grosse Masse statt vieler Einzelstuetzen.
-        // Der Baum bleibt dort nur Rueckfall. Ueber dem Bett entscheidet weiter die Bewertung.
+        // Über dem Bett entscheidet die Bewertung. Auf dem Teil (Bohrung, Rundung) hinterlässt ein gemeinsamer Fächer weniger Spuren
+        // als mehrere Stämme: Er gewinnt auch, wenn er etwas aufwendiger ist, aber nicht mehr um jeden Preis.
         let on_part = fan.iter().all(|p| p.landing.as_deref() == Some("model"));
         let fan_only = best_for(&ratings, members.len(), goal);
         ratings.push(rate(&build(&tree), ctx.env, false));
-        let pick = if on_part { fan_only.or_else(|| best_for(&ratings, members.len(), goal)) } else { best_for(&ratings, members.len(), goal) };
+        let score = |k: usize| ratings[k].map_or(f64::INFINITY, |r| r.weighted(members.len(), goal.weights()));
+        super::plan::profile(&format!("    Fächer {} Spitzen, auf Teil {on_part}: Fächer {:?} {:.2} | Baum {:?} {:.2}", members.len(), ratings[0], score(0), ratings[ratings.len() - 1], score(ratings.len() - 1)));
+        let pick = match (fan_only, best_for(&ratings, members.len(), goal)) {
+            (Some(own), Some(best)) if on_part && score(own) <= FAN_ALLOWANCE * score(best) => Some(own),
+            (_, best) => best,
+        };
         if let Some(k) = pick.filter(|&k| k < variants.len()) {
             members.iter().for_each(|&k| grouped[k] = true);
             for (&m, chosen) in members.iter().zip(&variants[k]) {

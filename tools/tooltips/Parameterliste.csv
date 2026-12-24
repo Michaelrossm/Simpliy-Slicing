@@ -356,6 +356,10 @@ wall_distribution_count;engine;Wände;Verteilung variabler Wandbreiten;Wall dist
 custom_parameters_print;engine;Fortgeschritten;Freie Prozessparameter für Makros;Custom print macro parameters;none
 custom_parameters_printer;engine;Fortgeschritten;Freie Druckerparameter für Makros;Custom printer macro parameters;none
 custom_parameters_filament;engine;Fortgeschritten;Freie Filamentparameter für Makros;Custom filament macro parameters;none
+thick_internal_bridges;engine;Füllung;Dicke innere Brücken;Thick internal bridges;
+internal_bridge_flow_ratio;engine;Füllung;Fluss innere Brücken;Internal bridge flow;
+wipe_into_infill;engine;Ergänzungen;In die Füllung spülen;Purge into infill;
+wipe_into_objects;engine;Ergänzungen;In dieses Objekt spülen;Purge into this object;
 useProcess;support;Eigene Stützen;Werte aus dem Prozess übernehmen;Use process support settings;none
 detectSurfaces;support;Eigene Stützen;Überhangflächen erkennen;Detect overhang surfaces;overhang
 overhangAngle;support;Eigene Stützen;Überhangwinkel eigener Stützen;Own support overhang angle;overhang
@@ -370,6 +374,7 @@ minHeight;support;Eigene Stützen;Minimale Stützenhöhe;Minimum support height;
 miniBelow;support;Eigene Stützen;Mini-Stütze bis Höhe;Mini support height threshold;supportHeight
 pillarArea;support;Eigene Stützen;Pfeiler ab Überhangfläche;Pillar area threshold;area
 boreMax;support;Eigene Stützen;Bohrungen frei bis Ø;Skip bores up to diameter;bore
+bridgeMax;support;Eigene Stützen;Brücken frei bis;Leave bridges free up to;bridge
 chamferMax;support;Eigene Stützen;Fasen frei bis Breite;Skip chamfers up to width;chamfer
 chamferTol;support;Eigene Stützen;Fasen steiler als;Chamfer angle tolerance;chamfer
 style;support;Eigene Stützen;Stützstil;Own support style;nativeStyle
@@ -378,6 +383,7 @@ branchAngle;support;Eigene Stützen;Astwinkel;Branch angle;treeAngle
 thicken;support;Eigene Stützen;Verdickung je Spitze;Branch thickening per tip;taper
 fanCount;support;Eigene Stützen;Spitzen je Fächer;Tips per fan;fanSupport
 contactWidth;support;Eigene Stützen;Kontaktbreite;Contact width;contactHead
+tipMode;support;Eigene Stützen;Spitzen;Tips;tip
 tipWidth;support;Eigene Stützen;Halsbreite;Neck width;tip
 tipHeight;support;Eigene Stützen;Spitzenhöhe;Tip height;tipHeight
 baseWidth;support;Eigene Stützen;Fußbreite;Base width;supportBase

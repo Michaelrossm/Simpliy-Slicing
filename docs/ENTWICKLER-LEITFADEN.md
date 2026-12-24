@@ -119,7 +119,7 @@ Neue FDM-Einstellungen einer Engine erkennt Simpliy selbst: `engine_schema` lies
 
 ## Eigene Stützen: Einstellungen
 
-Die Simpliy-Stützen (`src-tauri/src/supports/`) nehmen ihre Werte aus dem Prozess; die Panel-Reiter „Kontaktfläche“ und „Druck“ überschreiben sie (`Settings` in `types.rs`, Umsetzung in `overrides.rs`, Vorgabe 0 / −1 / „process“ = Prozesswert). `overrides::apply` schreibt die Werte beim Erzeugen des `Item` in die Prozesswerte, `overrides::forwarded` reicht geänderte Prusa-Schlüssel je Objekt an die Engine weiter (für Stützen, die Prusa selbst druckt). Körper-Einstellungen (Wände, Füllung, Muster) gelten für Baum/Fächer/Knotenblech.
+Die Simpliy-Stützen (`src-tauri/src/supports/`) nehmen ihre Werte aus dem Prozess; die Panel-Reiter „Kontaktfläche“ und „Druck“ überschreiben sie (`Settings` in `types.rs`, Umsetzung in `overrides.rs`, Vorgabe 0 / −1 / „process“ = Prozesswert). `overrides::apply` schreibt die Werte beim Erzeugen des `Item` in die Prozesswerte, `overrides::forwarded` reicht geänderte Prusa-Schlüssel je Objekt an die Engine weiter (für Stützen, die Prusa selbst druckt). Körper-Einstellungen (Wände, Füllung, Muster) gelten für Baum/Fächer/Knotenblech. `bridgeMax` (Vorgabe 10 mm, 0 = aus) lässt kurze, beidseitig aufliegende Brücken ohne Stützen, `tipMode` wählt stabile oder schonende Spitzen.
 
 ## Rust-Aufteilung (`src-tauri/src`)
 

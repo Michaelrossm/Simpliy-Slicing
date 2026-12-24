@@ -368,3 +368,11 @@ wall_distribution_count|Verteilung|i||1|1
 custom_parameters_print|Prozess|s||""
 custom_parameters_printer|Drucker|s||""
 custom_parameters_filament|Filament|s||""
+# Füllung
+thick_internal_bridges|Dicke innere Brücken|b||true|||
+# Füllung
+internal_bridge_flow_ratio|Fluss innere Brücken|f||0|0|2|
+# Ergänzungen
+wipe_into_infill|In die Füllung spülen|b||false|||
+# Ergänzungen
+wipe_into_objects|In dieses Objekt spülen|b||false|||

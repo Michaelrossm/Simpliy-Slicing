@@ -88,7 +88,7 @@ Beim ersten Start legt die Einrichtung Drucker, Düse und Material an (Druckerka
 
 ## Experimentell
 
-Automatische Knotenblech- und Fächerauswahl (standardmäßig aus, bis Probedrucke vorliegen), benutzerdefinierte Zonen und die Düsen-Richtwerte für Drucker ohne Herstellerwerte.
+Automatische Knotenblech- und Fächerauswahl (standardmäßig an, noch nicht durch Probedrucke bestätigt; mit dem Wert 0 abschaltbar), benutzerdefinierte Zonen und die Düsen-Richtwerte für Drucker ohne Herstellerwerte.
 
 ## Lizenz
 

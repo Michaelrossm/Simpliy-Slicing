@@ -83,7 +83,7 @@ fn support_performance_scene() {
     let indices = mesh.triangles.iter().flatten().copied().collect();
     let world = generate::World::new(vertices, indices);
     println!("Modell laden/analysieren: {:.3} s", start.elapsed().as_secs_f64());
-    let settings = Settings { spacing: 1.0, style: "auto".into(), ..Settings::default() };
+    let settings = Settings { spacing: std::env::var("SIMPLIY_BENCH_SPACING").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0), style: "auto".into(), ..Settings::default() };
     let now = Instant::now();
     let generated = generate::automatic(&world, &settings, None);
     println!("Stützpunkte: {}, {:.3} s", generated.supports.len(), now.elapsed().as_secs_f64());
@@ -127,6 +127,14 @@ fn support_performance_scene() {
         }
         assert!(plan.routes.iter().all(|route| plan.group_index.by_contact(&route.support.id).is_some()));
         println!("Astgruppen im Plan: {}", plan.groups.len());
+        // Aufbau je Stamm: Spitzen, oberster Punkt, Beginn des Stamms (unterste Vereinigung), Radius oben/unten, Schlankheit.
+        for group in plan.groups.iter() {
+            let branches = &plan.branches[group.branches.clone()];
+            let Some(trunk) = branches.iter().filter(|b| b.len() > 1).min_by(|a, b| a[a.len() - 1][2].total_cmp(&b[b.len() - 1][2]).then(b[0][2].total_cmp(&a[0][2]))) else { continue };
+            let top = branches.iter().flatten().map(|p| p[2]).fold(0.0, f64::max);
+            let (head, foot) = (trunk[0], trunk[trunk.len() - 1]);
+            println!("Stamm: {} Spitzen, Höhe {top:.0}, Beginn {:.0}, r {:.2} → {:.2}, Schlankheit {:.0}", group.contacts.len(), head[2], head[3], foot[3], (head[2] - foot[2]) / 2.0 / foot[3].max(head[3]));
+        }
     }
     if std::env::var_os("SIMPLIY_BENCH_DELETE").is_some() {
         let index = &plans[0].group_index;
@@ -382,4 +390,25 @@ fn slice_performance_scene() {
     if let Ok(target) = std::env::var("SIMPLIY_BENCH_GCODE") { std::fs::copy(output, target).unwrap(); }
     let warning = result["supportInfo"]["warning"].as_str().unwrap_or("");
     assert!(warning.is_empty(), "Stützenprüfung meldet Probleme: {warning}");
+}
+
+/// Diagnose der Ast-Prüfstellen eines aufgezeichneten Auftrags am fertigen G-Code.
+/// SIMPLIY_DIAG_JOB=<auftrag.json> SIMPLIY_DIAG_GCODE=<Datei> cargo test diagnose_branch_probes -- --ignored --nocapture
+#[test]
+#[ignore = "Benötigt SIMPLIY_DIAG_JOB und SIMPLIY_DIAG_GCODE"]
+fn diagnose_branch_probes() {
+    let mut job: crate::project::Job = serde_json::from_slice(&std::fs::read(std::env::var("SIMPLIY_DIAG_JOB").unwrap()).unwrap()).unwrap();
+    let load = |path: &str| Mesh::from_stl(&std::fs::read(path).unwrap()).map(Arc::new);
+    let prepared = super::job::expand(&mut job, &load).expect("Prüfpunkte vorbereiten");
+    let preview = crate::gcode::load(&std::env::var("SIMPLIY_DIAG_GCODE").unwrap(), |_| {}).unwrap();
+    let report = super::inspect::inspect(&preview, &prepared.checks);
+    println!("{}\n{}", report.warning(), report.branch_gaps.len());
+    for point in &report.branch_gaps {
+        for check in &prepared.checks {
+            if let super::inspect::Check::Branch { x, y, z, r, .. } = check {
+                if (z - point[2]).abs() < 8.0 && (x - point[0]).hypot(y - point[1]) < 6.0 { println!("Prüfstelle {point:?}: Ast bei {x:.2},{y:.2},{z:.2} r {r:.2}"); }
+            }
+        }
+        println!("Stützschleifen um die Stelle: {:?}", enclosing_support_loops(&preview, point, 0.35));
+    }
 }

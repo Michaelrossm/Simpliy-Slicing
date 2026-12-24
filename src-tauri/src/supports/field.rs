@@ -23,6 +23,23 @@ fn cell_of(v: f64) -> i32 {
     (v / CELL).floor() as i32
 }
 
+/// Berührt die Grundriss-Projektion des Dreiecks die Rasterzelle? Etwas Reserve, damit an Zellgrenzen nichts verloren geht.
+/// Lange schräge Dreiecke lagen sonst in allen Zellen ihres umschließenden Rechtecks und wurden überall mitgeprüft.
+fn touches_cell(p: &[f64; 9], ix: i32, iy: i32) -> bool {
+    const MARGIN: f64 = 1e-4;
+    let half = CELL / 2.0 + MARGIN;
+    let (cx, cy) = ((f64::from(ix) + 0.5) * CELL, (f64::from(iy) + 0.5) * CELL);
+    let corner = |k: usize| (p[k * 3] - cx, p[k * 3 + 1] - cy);
+    (0..3).all(|k| {
+        let ((ax, ay), (bx, by)) = (corner(k), corner((k + 1) % 3));
+        // Senkrechte auf der Kante als Trennachse.
+        let (nx, ny) = (ay - by, bx - ax);
+        let reach = half * (nx.abs() + ny.abs());
+        let on = [0, 1, 2].map(|c| { let (x, y) = corner(c); x * nx + y * ny });
+        on[0].min(on[1]).min(on[2]) <= reach && on[0].max(on[1]).max(on[2]) >= -reach
+    })
+}
+
 pub struct Solid<'a> {
     pub vertices: &'a [f64],
     pub indices: &'a [u32],
@@ -58,6 +75,8 @@ pub struct SolidField {
     p: Vec<[f64; 9]>,
     low: Vec<f64>,
     high: Vec<f64>,
+    /// Grundriss-Rechteck: x von, x bis, y von, y bis.
+    plan: Vec<[f64; 4]>,
     /// Doppelte XY-Flaeche, positiv = zeigt nach oben.
     up: Vec<f64>,
     cells: FastMap<(i32, i32), Vec<u32>>,
@@ -74,6 +93,7 @@ impl SolidField {
             low: Vec::with_capacity(total),
             high: Vec::with_capacity(total),
             up: Vec::with_capacity(total),
+            plan: Vec::with_capacity(total),
             cells: FastMap::default(),
             posts: Vec::new(),
             post_cells: FastMap::default(),
@@ -88,10 +108,13 @@ impl SolidField {
                 let t = field.p.len() as u32;
                 field.low.push(p[2].min(p[5]).min(p[8]));
                 field.high.push(p[2].max(p[5]).max(p[8]));
+                field.plan.push([p[0].min(p[3]).min(p[6]), p[0].max(p[3]).max(p[6]), p[1].min(p[4]).min(p[7]), p[1].max(p[4]).max(p[7])]);
                 field.up.push((p[3] - p[0]) * (p[7] - p[1]) - (p[4] - p[1]) * (p[6] - p[0]));
                 for ix in cell_of(p[0].min(p[3]).min(p[6]))..=cell_of(p[0].max(p[3]).max(p[6])) {
                     for iy in cell_of(p[1].min(p[4]).min(p[7]))..=cell_of(p[1].max(p[4]).max(p[7])) {
-                        field.cells.entry((ix, iy)).or_default().push(t);
+                        if touches_cell(&p, ix, iy) {
+                            field.cells.entry((ix, iy)).or_default().push(t);
+                        }
                     }
                 }
                 field.p.push(p);
@@ -274,13 +297,16 @@ impl SolidField {
     }
 
     fn hits_triangle(&self, t: usize, x: f64, y: f64, radius: f64, z0: f64, z1: f64) -> bool {
+        let [x0, x1, y0, y1] = self.plan[t];
+        if x0 >= x + radius || x1 <= x - radius || y0 >= y + radius || y1 <= y - radius {
+            return false;
+        }
+        // Auch die nächste Ecke des Rechtecks liegt außerhalb des Kreises: Das Dreieck darin kann ihn nicht treffen.
+        let (dx, dy) = ((x0 - x).max(x - x1).max(0.0), (y0 - y).max(y - y1).max(0.0));
+        if dx * dx + dy * dy > radius * radius + 1e-9 {
+            return false;
+        }
         let p = &self.p[t];
-        if p[0].min(p[3]).min(p[6]) >= x + radius || p[0].max(p[3]).max(p[6]) <= x - radius {
-            return false;
-        }
-        if p[1].min(p[4]).min(p[7]) >= y + radius || p[1].max(p[4]).max(p[7]) <= y - radius {
-            return false;
-        }
         // Ein Dreieck, an zwei Ebenen geschnitten, hat hoechstens fuenf Ecken.
         let mut polygon = [[0.0; 3]; 8];
         for k in 0..3 {
@@ -334,4 +360,52 @@ fn clip(polygon: &[[f64; 3]], z: f64, sign: f64) -> ([[f64; 3]; 8], usize) {
         }
     }
     (out, count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Das engere Raster darf kein Dreieck verlieren: gleiche Antworten wie mit allen Zellen des umschließenden Rechtecks.
+    #[test]
+    fn tight_cells_answer_like_the_full_bounding_box() {
+        let mut seed = 4711u64;
+        let mut next = move || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 33) as f64 / (1u64 << 31) as f64 };
+        let mut vertices: Vec<f64> = Vec::new();
+        for _ in 0..120 {
+            // Mal lang und schräg, mal klein, mal genau auf den Rasterlinien.
+            let size = if next() < 0.5 { 40.0 } else { 4.0 };
+            let (x, y, z) = (next() * 30.0, next() * 30.0, next() * 30.0);
+            let snap = next() < 0.3;
+            for _ in 0..3 {
+                let p = [x + next() * size, y + next() * size, z + next() * size];
+                vertices.extend(p.map(|v| if snap { (v / CELL).round() * CELL } else { v }));
+            }
+        }
+        let indices: Vec<u32> = (0..vertices.len() as u32 / 3).collect();
+        let tight = SolidField::new(&[Solid { vertices: &vertices, indices: &indices }]);
+        let mut full = SolidField::new(&[Solid { vertices: &vertices, indices: &indices }]);
+        full.cells.clear();
+        for (t, p) in full.p.iter().enumerate() {
+            for ix in cell_of(p[0].min(p[3]).min(p[6]))..=cell_of(p[0].max(p[3]).max(p[6])) {
+                for iy in cell_of(p[1].min(p[4]).min(p[7]))..=cell_of(p[1].max(p[4]).max(p[7])) {
+                    full.cells.entry((ix, iy)).or_default().push(t as u32);
+                }
+            }
+        }
+        let count = |f: &SolidField| f.cells.values().map(Vec::len).sum::<usize>();
+        assert!(count(&tight) < count(&full));
+        let mut blocked = 0;
+        for i in 0..4000 {
+            let (mut x, mut y) = (next() * 70.0, next() * 70.0);
+            if i % 5 == 0 { (x, y) = ((x / CELL).round() * CELL, (y / CELL).round() * CELL); }
+            let (r, z0) = (0.2 + next() * 3.0, next() * 60.0);
+            let z1 = z0 + 0.2 + next() * 10.0;
+            let free = tight.free(x, y, r, z0, z1);
+            assert_eq!(free, full.free(x, y, r, z0, z1), "{x} {y} {r} {z0} {z1}");
+            assert_eq!(tight.crossings(x, y), full.crossings(x, y));
+            blocked += usize::from(!free);
+        }
+        assert!(blocked > 200 && blocked < 3800);
+    }
 }

@@ -8,7 +8,7 @@ const SINGULAR_DE={Schichten:'Schicht'};
 // Bezeichnungen wie im Stützenpanel.
 const SUPPORT_LABELS={style:{auto:'Gemischt',pillar:'Pfeiler',mini:'Mini',tree:'Baum',fan:'Fächer',gusset:'Knotenblech'},build:{snug:'Nahtlos',process:'Wie Prozess'},
  existing:{replace:'Ersetzen',add:'Behalten, ergänzen'},contactPattern:{process:'Wie Prozess',rectilinear:'Linien',grid:'Gitter (nur eigene Körper)'},bodyPattern:{rectilinear:'Linien'},
- optimizeGoal:{off:'Aus'},contactLoops:{process:'Wie Prozess',on:'An',off:'Aus'}};
+ optimizeGoal:{off:'Aus'},tipMode:{strong:'Stabil',gentle:'Schonend (kleine Kontakte)'},contactLoops:{process:'Wie Prozess',on:'An',off:'Aus'}};
 export const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const finite=Number.isFinite;
 export function parseValue(raw,p){

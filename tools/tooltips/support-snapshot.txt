@@ -13,6 +13,7 @@ minHeight|Mindesthöhe|f|mm|0.8|0|50
 miniBelow|Mini bis Höhe|f|mm|5|0|100
 pillarArea|Pfeiler ab Fläche|f|mm²|400|1|1000000
 boreMax|Bohrungen nicht stützen bis Ø|f|mm|0|0|40
+bridgeMax|Brücken frei bis|f|mm|10|0|30
 chamferMax|Fasen nicht stützen bis Breite|f|mm|3|0|10
 chamferTol|Fase: steiler als Schwelle|f|°|5|0|30
 style|Stützstil|e||"pillar"|||auto,pillar,mini,tree,fan,gusset
@@ -21,6 +22,7 @@ branchAngle|Astwinkel|f|°|40|10|55
 thicken|Verdickung|f|%|30|0|200
 fanCount|Spitzen je Fächer|f||7|2|15
 contactWidth|Kontaktbreite|f|mm|4|1.2|12
+tipMode|Spitzen|e||"strong"|||strong,gentle
 tipWidth|Halsbreite|f|mm|2.4|0.8|10
 tipHeight|Spitzenhöhe|f|mm|1.5|0.3|10
 baseWidth|Fußbreite|f|mm|7|1.2|40

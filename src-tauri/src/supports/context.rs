@@ -200,6 +200,12 @@ impl<'a> Context<'a> {
 
     /// Auflage auf dem Modell direkt unter `at`.
     pub fn landing(&self, at: Point) -> Option<Landing> {
+        self.landing_within(at, f64::INFINITY)
+    }
+
+    /// Wie `landing`, aber nur, wenn der Fuß höchstens `drop` mm unter `at` liegen kann. Tiefere wären dem Aufrufer zu teuer;
+    /// das steht schon nach der billigen Höhenabfrage fest.
+    pub fn landing_within(&self, at: Point, drop: f64) -> Option<Landing> {
         if self.bed_only {
             return None;
         }
@@ -216,6 +222,9 @@ impl<'a> Context<'a> {
             return None;
         }
         let limit = (z + 1e-6).min(floor + self.env.bottom_gap + 3.0 * self.env.layer + r);
+        if z - limit > drop + 1e-6 {
+            return None;
+        }
         let radii = [r, r.min(1.1 * self.env.line_width)];
         for &radius in &radii[..if radii[0] == radii[1] { 1 } else { 2 }] {
             let mut bottom = self.boundary_above(floor + self.below - 2e-4);

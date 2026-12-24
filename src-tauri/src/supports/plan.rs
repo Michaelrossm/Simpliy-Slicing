@@ -930,7 +930,9 @@ impl Entry<'_> {
         // Von „Gemischt“ gewählte Formen müssen sich gegen Baum und Säule behaupten.
         let spacing = self.item.data.settings.spacing;
         let goal = super::adaptive::Goal::of(&self.item.data.settings.optimize_goal);
+        let clock = std::time::Instant::now();
         super::candidates::choose(&Context::new(field, self.env, self.item.bed, bed_only), &mut contacts, goal, |p| as_column(p, spacing));
+        profile(&format!("formwahl {} ms", clock.elapsed().as_millis()));
         let mut round = 0;
         let mut give_rounds = 0;
         while !contacts.is_empty() {

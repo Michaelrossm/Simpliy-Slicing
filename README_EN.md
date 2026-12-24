@@ -86,7 +86,7 @@ The first-run setup creates printer, nozzle and material from the printer catalo
 
 ## Experimental
 
-Automatic gusset and fan support selection (off by default until test prints exist), custom zones, and the nozzle guideline values for printers without maker values.
+Automatic gusset and fan support selection (on by default, not yet confirmed by test prints; set the value to 0 to turn it off), custom zones, and the nozzle guideline values for printers without maker values.
 
 ## License
 

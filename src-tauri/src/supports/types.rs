@@ -12,6 +12,8 @@ pub const FALLBACK_WIDTH: f64 = 2.4;
 /// Kleinster Hals und Ast der eigenen Stützen aus dem Prozess (FDM, 0,4-mm-Düse).
 pub const FDM_TIP_MIN: f64 = 2.0;
 pub const FDM_BODY_MIN: f64 = 3.0;
+/// Anteil von Hals und Kontakt bei schonenden Spitzen.
+const GENTLE_TIP: f64 = 0.6;
 
 /// Pfeiler und Mini, die auf dem Teil stehen, baut das Programm als gerade Saeule.
 /// Prusa legt deren unterste Lage auf gekruemmte Flaechen, eine Bahn haengt dann in der Luft.
@@ -233,6 +235,10 @@ pub struct Settings {
     pub chamfer_max: f64,
     /// Wie viel Grad steiler als die Schwelle ein Streifen noch als Fase gilt.
     pub chamfer_tol: f64,
+    /// Ebene Bruecken, die auf beiden Seiten aufliegen, bis zu dieser Spannweite in mm nicht stuetzen (0 = aus).
+    pub bridge_max: f64,
+    /// Spitzen: „strong“ (stabil) oder „gentle“ (schonend, kleinere Kontakte fuer sichtbare Flaechen).
+    pub tip_mode: String,
     /// Zusaetzlich druckbarer Ueberhang in Grad (Drucker/Kuehlung): senkt die Schwelle, es wird weniger gestuetzt.
     pub printable_extra: f64,
     /// Zusatzwinkel aus den Prusa-Ueberhangparametern des Prozesses ableiten (dynamische Ueberhangtempi, Ueberhang-Luefter).
@@ -320,6 +326,8 @@ impl Default for Settings {
             use_process: true,
             chamfer_max: 3.0,
             chamfer_tol: 5.0,
+            bridge_max: 10.0,
+            tip_mode: "strong".into(),
             printable_extra: 0.0,
             printable_auto: false,
             printable_bonus: 0.0,
@@ -344,11 +352,14 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Masse neuer Stuetzen. „Schonend“ verkleinert Hals und Kontakt auf 60 % (0,4-mm-Duese: Hals 1,2 mm, Kontakt 2,4 mm).
     pub fn shape(&self) -> Shape {
+        let share = if self.tip_mode == "gentle" { GENTLE_TIP } else { 1.0 };
+        let fit = |name: &str, value: f64| SHAPE.iter().find(|(n, ..)| *n == name).map_or(value, |(_, _, low, high)| value.clamp(*low, *high));
         Shape {
             body_width: self.body_width,
-            tip_width: self.tip_width,
-            contact_width: self.contact_width,
+            tip_width: if share < 1.0 { fit("tipWidth", self.tip_width * share) } else { self.tip_width },
+            contact_width: if share < 1.0 { fit("contactWidth", self.contact_width * share) } else { self.contact_width },
             tip_height: self.tip_height,
             base_width: self.base_width,
             base_height: self.base_height,
@@ -457,6 +468,7 @@ impl Settings {
         choice("style", &self.style, &["auto", "pillar", "mini", "tree", "fan", "gusset"])?;
         choice("contactPattern", &self.contact_pattern, &["process", "rectilinear", "grid", "concentric"])?;
         choice("contactLoops", &self.contact_loops, &["process", "on", "off"])?;
+        choice("tipMode", &self.tip_mode, &["strong", "gentle"])?;
         choice("bodyPattern", &self.body_pattern, &BODY_PATTERNS)?;
         choice("optimizeGoal", &self.optimize_goal, &super::adaptive::GOALS)?;
         for (name, value) in [
@@ -484,6 +496,7 @@ impl Settings {
         range("miniWidth", self.mini_width, 0.8, 6.0)?;
         range("boreMax", self.bore_max, 0.0, 40.0)?;
         range("chamferMax", self.chamfer_max, 0.0, 10.0)?;
+        range("bridgeMax", self.bridge_max, 0.0, 30.0)?;
         range("chamferTol", self.chamfer_tol, 0.0, 30.0)?;
         range("printableExtra", self.printable_extra, 0.0, 30.0)?;
         range("contactLayers", f64::from(self.contact_layers), 0.0, 8.0)?;

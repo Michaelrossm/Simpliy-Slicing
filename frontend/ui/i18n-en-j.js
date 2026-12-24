@@ -387,4 +387,9 @@ export const PAIRS_J = [
 ["PrusaSlicer {} ist nicht in Simpliys Engine-Ordner installiert.", "PrusaSlicer {} is not installed in Simpliy's engine folder."],
 ["Die aktive Engine kann nicht gelöscht werden. Bitte zuerst eine andere Version verwenden.", "The active engine cannot be deleted. Please use another version first."],
 ["Löschen fehlgeschlagen: {}", "Delete failed: {}"],
+["Brücken frei bis", "Leave bridges free up to"],
+["Spitzen", "Tips"],
+["Stabil", "Strong"],
+["Schonend (kleine Kontakte)", "Gentle (small contacts)"],
+["Schwache Stützkontakte erhalten ein Stützplättchen", "Adding a small support pad to weak contacts"],
 ];

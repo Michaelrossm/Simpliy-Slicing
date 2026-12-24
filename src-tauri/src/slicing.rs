@@ -315,8 +315,32 @@ pub async fn slice_preview(engine_path: String, job: project::Job) -> Result<Val
         let mut own_native = 0usize;
         let mut own_native_time: Option<(f64, f64)> = None;
         let mut adaptive_note: Option<String> = None;
+        let mut padded = 0usize;
         if let Some(mut base) = current_base.filter(|_| !prepared.checks.is_empty()) {
             let current_report = |path: &PathBuf, prepared: &supports::job::Prepared| gcode::load(&path.to_string_lossy(), |_| {}).ok().map(|preview| supports::inspect::inspect(&preview, &prepared.checks));
+            // Zuerst der billigste Weg bei schwachem Kontakt: ein Plättchen in der Höhe, die durch dicke Brücken fehlt.
+            // Übernommen nur, wenn weniger Kontakte schwach sind und sonst nichts schlechter ist.
+            if let Some(before) = current_report(&path, &prepared).filter(|r| !r.weak.is_empty()) {
+                let mut candidate_job = base.clone();
+                let pads = supports::job::add_bridge_pads(&mut candidate_job, &before.weak);
+                if pads > 0 {
+                    set_job_status("Schwache Stützkontakte erhalten ein Stützplättchen");
+                    if let Some(trial) = slice_trial(&engine, &trials, &candidate_job) {
+                        let weak = trial.report.weak.len();
+                        let accepted = trial.collision_free && weak < before.weak.len() && trial.report.not_worse_than(&before)
+                            && trial.report.floating.len() <= before.floating.len();
+                        supports::plan::profile(&format!("Stützplättchen: {pads} ergänzt, schwach {} -> {weak}, kollisionsfrei {}, schwebend {} -> {}, übernommen {accepted}",
+                            before.weak.len(), trial.collision_free, before.floating.len(), trial.report.floating.len()));
+                        if accepted {
+                            let _ = fs::remove_file(&path);
+                            path = trial.path; sliced = trial.sliced; prepared = trial.prepared;
+                            base = candidate_job;
+                            padded = before.weak.len() - weak;
+                        } else { let _ = fs::remove_file(&trial.path); }
+                    }
+                    if engine::cancelled() { return Err("Slicing abgebrochen.".into()); }
+                }
+            }
             // 1. Prusa-Pfeiler mit zu schwachem Kontakt (feine Schichten) als eigene Stütze.
             //    Erst nur die schwachen Pfeiler, dann ihre Kontaktgruppe, dann (falls die Mischung am Bett kollidiert) alle
             //    Pfeiler des betroffenen Modells. Die erste gültige Stufe gewinnt; so bleibt der Eingriff (und die Druckzeit) klein.
@@ -436,6 +460,7 @@ pub async fn slice_preview(engine_path: String, job: project::Job) -> Result<Val
                     if prepared.has_automatic_trial() && fallback_note.is_none() {text.push_str(", automatische Prusa-Stuetzen ausserhalb der Schutzbereiche geprueft");}
                     if replaced>0 {text.push_str(&format!(", {replaced} Stützen wegen schwebender Bahnen ersetzt"));}
                     if propped>0 {text.push_str(&format!(", {propped} Stützblöcke unter schwebenden Bahnen ergänzt"));}
+                    if padded>0 {text.push_str(&format!(", {padded} schwache Kontakte mit Stützplättchen verbessert"));}
                     if repaired>0 {text.push_str(&format!(", {repaired} schwache Kontakte mit Prusa verbessert"));}
                     if own_native>0 {text.push_str(&format!(", {own_native} Prusa-Pfeiler wegen zu schwachem Kontakt als eigene Stütze gebaut"));}
                     if let Some((a,b))=own_native_time.filter(|(a,b)| *a>0.0 && b>a) {

@@ -193,9 +193,11 @@ fn refine_shapes(world: &World, lookup: &Lookup, supports: &mut [Support], areas
     };
     let tree = |p: &Support| p.style.as_deref() == Some("tree");
     if s.allow_gusset && s.gusset_reach > 0.0 && s.placement != "buildplate" {
-        for support in supports.iter_mut().filter(|p| tree(p)) {
+        // Die Wandsuche hängt nur vom Modell ab, nicht von den anderen Stützen: auf alle Kerne verteilen.
+        let walls = super::shapes::par_map(supports, |_, p| if tree(p) { wall_distance(world, lookup, p, s) } else { None });
+        for (support, wall) in supports.iter_mut().zip(walls) {
             let height = support.surface_z - support.bottom_z;
-            let Some(reach) = wall_distance(world, lookup, support, s) else { continue };
+            let Some(reach) = wall else { continue };
             // Über dem Bett lohnt es nur, wenn der Weg zur Wand deutlich kürzer ist als nach unten.
             if support.landing.as_deref() == Some("model") || reach <= height * GUSSET_SHARE {
                 set(support, "gusset");
@@ -488,12 +490,90 @@ pub struct Generated {
     pub truncated: bool,
 }
 
+/// Flacher als das (Kosinus von rund 1 Grad) gilt eine Unterseite als waagerechte Bruecke.
+const BRIDGE_FLAT: f64 = -0.99985;
+const BRIDGE_ROW: f64 = 0.5; // mm zwischen den geprueften Bahnen
+
+/// Waagerechte Flaechen, die der Drucker frei ueberspannt: In einer gemeinsamen Richtung ist jede Bahn hoechstens `most` mm lang
+/// und liegt an beiden Enden auf dem Teil auf. Auskragungen, freie Ecken und Inseln erfuellen das nicht und bleiben gestuetzt.
+fn short_bridges(world: &World, lookup: &Lookup, surface: &Surface, most: f64) -> Vec<i64> {
+    if most <= 0.0 { return Vec::new(); }
+    let mut regions: FastMap<i64, Option<Vec<&Face>>> = FastMap::default();
+    for face in &world.faces {
+        let region = surface.region[face.id];
+        if region < 0 { continue; }
+        let list = regions.entry(region).or_insert_with(|| Some(Vec::new()));
+        if face.nz > BRIDGE_FLAT { *list = None; }
+        if let Some(list) = list { list.push(face); }
+    }
+    let flat: Vec<(i64, Vec<&Face>)> = regions.into_iter().filter_map(|(region, list)| Some((region, list?))).collect();
+    let mut found: Vec<i64> = super::shapes::par_map(&flat, |_, (region, faces)| bridgeable(world, lookup, faces, most).then_some(*region)).into_iter().flatten().collect();
+    found.sort_unstable();
+    found
+}
+
+fn bridgeable(world: &World, lookup: &Lookup, faces: &[&Face], most: f64) -> bool {
+    let z = faces.iter().map(|f| f.min[2]).fold(f64::INFINITY, f64::min);
+    if faces.iter().any(|f| f.max[2] > z + 0.1) { return false; }
+    // Richtungen der laengsten Kanten und quer dazu, dazu die Achsen: Dort liegen die kuerzesten Spannweiten.
+    let mut turns: FastMap<i64, f64> = FastMap::default();
+    for face in faces {
+        for (p, q) in [(face.a, face.b), (face.b, face.c), (face.c, face.a)] {
+            let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+            *turns.entry((dy.atan2(dx).to_degrees().round() as i64).rem_euclid(90)).or_insert(0.0) += dx.hypot(dy);
+        }
+    }
+    let mut turns: Vec<(i64, f64)> = turns.into_iter().collect();
+    turns.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    turns.truncate(6);
+    turns.iter().map(|t| t.0).chain([0, 45]).flat_map(|t| [t, t + 90]).any(|degrees| {
+        let angle = degrees as f64 * PI / 180.0;
+        let (ux, uy) = (angle.cos(), angle.sin());
+        let turned = |p: [f64; 3]| [p[0] * ux + p[1] * uy, p[1] * ux - p[0] * uy];
+        let mut rows: FastMap<i64, Vec<(f64, f64)>> = FastMap::default();
+        for face in faces {
+            let c = [face.a, face.b, face.c].map(turned);
+            let low = c.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
+            let high = c.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max);
+            for row in (low / BRIDGE_ROW - 0.5).ceil() as i64..=(high / BRIDGE_ROW - 0.5).floor() as i64 {
+                let v = (row as f64 + 0.5) * BRIDGE_ROW;
+                let (mut from, mut to) = (f64::INFINITY, f64::NEG_INFINITY);
+                for (p, q) in [(c[0], c[1]), (c[1], c[2]), (c[2], c[0])] {
+                    if (p[1] - v) * (q[1] - v) > 0.0 || (p[1] - q[1]).abs() < 1e-12 { continue; }
+                    let u = p[0] + (q[0] - p[0]) * (v - p[1]) / (q[1] - p[1]);
+                    from = from.min(u);
+                    to = to.max(u);
+                }
+                if to > from { rows.entry(row).or_default().push((from, to)); }
+            }
+        }
+        let carried = |u: f64, v: f64| {
+            let (x, y) = (u * ux - v * uy, u * uy + v * ux);
+            let near: Vec<&Face> = world.faces_at(lookup, x, y).collect();
+            inside_before_surface(&near, x, y, z - 0.3)
+        };
+        !rows.is_empty() && rows.into_iter().all(|(row, mut spans)| {
+            let v = (row as f64 + 0.5) * BRIDGE_ROW;
+            spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut whole: Vec<(f64, f64)> = Vec::new();
+            for span in spans {
+                match whole.last_mut() {
+                    Some(last) if span.0 <= last.1 + 0.02 => last.1 = last.1.max(span.1),
+                    _ => whole.push(span),
+                }
+            }
+            // Auflage auf mindestens zwei Bahnbreiten, sonst haelt der Anfang der Bruecke nicht.
+            whole.iter().all(|&(a, b)| b - a <= most + 1e-6 && [a - 0.3, a - 0.9, b + 0.3, b + 0.9].iter().all(|&u| carried(u, v)))
+        })
+    })
+}
+
 /// `only`: nur die Ueberhangflaeche dieses Dreiecks fuellen.
 pub fn automatic(world: &World, s: &Settings, only: Option<usize>) -> Generated {
     let lookup = world.lookup(s.spacing);
     let pitch = if s.style == "mini" { s.mini_width.max(1.0) } else { s.spacing };
     let angle = s.effective_angle();
-    let analysed = (s.detect_edges || s.detect_minima || s.min_area > 0.0 || s.bore_max > 0.0 || s.chamfer_max > 0.0 || s.style == "auto" || only.is_some())
+    let analysed = (s.detect_edges || s.detect_minima || s.min_area > 0.0 || s.bore_max > 0.0 || s.chamfer_max > 0.0 || s.bridge_max > 0.0 || s.style == "auto" || only.is_some())
         .then(|| Surface::analyse(&world.vertices, &world.indices, angle));
     let mut wanted = -1;
     if let (Some(face), Some(surface)) = (only, &analysed) {
@@ -509,6 +589,7 @@ pub fn automatic(world: &World, s: &Settings, only: Option<usize>) -> Generated 
         (Some(surface), None) => {
             let mut list = super::surface_kinds::small_bores(surface, s.bore_max);
             list.extend(super::surface_kinds::chamfers(surface, angle, s.chamfer_tol, s.chamfer_max));
+            list.extend(short_bridges(world, &lookup, surface, s.bridge_max));
             list
         }
         _ => Vec::new(),
@@ -784,6 +865,36 @@ mod tests {
             assert_eq!(s.surface_z, 10.0);
         }
         assert!(at_xy(&world, 20.0, 20.0, &settings(), "m").is_some());
+    }
+
+    #[test]
+    fn short_bridges_resting_on_both_sides_stay_free() {
+        // Balken auf zwei Pfosten, lichte Weite `gap` mm, Pfosten 6 mm breit.
+        let portal = |gap: f64| boxes(&[
+            [6.0, 20.0, 20.0, 50.0 - gap / 2.0 - 3.0, 50.0, 10.0], [6.0, 20.0, 20.0, 50.0 + gap / 2.0 + 3.0, 50.0, 10.0],
+            [gap, 20.0, 4.0, 50.0, 50.0, 18.0],
+        ]);
+        let count = |world: &World, bridge_max: f64| automatic(world, &Settings { bridge_max, ..settings() }, None).supports.len();
+        assert_eq!(count(&portal(9.0), 10.0), 0);
+        assert!(count(&portal(9.0), 0.0) > 0, "abschaltbar");
+        assert!(count(&portal(9.0), 6.0) > 0);
+        assert!(count(&portal(14.0), 10.0) > 0, "zu weit");
+        // Nur einseitig aufgelegt (Auskragung) wird immer gestuetzt.
+        let ledge = boxes(&[[6.0, 20.0, 20.0, 42.0, 50.0, 10.0], [8.0, 20.0, 4.0, 49.0, 50.0, 18.0]]);
+        assert!(count(&ledge, 10.0) > 0);
+        // Flaeche fuellen von Hand ueberschreibt die Regel.
+        let world = portal(9.0);
+        let under = world.faces.iter().find(|f| f.nz < -0.9 && f.min[2] > 1.0).unwrap().id;
+        assert!(!automatic(&world, &settings(), Some(under)).supports.is_empty());
+    }
+
+    #[test]
+    fn gentle_tips_are_smaller_but_keep_the_trunk() {
+        let strong = settings().shape();
+        let gentle = Settings { tip_mode: "gentle".into(), ..settings() }.shape();
+        assert!((gentle.contact_width - 0.6 * strong.contact_width).abs() < 1e-9 && gentle.tip_width < strong.tip_width);
+        assert_eq!((gentle.body_width, gentle.base_width), (strong.body_width, strong.base_width));
+        assert!(Settings { tip_mode: "weich".into(), ..settings() }.check().is_err());
     }
 
     #[test]

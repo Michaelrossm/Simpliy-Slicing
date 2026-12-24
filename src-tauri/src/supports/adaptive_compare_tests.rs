@@ -167,6 +167,11 @@ fn adaptive_compare_real_engine() {
                     if let Some(spacing) = std::env::var("SIMPLIY_COMPARE_SPACING").ok().and_then(|v| v.parse().ok()) {
                         settings.spacing = spacing;
                     }
+                    // Messläufe: weitere Stützeneinstellungen „schlüssel=wert;…“ (z. B. gussetReach=0;tipMode=gentle).
+                    for pair in std::env::var("SIMPLIY_COMPARE_SETTINGS").unwrap_or_default().split(';').filter(|s| !s.trim().is_empty()) {
+                        let (key, value) = pair.split_once('=').expect("schlüssel=wert");
+                        settings = settings.changed(key.trim(), serde_json::from_str(value.trim()).unwrap_or_else(|_| json!(value.trim()))).expect("Stützeneinstellung");
+                    }
                     if let Ok(style) = std::env::var("SIMPLIY_COMPARE_STYLE") {
                         settings.style = style;
                     }

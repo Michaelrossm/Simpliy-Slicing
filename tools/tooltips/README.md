@@ -1,7 +1,7 @@
 # Simpliy Slicing – kontextabhängige Parameterhilfe
 
 ## Umfang und Stand (2026-12-08, eingebaut)
-406 Einträge: 357 Prozessparameter (356 Engine-Katalogeinträge + Düse), 48 Einstellungen des eigenen Stützengenerators (neu gegenüber dem gelieferten Paket: `optimizeGoal`, `gussetReach`, `fanArea`, `repairFloating`), 1 Texthilfe zur Werkzeugkopfauswahl. Texte zweisprachig, Grafiken schematisch (eigene SVG, nicht maßstabsgetreu). Das gelieferte Paket beruhte auf einem älteren Code-Stand (29.11.2026); Abweichungen wurden am aktuellen Code geprüft und korrigiert (Stützenaufbau, Kontaktlagen, englische Stützentexte, Programmname, deutsche Auswahlwerte und Einheiten, eigene Bilder für Fächer, Knotenblech, Gemischt, Mini, Kante, Tiefpunkt).
+412 Einträge: 361 Prozessparameter (360 Engine-Katalogeinträge + Düse), 50 Einstellungen des eigenen Stützengenerators (neu gegenüber dem gelieferten Paket: `optimizeGoal`, `gussetReach`, `fanArea`, `repairFloating`), 1 Texthilfe zur Werkzeugkopfauswahl. Texte zweisprachig, Grafiken schematisch (eigene SVG, nicht maßstabsgetreu). Das gelieferte Paket beruhte auf einem älteren Code-Stand (29.11.2026); Abweichungen wurden am aktuellen Code geprüft und korrigiert (Stützenaufbau, Kontaktlagen, englische Stützentexte, Programmname, deutsche Auswahlwerte und Einheiten, eigene Bilder für Fächer, Knotenblech, Gemischt, Mini, Kante, Tiefpunkt).
 
 ## Dateien
 - Quelle der Texte: `help-source.txt` (`key|de|en|kind|descDe|descEn`), Schlüssellisten `engine-snapshot.txt`, `support-snapshot.txt`.

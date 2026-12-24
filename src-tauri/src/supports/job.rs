@@ -197,6 +197,38 @@ pub fn weak_native_as_own(job: &mut project::Job, weak: &[[f64; 3]], level: u8) 
     changed
 }
 
+/// Plättchen unter schwache Kontakte, die durch dicke Brücken entstehen. Am G-Code belegt (2026-12-24): Mit dicken
+/// Brücken endet Prusas Stütze unter dem ersten Streifen einer gerundeten Unterseite um „Düse − Schichthöhe“ zu tief
+/// (0,4er Düse, 0,1 mm Schicht: 0,5 statt 0,2 mm Abstand). Genau dieses Stück wird als örtlicher Stützblock ergänzt;
+/// die Einstellungen bleiben unverändert. Nur ein Kandidat für die Nachprüfung. Rückgabe: Zahl der Plättchen.
+pub fn add_bridge_pads(job: &mut project::Job, weak: &[[f64; 3]]) -> usize {
+    let print = &job.config["configuration"]["print_settings"];
+    if print["thick_bridges"] != json!(true) { return 0; }
+    let (Some(layer), Some(gap)) = (number(&print["layer_height"]), number(&print["support_material_contact_distance"])) else { return 0 };
+    let Some(plate) = job.support_plate.as_ref() else { return 0 };
+    let nozzle = plate.models.iter().filter(|input| super::input::aligned(input).settings.repair_floating).find_map(|input| number(input.resolved.get("nozzle_diameter")?));
+    let Some(lift) = nozzle.map(|nozzle| nozzle - layer).filter(|lift| *lift > 0.02) else { return 0 };
+    let half = PROP_SIDE / 2.0;
+    let mut added = 0;
+    for &[x, y, z] in weak {
+        let block = [x - half, y - half, z - gap - lift, x + half, y + half, z - gap];
+        if block[2] > 0.0 && !job.props.contains(&block) {
+            job.props.push(block);
+            added += 1;
+        }
+    }
+    added
+}
+
+/// Zahl aus einem Prozesswert: als Zahl, Text oder Liste je Werkzeug.
+fn number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Array(list) => list.first().and_then(number),
+        Value::String(text) => text.trim().parse().ok(),
+        other => other.as_f64(),
+    }
+}
+
 /// Zielrichtung der adaptiven Optimierung, falls im Auftrag angepasste automatische Stützen stehen.
 pub fn adaptive_goal(job: &project::Job) -> Option<super::adaptive::Goal> {
     let plate = job.support_plate.as_ref()?;
@@ -954,7 +986,12 @@ fn body_checks(plan: &ModelPlan, undersides: Vec<Vec<[f64; 3]>>) -> Vec<Check> {
         let width = plan.env.line_width;
         checks.push(Check::Anchor { x: shoe.wall[0], y: shoe.wall[1], z: shoe.wall[2], r: shoe.half_width + width, height: shoe.height, depth: shoe.bond + ANCHOR_SLACK, layer: plan.env.layer });
     }
-    for branch in &plan.branches {
+    // Nachbarn sind die Aeste derselben Stuetzgruppe: Nur sie wachsen in einer Vereinigung ineinander.
+    let mut group_of: Vec<std::ops::Range<usize>> = (0..plan.branches.len()).map(|i| i..i + 1).collect();
+    for group in plan.groups.iter() {
+        for i in group.branches.clone() { group_of[i] = group.branches.clone(); }
+    }
+    for (index, branch) in plan.branches.iter().enumerate() {
         let mut previous = f64::INFINITY;
         for pair in branch.windows(2) {
             let (a, b) = (pair[0], pair[1]);
@@ -963,10 +1000,43 @@ fn body_checks(plan: &ModelPlan, undersides: Vec<Vec<[f64; 3]>>) -> Vec<Check> {
                 continue;
             }
             previous = z;
-            checks.push(Check::Branch { x: a[0] + (b[0] - a[0]) * 0.5, y: a[1] + (b[1] - a[1]) * 0.5, z, r: a[3] + (b[3] - a[3]) * 0.5, layer });
+            let own = [a[0] + (b[0] - a[0]) * 0.5, a[1] + (b[1] - a[1]) * 0.5, a[3] + (b[3] - a[3]) * 0.5];
+            let [x, y, r] = outer_wall(&plan.branches[group_of[index].clone()], own, z);
+            checks.push(Check::Branch { x, y, z, r, layer });
         }
     }
     checks
+}
+
+/// Welche Wand auf Hoehe `z` wirklich gedruckt wird: Liegt der Ast (`x, y, r`) dort vollstaendig in einem dickeren, hat er keine
+/// eigene Wand mehr. Geprueft wird dann die Wand des umschliessenden Astes, die Pruefstelle entfaellt nicht.
+fn outer_wall(branches: &[Vec<[f64; 4]>], own: [f64; 3], z: f64) -> [f64; 3] {
+    let mut best = own;
+    for pair in branches.iter().flat_map(|branch| branch.windows(2)) {
+        let (a, b) = (pair[0], pair[1]);
+        if a[2] - b[2] < 1e-9 || z > a[2] || z < b[2] { continue; }
+        let f = (a[2] - z) / (a[2] - b[2]);
+        let [x, y, r] = [0, 1, 3].map(|k| a[k] + (b[k] - a[k]) * f);
+        if r > best[2] && (x - own[0]).hypot(y - own[1]) + own[2] <= r + 1e-6 { best = [x, y, r]; }
+    }
+    best
+}
+
+#[cfg(test)]
+mod outer_wall_tests {
+    use super::outer_wall;
+
+    #[test]
+    fn an_enclosed_arm_is_checked_at_the_wall_around_it() {
+        let thin = vec![[10.0, 10.0, 12.0, 1.5], [10.0, 10.0, 8.0, 1.5]];
+        let thick = vec![[12.0, 10.0, 14.0, 3.0], [10.0, 10.0, 8.0, 3.6]];
+        let trees = [thin, thick];
+        let wall = outer_wall(&trees, [10.0, 10.0, 1.5], 10.0);
+        assert!(wall[2] > 3.0 && wall[0] > 10.0, "{wall:?}");
+        // Ragt er heraus oder liegt der dicke Ast auf anderer Hoehe, bleibt die eigene Wand Pruefstelle.
+        assert_eq!(outer_wall(&trees, [13.0, 10.0, 1.5], 10.0), [13.0, 10.0, 1.5]);
+        assert_eq!(outer_wall(&trees, [10.0, 10.0, 1.5], 7.0), [10.0, 10.0, 1.5]);
+    }
 }
 
 #[cfg(test)]
@@ -1031,5 +1101,29 @@ mod merged_solid_tests {
         let overlapping = [1.0, 0.5, 0.5, 3.0, 2.5, 2.0];
         let found = merged_solids(&[a, apart, overlapping]);
         assert_eq!(found, vec![a, overlapping], "durchdringende Quader werden voll gefuellt, der freie nicht");
+    }
+}
+
+#[cfg(test)]
+mod bridge_pad_tests {
+    use serde_json::json;
+
+    #[test]
+    fn pads_fill_exactly_the_height_lost_to_thick_bridges() {
+        let job = |thick: bool, layer: f64| -> crate::project::Job {
+            serde_json::from_value(json!({"config": {"configuration": {"print_settings": {"thick_bridges": thick, "layer_height": layer, "support_material_contact_distance": 0.2}}},
+                "models": [], "supportPlate": {"bed": {"minX": 0.0, "maxX": 200.0, "minY": 0.0, "maxY": 200.0},
+                    "models": [{"id": "a", "path": "a.stl", "signature": "", "rows": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], "offset": [0.0, 0.0, 0.0],
+                        "resolved": {"nozzle_diameter": [0.4]}}]}})).unwrap()
+        };
+        let weak = [[60.0, 90.0, 34.0]];
+        assert_eq!(super::add_bridge_pads(&mut job(false, 0.1), &weak), 0, "ohne dicke Brücken fehlt nichts");
+        assert_eq!(super::add_bridge_pads(&mut job(true, 0.4), &weak), 0, "Schicht so hoch wie die Düse: nichts fehlt");
+        let mut local = job(true, 0.1);
+        assert_eq!(super::add_bridge_pads(&mut local, &weak), 1);
+        let block = local.props[0];
+        assert!((block[2] - 33.5).abs() < 1e-9 && (block[5] - 33.8).abs() < 1e-9, "{block:?}");
+        assert_eq!(local.config["configuration"]["print_settings"]["thick_bridges"], json!(true), "Einstellung bleibt");
+        assert_eq!(super::add_bridge_pads(&mut local, &weak), 0, "kein zweites Plättchen");
     }
 }

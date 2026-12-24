@@ -61,6 +61,9 @@ export function renderSupportPanel(s) {
   const note = text => `<p class="d-note">${text}</p>`;
   const info = (label, value) => `<div class="d-info"><span>${label}</span><b>${value}</b></div>`;
 
+  // „Schonend“ verkleinert Hals und Kontakt neuer Stützen auf 60 %: weniger Spuren auf sichtbaren Flächen, dafür weniger Halt.
+  const tips = () => choice('Spitzen', 'tipMode', [['strong', 'Stabil'], ['gentle', 'Schonend (kleine Kontakte)']]);
+
   const place = {
     surfaces: () => check('Werte aus dem Prozess übernehmen', 'useProcess')
       + check('Überhangflächen erkennen', 'detectSurfaces')
@@ -79,6 +82,7 @@ export function renderSupportPanel(s) {
       + field('Knotenblech bis Wand', 'gussetReach', 1, 'mm', [0, 40])
       + field('Fächer bis Fläche', 'fanArea', 10, 'mm²', [0, 100000])
       + field('Bohrungen frei bis Ø', 'boreMax', 0.5, 'mm', [0, 40])
+      + field('Brücken frei bis', 'bridgeMax', 1, 'mm', [0, 30])
       + field('Fasen frei bis Breite', 'chamferMax', 0.5, 'mm', [0, 10])
       + field('Fasen steiler als', 'chamferTol', 1, '°', [0, 30])
       + check('Schwebende Bahnen reparieren', 'repairFloating'),
@@ -92,7 +96,7 @@ export function renderSupportPanel(s) {
     body: () => field('Astbreite', 'bodyWidth', 0.1, 'mm') + field('Astwinkel', 'branchAngle', 1, '°')
       + field('Verdickung', 'thicken', 5, '%') + field('Spitzen je Fächer', 'fanCount', 1, '')
       + choice('Optimierung', 'optimizeGoal', [['off', 'aus'], ['balanced', 'Intelligente Automatik'], ['stability', 'Maximale Stabilität'], ['material', 'Material sparen'], ['time', 'Druckzeit optimieren'], ['removal', 'Einfache Entfernbarkeit']]),
-    tip: () => field('Kontaktbreite', 'contactWidth', 0.1, 'mm') + field('Halsbreite', 'tipWidth', 0.1, 'mm') + field('Spitzenhöhe', 'tipHeight', 0.1, 'mm'),
+    tip: () => tips() + field('Kontaktbreite', 'contactWidth', 0.1, 'mm') + field('Halsbreite', 'tipWidth', 0.1, 'mm') + field('Spitzenhöhe', 'tipHeight', 0.1, 'mm'),
     base: () => field('Fußbreite', 'baseWidth', 0.5, 'mm') + field('Fußhöhe', 'baseHeight', 0.5, 'mm'),
     pattern: () => field('Stützen-Abstand', 'spacing', 0.5, 'mm', [0.5, 30])
       + field('Mini-Breite', 'miniWidth', 0.1, 'mm', [0.8, 6])
@@ -131,6 +135,7 @@ export function renderSupportPanel(s) {
     + check('Winkel und Breite aus dem Prozess', 'useProcess')
     + field('Überhangwinkel', 'overhangAngle', 1, '°', [0, 89.9])
     + field('Stützen-Abstand', 'spacing', 0.5, 'mm', [0.5, 30])
+    + tips()
     + `<button class="support-action full primary-action" data-action="support-generate" ${off}><span>Stützen erzeugen</span></button>`
     + `<button class="full" data-action="support-clear-all" ${s.count ? '' : 'disabled'}>Alle Stützen entfernen</button>`;
   // Manuell: Werkzeuge zum Setzen, Entfernen und Verschieben; die Einstellungen der neuen Stütze stehen direkt darunter.
@@ -141,6 +146,7 @@ export function renderSupportPanel(s) {
     + `<div class="support-group"><h5>Ändern</h5><div class="stack two">${['move', 'lock'].map(tool).join('')}</div></div>`
     + check('Winkel und Breite aus dem Prozess', 'useProcess')
     + field('Breite neuer Stützen', 'bodyWidth', 0.1, 'mm')
+    + tips()
     + `<button class="full" data-action="support-clear-auto" ${s.automatic?.length ? '' : 'disabled'}>Nur die automatischen entfernen</button>`;
   const open = tabs.fold === 'open';
   const extraManual = `<h5>Einstellungen übertragen</h5><div class="stack two">${['edit', 'editarea', 'take'].map(mode).join('')}</div>`

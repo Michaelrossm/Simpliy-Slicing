@@ -9,7 +9,7 @@ Stand: Version 0.0.2-alpha.1, 6. Dezember 2026. Frühe Alpha; kein Probedruck be
 - Warnungen zu Material, Temperaturen und Achstempo sperren nichts.
 
 ## Experimentell oder eingeschränkt
-- Automatische Knotenblech- und Fächerauswahl ist standardmäßig aus, bis Probedrucke vorliegen.
+- Automatische Knotenblech- und Fächerauswahl ist standardmäßig an (12 mm, 3000 mm²), aber noch nicht durch Probedrucke bestätigt.
 - Eigene Stützen für geschnittene Modelle fehlen.
 - Benutzerdefinierte Zonen sind in Entwicklung.
 - Linux ist für diesen Stand nicht erneut geprüft (siehe LINUX.md).

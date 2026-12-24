@@ -12,12 +12,19 @@ use std::sync::{Arc, Mutex};
 
 const BEND_COST: f64 = 5.0; // mm: ein Knick muss mindestens so viel Weg sparen
 const LANDING_COST: f64 = 3.0; // mm: Auflage auf dem Teil hinterlaesst Spuren
-const MERGE_DISTANCE: f64 = 14.0;
-const MERGE_LEVELS: usize = 3; // hoechstens drei Vereinigungen uebereinander
+const MERGE_DISTANCE: f64 = 14.0; // mm: Reichweite der ersten Vereinigungen und aller niedrigen Teile
+const MERGE_FAR: f64 = 40.0; // mm: groesste Reichweite tiefer gelegener Vereinigungen
+const MERGE_FAR_SHARE: f64 = 0.6; // Reichweite je mm Hoehe: darueber laege die Vereinigung zu nah am Bett
+const MERGE_NEAR_LEVELS: usize = 2; // so viele Runden verbinden erst nur nahe Nachbarn
+const MERGE_LEVELS: usize = 8; // hoechstens so viele Vereinigungen uebereinander
+const MERGE_MOST: usize = 32; // Spitzen je Stamm: mehr traegt der groesste Stamm nicht sinnvoll
 const MERGE_SAVING: f64 = 6.0; // mm, die eine Vereinigung mindestens spart
-const FAN_BODY_LIMIT: f64 = 4.0; // Faecherstamm: groesster Stamm = Vielfaches der Astbreite
 const BODY_LIMIT: f64 = 2.5; // groesster Stamm = Vielfaches der Astbreite
 const GROWTH: f64 = 0.12; // mm Radius je mm Hoehe
+/// Groesste freie Laenge je Durchmesser am Fuss: Hoehere Staemme werden nach unten breiter (bis `BODY_LIMIT`).
+const SLENDER_FOOT: f64 = 25.0;
+/// Steilste Verbreiterung nach unten: 5 Grad (mm Radius je mm Hoehe).
+const FOOT_TAPER: f64 = 0.0875;
 const TRUNK_ROOM_FACTOR: f64 = 2.0; // Vielfache der Stützlinienbreite: kleinster Stammradius, unter dem die Nachbarbegrenzung der Stämme entfällt
 const TRUNK_OVERLAP_FACTOR: f64 = 1.75; // Vielfache der Stützlinienbreite, um die Nachbarstämme einander durchdringen dürfen
 /// Gewünschter Stammradius nach der Nachbarbegrenzung. `room`: halbe lichte Weite zum nächsten Fuß, `first`: Radius am Stammkopf.
@@ -138,7 +145,7 @@ pub fn route_supports(ctx: &Context, contacts: &[Support], cache: &RouteCache) -
         }
         (shape, made, moved)
     };
-    let computed: Vec<(Shape, Option<Made>, bool)> = par_map(contacts, |_, support| heads(support));
+    let computed: Vec<(Shape, Option<Made>, bool)> = par_map_heavy(contacts, |_, support| heads(support));
     if crate::supports::plan::cancelled() {
         return Routed { groups: Vec::new(), segment_contacts: Vec::new(), heads: Vec::new(), branches: Vec::new(), routes: Vec::new(), dense: Vec::new(), feet: Vec::new(), strips: Vec::new(), solids: Vec::new() };
     }
@@ -174,7 +181,7 @@ pub fn route_supports(ctx: &Context, contacts: &[Support], cache: &RouteCache) -
     let mut tree_tips: Vec<usize> = (0..tips.len()).filter(|&i| tips[i].style == "tree" || tips[i].aside).collect();
     let fans = of_style(&tips, "fan");
     for group in neighbours(&tips, fans) {
-        let left = fan(ctx, &mut tips, group, &mut out);
+        let left = fan(ctx, &mut tips, group, &mut out, cache);
         tree_tips.extend(left);
     }
     let mut towards = None;
@@ -194,7 +201,7 @@ pub fn route_supports(ctx: &Context, contacts: &[Support], cache: &RouteCache) -
         tips[index].as_tree = !free && !matches!(tips[index].style.as_str(), "tree" | "pillar" | "mini");
     }
     crate::supports::plan::profile(&format!("  vor Baeumen {} ms", clock.elapsed().as_millis()));
-    trees(ctx, &mut tips, &tree_tips, &mut out, cache);
+    trees(ctx, &mut tips, &tree_tips, &mut out, cache, false);
     crate::supports::plan::profile(&format!("  Baeume {} ms", clock.elapsed().as_millis()));
 
     // Auch der Fuss ist Kontaktlage: Duenne Streifen an Schraegen verschluckt eine Wand.
@@ -371,7 +378,20 @@ fn heading(a: &Point, b: &Point) -> Option<[f64; 2]> {
 }
 
 fn turns_back(before: [f64; 2], after: Option<[f64; 2]>) -> bool {
-    after.is_some_and(|after| before[0] * after[0] + before[1] * after[1] < -0.02)
+    after.is_some_and(|after| before[0] * after[0] + before[1] * after[1] < -0.35)
+}
+
+/// Mittlere Laufrichtung zweier vereinigter Aeste, gewichtet nach Spitzen. Kommen sie von beiden Seiten, hebt sie sich auf:
+/// Der Stamm darf dann in jede Richtung weiterlaufen und sich weiter unten erneut vereinigen.
+fn mean_heading(a: Option<[f64; 2]>, wa: f64, b: Option<[f64; 2]>, wb: f64) -> [f64; 2] {
+    let (a, b) = (a.unwrap_or_default(), b.unwrap_or_default());
+    [0, 1].map(|k| (a[k] * wa + b[k] * wb) / (wa + wb))
+}
+
+/// Radius, den ein Ast oder Stamm mit so vielen Spitzen haben soll.
+fn carrying_radius(shape: &Shape, tips: usize) -> f64 {
+    let body = shape.body_width / 2.0;
+    (body * BODY_LIMIT).min(body * (1.0 + shape.thicken / 100.0 * tips.saturating_sub(1) as f64).sqrt())
 }
 
 #[derive(Clone)]
@@ -537,7 +557,11 @@ fn straight_route(ctx: &Context, at: Point, tan: f64, incoming: &[[f64; 2]], sea
                 best = Some(Path::to_bed(vec![at, turn, ground], to_bed));
                 break;
             }
-            let Some(rest) = ctx.landing(turn) else { continue };
+            // Der Fuß liegt nie über dem Knick: Billiger als das kann eine Auflage hier nicht werden, die teure Suche entfällt.
+            if bent_cost + LANDING_COST >= best_cost {
+                continue;
+            }
+            let Some(rest) = ctx.landing_within(turn, best_cost - bent_cost - LANDING_COST) else { continue };
             let to_part = bent_cost + arrive - rest.foot[2] + LANDING_COST;
             if to_part < best_cost {
                 best = Some(Path { points: vec![at, turn, rest.foot], cost: to_part, floor: rest.floor, pad: Some(rest.pad) });
@@ -608,8 +632,70 @@ pub(super) fn thickened(ctx: &Context, points: &[Point], wanted: f64, landed: bo
     out
 }
 
+/// Neigung des Uebergangs zwischen Vereinigung und Stamm (mm Radius je mm Hoehe).
+const COLLAR: f64 = 0.4;
+
+/// Beginnt den Weg genau mit `radius` und geht erst darunter stetig in seinen eigenen Radius ueber. Aeste und Stamm sind hohl:
+/// Spraenge der Radius an der Vereinigung, stuende die Wand der Aeste ueber dem Hohlraum oder neben dem Stamm in der Luft
+/// (am G-Code nachgewiesen: Stamm r 2,7 unter Aesten r 2,2). Schmaler als geprueft ist immer frei; breiter prueft `junction`.
+pub(super) fn collared(points: &[Point], radius: f64) -> Vec<Point> {
+    let (Some(&a), Some(&b)) = (points.first(), points.get(1)) else { return points.to_vec() };
+    let drop = a[2] - b[2];
+    let first = [a[0], a[1], a[2], radius];
+    if (a[3] - radius).abs() < 0.01 || drop < 1e-6 { return points.to_vec(); }
+    // Bis dahin hat der Uebergang den eigenen Radiusverlauf (hoechstens `GROWTH` steil) erreicht.
+    let need = (a[3] - radius).abs() / COLLAR;
+    let share = (need / drop).min(1.0);
+    let turn = [a[0] + (b[0] - a[0]) * share, a[1] + (b[1] - a[1]) * share, a[2] - drop * share, a[3] + (b[3] - a[3]) * share];
+    let mut out = vec![first, turn];
+    out.extend_from_slice(&points[if share > 0.999 { 2 } else { 1 }..]);
+    out
+}
+
+/// Ist der breitere Beginn `radius` am Anfang der Strecke `a`–`b` frei und lang genug fuer den Uebergang?
+fn collar_fits(ctx: &Context, a: Point, b: Point, radius: f64) -> bool {
+    if radius <= a[3] + 0.01 { return true; }
+    let drop = a[2] - b[2];
+    let need = (radius - a[3]) / COLLAR;
+    if drop < need { return false; }
+    let at = |share: f64| [a[0] + (b[0] - a[0]) * share, a[1] + (b[1] - a[1]) * share, a[2] - drop * share, radius];
+    ctx.clear(at(0.0), at(need / drop))
+}
+
+/// Groesste Auflage auf dem Teil als Vielfaches der Astbreite: Breiter hinterliesse sie unnoetig grosse Spuren.
+const LANDED_LIMIT: f64 = 1.8;
+
+/// Breitere Auflage auf dem Teil fuer einen vereinigten, senkrechten Stamm; None, wenn dort kein Platz ist.
+fn broad_landing(ctx: &Context, points: &[Point], wanted: f64) -> Option<super::context::Landing> {
+    let [at, foot] = [points[0], points[1]];
+    [1.0, 0.7, 0.4].into_iter().map(|share| at[3] + (wanted - at[3]) * share).filter(|r| *r > at[3] + 0.1).find_map(|r| {
+        ctx.landing([foot[0], foot[1], at[2], r]).filter(|below| (below.foot[3] - r).abs() < 1e-9 && at[2] - below.foot[2] > r)
+    })
+}
+
+/// Stamm gleichmaessig zum Fuss hin breiter bis `wanted`. Jedes Stueck wird geprueft; passt es nicht, wird der Zuwachs
+/// kleiner, zuletzt bleibt der gepruefte Weg.
+pub(super) fn widened_to_foot(ctx: &Context, points: &[Point], wanted: f64, landed: bool) -> Vec<Point> {
+    let last = points.len().saturating_sub(if landed { 2 } else { 1 });
+    if last == 0 { return points.to_vec(); }
+    let drop = points[0][2] - points[last][2];
+    let extra = (wanted - points[last][3]).min(FOOT_TAPER * drop);
+    for share in [1.0, 0.7, 0.4] {
+        let extra = extra * share;
+        if extra < 0.05 { break; }
+        let out: Vec<Point> = points.iter().enumerate().map(|(i, p)| {
+            let grown = if i <= last { p[3] + extra * (points[0][2] - p[2]) / drop } else { p[3] };
+            [p[0], p[1], p[2], grown]
+        }).collect();
+        if out[..=last].windows(2).all(|w| ctx.clear(w[0], w[1])) { return out; }
+    }
+    points.to_vec()
+}
+
 #[derive(Clone)]
 struct Node {
+    /// Dickster ankommender Ast: So breit beginnt der Stamm darunter, wo Platz ist.
+    thick: f64,
     at: Point,
     tan: f64,
     shape: Shape,
@@ -622,9 +708,18 @@ struct Node {
 /// `work` auf alle Kerne verteilen, Reihenfolge bleibt erhalten.
 /// Die Arbeit wird dynamisch verteilt (jeder Kern holt sich den nächsten Eintrag): Wege sind unterschiedlich teuer, feste Blöcke ließen Kerne leer warten.
 pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], work: impl Fn(usize, &T) -> R + Sync) -> Vec<R> {
+    par_map_with(items, 8, work)
+}
+
+/// Wie `par_map`, aber für wenige teure Aufgaben (ganze Wegsuchen, Kontaktinseln): schon ab zwei Aufgaben je ein Thread.
+pub(crate) fn par_map_heavy<T: Sync, R: Send>(items: &[T], work: impl Fn(usize, &T) -> R + Sync) -> Vec<R> {
+    par_map_with(items, 1, work)
+}
+
+fn par_map_with<T: Sync, R: Send>(items: &[T], per_worker: usize, work: impl Fn(usize, &T) -> R + Sync) -> Vec<R> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let token = crate::supports::plan::view_token();
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(items.len().div_ceil(8).max(1));
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(items.len().div_ceil(per_worker).max(1));
     if workers <= 1 {
         return items.iter().enumerate().map(|(i, item)| work(i, item)).collect();
     }
@@ -655,23 +750,23 @@ pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], work: impl Fn(usize, &T) ->
     parts.into_iter().flat_map(|(_, part)| part).collect()
 }
 
-fn trees(ctx: &Context, tips: &mut [Tip], members: &[usize], out: &mut Output, cache: &RouteCache) {
-    let timing = std::time::Instant::now();
-    let mut nodes: Vec<Node> = par_map(members, |_, &index| {
-            let tip = &tips[index];
-            let at = tip.points[tip.points.len() - 1];
-            let tan = (tip.shape.branch_angle * PI / 180.0).tan();
-            let route = cache.initial(ctx, at, tan);
-            Node { at, tan, shape: tip.shape, tips: vec![index], parts: vec![(tip.points.clone(), Arc::from([index]))], incoming: Vec::new(), route }
-        });
-    crate::supports::plan::profile(&format!("    Baum Startwege: {} Knoten, {} ms", nodes.len(), timing.elapsed().as_millis()));
+/// Wie ein Faecher seine Aeste sammelt.
+#[derive(Clone, Copy)]
+struct Gather {
+    middle: [f64; 2],
+    /// Immer die erste Stelle zur Mitte hin statt der sparsamsten.
+    inward: bool,
+}
 
+/// Runde fuer Runde die besten Paare vereinigen, bis nichts mehr lohnt.
+fn joined_up(ctx: &Context, mut nodes: Vec<Node>, tips: &[Tip], gather: Option<Gather>) -> Vec<Node> {
     for level in 0..MERGE_LEVELS {
-        if crate::supports::plan::cancelled() { return; }
+        if crate::supports::plan::cancelled() { break; }
         let stage = std::time::Instant::now();
-        let merges = join_candidates(ctx, &nodes, tips);
+        let merges = join_candidates(ctx, &nodes, tips, level >= MERGE_NEAR_LEVELS, gather);
         crate::supports::plan::profile(&format!("    Baum Vereinigung {level}: {} Kandidaten, {} ms", merges.len(), stage.elapsed().as_millis()));
         if merges.is_empty() {
+            if level < MERGE_NEAR_LEVELS { continue; }
             break;
         }
         let mut taken = vec![false; nodes.len()];
@@ -688,6 +783,36 @@ fn trees(ctx: &Context, tips: &mut [Tip], members: &[usize], out: &mut Output, c
         next.extend(joined);
         nodes = next;
     }
+    nodes
+}
+
+/// `gather`: Faecher. Die Spitzen sollen zusammenfinden, auch wenn der gemeinsame Stamm kaum Weg spart; Einzelne bleiben uebrig.
+fn trees(ctx: &Context, tips: &mut [Tip], members: &[usize], out: &mut Output, cache: &RouteCache, gather: bool) {
+    let timing = std::time::Instant::now();
+    let mut nodes: Vec<Node> = par_map_heavy(members, |_, &index| {
+            let tip = &tips[index];
+            let at = tip.points[tip.points.len() - 1];
+            let tan = (tip.shape.branch_angle * PI / 180.0).tan();
+            let route = cache.initial(ctx, at, tan);
+            Node { thick: at[3], at, tan, shape: tip.shape, tips: vec![index], parts: vec![(tip.points.clone(), Arc::from([index]))], incoming: Vec::new(), route }
+        });
+    crate::supports::plan::profile(&format!("    Baum Startwege: {} Knoten, {} ms", nodes.len(), timing.elapsed().as_millis()));
+
+    // Faecher sammeln sich zur Mitte ihrer Spitzen hin. Bleibt mit den sparsamsten Ansaetzen mehr als ein Stamm uebrig, laufen alle
+    // Aeste von Anfang an zur Mitte: etwas mehr Weg, dafuer reicht die Hoehe oefter fuer einen gemeinsamen Stamm.
+    let count = members.len().max(1) as f64;
+    let middle = members.iter().fold([0.0, 0.0], |sum, &t| [sum[0] + tips[t].x / count, sum[1] + tips[t].y / count]);
+    if gather {
+        let stems = |nodes: &[Node]| nodes.iter().filter(|node| node.route.is_some()).count();
+        let thrifty = joined_up(ctx, nodes.clone(), tips, Some(Gather { middle, inward: false }));
+        nodes = if stems(&thrifty) <= 1 { thrifty } else {
+            let inward = joined_up(ctx, nodes, tips, Some(Gather { middle, inward: true }));
+            if stems(&inward) < stems(&thrifty) { inward } else { thrifty }
+        };
+    } else {
+        nodes = joined_up(ctx, nodes, tips, None);
+    }
+    if crate::supports::plan::cancelled() { return; }
 
     let mut standing: Vec<(usize, Point)> = nodes
         .iter()
@@ -697,11 +822,12 @@ fn trees(ctx: &Context, tips: &mut [Tip], members: &[usize], out: &mut Output, c
     standing.sort_unstable_by(|a, b| a.1[0].total_cmp(&b.1[0]));
     // Stammradius je Knoten. Adaptiv: nach der tatsächlichen freien Länge (Vereinigung bis Fuß bzw. bis zur Strebe),
     // nicht nach der Gesamthöhe; höchstens bis zur üblichen Stammgrenze.
-    let plain: Vec<f64> = nodes.iter().map(|node| {
-        let body = node.shape.body_width / 2.0;
-        (body * BODY_LIMIT).min(body * (1.0 + node.shape.thicken / 100.0 * (node.tips.len() - 1) as f64).sqrt())
-    }).collect();
+    let plain: Vec<f64> = nodes.iter().map(|node| carrying_radius(&node.shape, node.tips.len())).collect();
     let targets: Vec<Option<f64>> = nodes.iter().map(|node| node.tips.iter().filter_map(|&t| tips[t].slender).reduce(f64::min)).collect();
+    let joined: Vec<f64> = nodes.iter().filter(|n| n.tips.len() > 1 && n.route.is_some())
+        .map(|n| n.at[2] / n.tips.iter().map(|&t| tips[t].top).fold(1e-6, f64::max)).collect();
+    crate::supports::plan::profile(&format!("    Baum Stämme: {} für {} Spitzen, {} vereinigt, unterste Vereinigung im Mittel bei {:.0} % der Höhe, höchstens {} Spitzen",
+        nodes.len(), members.len(), joined.len(), 100.0 * joined.iter().sum::<f64>() / joined.len().max(1) as f64, nodes.iter().map(|n| n.tips.len()).max().unwrap_or(0)));
     let braces = brace_pairs(ctx, &nodes, &plain, &targets);
     if !braces.is_empty() { crate::supports::plan::profile(&format!("    Querverstrebungen: {} Paare", braces.len())); }
     let mut braced = vec![false; nodes.len()];
@@ -709,6 +835,7 @@ fn trees(ctx: &Context, tips: &mut [Tip], members: &[usize], out: &mut Output, c
     for (i, node) in nodes.iter().enumerate() {
         // Ohne vernuenftigen Weg druckt Prusa dort einen geraden Pfeiler.
         let Some(route) = &node.route else { continue };
+        if gather && node.tips.len() < 2 { continue; }
         let from = (out.branches.len(), out.feet.len());
         let body = node.shape.body_width / 2.0;
         let mut wanted = plain[i];
@@ -728,7 +855,29 @@ fn trees(ctx: &Context, tips: &mut [Tip], members: &[usize], out: &mut Output, c
         // Kontaktabstand 1,4 mm, 8275 Stützen): mit Begrenzung ab 2 Linienbreiten 1 statt 112 Befunde (+12 % Druckzeit, +22 % Filament),
         // ohne Durchdringung und mit 1,8 mm Schwelle dagegen +28 % Filament, G-Code über 250 MB (nicht prüfbar), Engine 13,6 GB.
         wanted = limited_trunk(wanted, route.points[0][3], room, ctx.env.line_width);
-        let points = thickened(ctx, &route.points, wanted, route.pad.is_some());
+        let landed = route.pad.is_some();
+        // Auf dem Teil: Die Auflage waechst mit, sonst stuende ein Stamm mit vielen Spitzen auf einem einzelnen Astfuss.
+        let broad = (landed && node.tips.len() > 1 && route.points.len() == 2).then(|| broad_landing(ctx, &route.points, wanted.min(body * LANDED_LIMIT))).flatten();
+        let mut points = match &broad {
+            Some(below) => vec![[route.points[0][0], route.points[0][1], route.points[0][2], below.foot[3]], below.foot],
+            None => {
+                let start = node.thick.min(wanted);
+                let last = route.points.len() - if landed { 2 } else { 1 };
+                let thick: Vec<Point> = route.points.iter().enumerate().map(|(i, p)| [p[0], p[1], p[2], if i <= last { start } else { p[3] }]).collect();
+                if last > 0 && start > route.points[0][3] + 0.01 && thick[..=last].windows(2).all(|w| ctx.clear(w[0], w[1])) {
+                    thickened(ctx, &thick, wanted, landed)
+                } else {
+                    thickened(ctx, &route.points, wanted, landed)
+                }
+            }
+        };
+        // Ohne Optimierungsziel: hohe Staemme nach unten breiter, damit sie beim Drucken nicht schwingen.
+        if targets[i].is_none() {
+            let free: f64 = points.windows(2).map(|pair| length(&pair[0], &pair[1])).sum();
+            let foot = limited_trunk((free / SLENDER_FOOT / 2.0).min(body * BODY_LIMIT), points[points.len() - 1][3], room, ctx.env.line_width);
+            points = widened_to_foot(ctx, &points, foot, landed);
+        }
+        if node.tips.len() > 1 { points = collared(&points, node.thick); }
         for (part, owners) in node.parts.iter().filter(|(part, _)| part.len() > 1) {
             out.push(part.clone(), owners.iter().map(|&t| tips[t].id.clone()));
         }
@@ -736,7 +885,7 @@ fn trees(ctx: &Context, tips: &mut [Tip], members: &[usize], out: &mut Output, c
             out.push(points.clone(), node.tips.iter().map(|&t| tips[t].id.clone()));
         }
         match &route.pad {
-            Some(pad) => out.feet.extend_from_slice(pad),
+            Some(pad) => out.feet.extend_from_slice(broad.as_ref().map_or(pad, |below| &below.pad)),
             None => {
                 // Kurze Stuetzen brauchen keinen breiten Fuss, benachbarte wuerden zu einem hohlen Klotz verschmelzen.
                 let highest = node.tips.iter().map(|&t| tips[t].top).fold(f64::NEG_INFINITY, f64::max);
@@ -744,7 +893,8 @@ fn trees(ctx: &Context, tips: &mut [Tip], members: &[usize], out: &mut Output, c
                     // Fuesse duerfen sich nicht beruehren, sonst entstehen hohle Zwickel mit schwebenden Waenden.
                     let own = route.points[route.points.len() - 1];
                     let room = nearest_standing(&standing, &own, i);
-                    if let Some(base) = ctx.flare(&points, &node.shape, room) {
+                    let shape = if targets[i].is_none() { footed(&node.shape, points[points.len() - 1][3], highest) } else { node.shape };
+                    if let Some(base) = ctx.flare(&points, &shape, room) {
                         out.push(base, node.tips.iter().map(|&t| tips[t].id.clone()));
                     }
                 }
@@ -752,7 +902,7 @@ fn trees(ctx: &Context, tips: &mut [Tip], members: &[usize], out: &mut Output, c
         }
         for &tip in &node.tips {
             tips[tip].done = true;
-            tips[tip].floor = route.floor;
+            tips[tip].floor = broad.as_ref().map_or(route.floor, |below| below.floor);
         }
         out.group(node.tips.iter().map(|&i| &tips[i].id), from);
     }
@@ -765,6 +915,14 @@ fn trees(ctx: &Context, tips: &mut [Tip], members: &[usize], out: &mut Output, c
         }
         out.group(ids.iter(), from);
     }
+}
+
+/// Fuss passend zu Stamm und Hoehe: mindestens wie eingestellt, sonst 1,5 Stammbreiten und 4 % der Hoehe.
+/// Die Fusshoehe waechst mit, damit die Schraege nicht flacher als 45 Grad wird.
+fn footed(shape: &Shape, trunk: f64, height: f64) -> Shape {
+    let base_width = shape.base_width.max((3.0 * trunk + 0.04 * height).min(24.0));
+    let base_height = shape.base_height.max((base_width / 2.0 - trunk).min(shape.base_height.max(6.0)));
+    Shape { base_width: base_width.min(2.0 * (trunk + base_height).max(shape.base_width / 2.0)), base_height, ..*shape }
 }
 
 /// Größte Neigung einer Strebe gegen die Senkrechte (Grad): steiler als jeder übliche Überhang, damit jede Schicht auf
@@ -869,27 +1027,31 @@ fn keep_nearest_five(near: &mut Vec<(f64, usize)>, candidate: (f64, usize)) {
 }
 
 /// Nachbarn, die mit zwei geraden Aesten und einem Stamm deutlich kuerzer werden, beste zuerst.
-fn join_candidates(ctx: &Context, nodes: &[Node], tips: &[Tip]) -> Vec<Merge> {
+/// `far`: auch weiter entfernte Staemme, je hoeher desto weiter. So laufen hohe Stuetzen auch weiter unten zusammen.
+fn join_candidates(ctx: &Context, nodes: &[Node], tips: &[Tip], far: bool, gather: Option<Gather>) -> Vec<Merge> {
+    let widest = if far { MERGE_FAR } else { MERGE_DISTANCE };
+    let reach = |z: f64| if far { (MERGE_FAR_SHARE * z).clamp(MERGE_DISTANCE, MERGE_FAR) } else { MERGE_DISTANCE };
     // Nur echte Baeume wachsen zusammen. Ersatz fuer Faecher und Knotenblech bleibt einzeln und gerade.
     let open: Vec<usize> = (0..nodes.len())
         .filter(|&i| nodes[i].route.is_some() && !nodes[i].tips.iter().any(|&t| tips[t].as_tree || tips[t].aside))
         .collect();
-    let cell = |x: f64, y: f64| ((x / MERGE_DISTANCE).floor() as i32, (y / MERGE_DISTANCE).floor() as i32);
+    let cell = |x: f64, y: f64| ((x / widest).floor() as i32, (y / widest).floor() as i32);
     let mut cells: FastMap<(i32, i32), Vec<usize>> = FastMap::default();
     for (i, &node) in open.iter().enumerate() {
         cells.entry(cell(nodes[node].at[0], nodes[node].at[1])).or_default().push(i);
     }
-    let per_node = par_map(&open, |i, &a| {
+    let per_node = par_map_heavy(&open, |i, &a| {
         let mut found = Vec::new();
         if crate::supports::plan::cancelled() { return found; }
         let at = nodes[a].at;
         let mut near = Vec::new();
         for dx in -1..=1 {
             for dy in -1..=1 {
-                let key = cell(at[0] + f64::from(dx) * MERGE_DISTANCE, at[1] + f64::from(dy) * MERGE_DISTANCE);
+                let key = cell(at[0] + f64::from(dx) * widest, at[1] + f64::from(dy) * widest);
                 for &j in cells.get(&key).map_or(&[][..], Vec::as_slice) {
-                    let d = flat(&at, &nodes[open[j]].at);
-                    if j > i && d <= MERGE_DISTANCE {
+                    let other = &nodes[open[j]];
+                    let d = flat(&at, &other.at);
+                    if j > i && d <= reach(at[2].min(other.at[2])) && nodes[a].tips.len() + other.tips.len() <= MERGE_MOST {
                         keep_nearest_five(&mut near, (d, open[j]));
                     }
                 }
@@ -897,7 +1059,7 @@ fn join_candidates(ctx: &Context, nodes: &[Node], tips: &[Tip]) -> Vec<Merge> {
         }
         for &(_, b) in near.iter().take(5) {
             if crate::supports::plan::cancelled() { break; }
-            if let Some((saving, node)) = junction(ctx, &nodes[a], &nodes[b]) {
+            if let Some((saving, node)) = junction(ctx, &nodes[a], &nodes[b], gather) {
                 found.push(Merge { a, b, saving, node });
             }
         }
@@ -908,19 +1070,31 @@ fn join_candidates(ctx: &Context, nodes: &[Node], tips: &[Tip]) -> Vec<Merge> {
     found
 }
 
-fn junction(ctx: &Context, a: &Node, b: &Node) -> Option<(f64, Node)> {
+fn junction(ctx: &Context, a: &Node, b: &Node, gather: Option<Gather>) -> Option<(f64, Node)> {
+    let (least, least_share) = if gather.is_some() { (0.5, 0.0) } else { (MERGE_SAVING, 0.2) };
     let (route_a, route_b) = (a.route.as_ref()?, b.route.as_ref()?);
     let tan = a.tan.min(b.tan);
     let (wa, wb) = (a.tips.len() as f64, b.tips.len() as f64);
     let (end_of_a, end_of_b) = (route_a.points[route_a.points.len() - 1], route_b.points[route_b.points.len() - 1]);
-    let spots = [
+    let mut spots = vec![
         [(a.at[0] * wa + b.at[0] * wb) / (wa + wb), (a.at[1] * wa + b.at[1] * wb) / (wa + wb)],
         [end_of_a[0], end_of_a[1]], // auf den geraden Weg des einen, der andere stoesst dazu
         [end_of_b[0], end_of_b[1]],
     ];
+    if let Some(Gather { middle: centre, .. }) = gather {
+        // Auf gewoelbtem Boden (Bohrung) traegt nur eine schmale Linie: auch rund um die Mitte suchen.
+        let middle = spots[0];
+        // Zuerst zur Mitte des ganzen Faechers hin, damit am Ende ein Stamm uebrig bleibt.
+        spots.splice(0..0, [0.5, 0.25].map(|share| [middle[0] + (centre[0] - middle[0]) * share, middle[1] + (centre[1] - middle[1]) * share]));
+        for d in [2.0, 4.0, 6.0] {
+            spots.extend(ctx.around16.iter().map(|[ux, uy]| [middle[0] + ux * d, middle[1] + uy * d]));
+        }
+    }
     let apart = route_a.cost + route_b.cost;
     let mut best: Option<(f64, Node)> = None;
-    for [x, y] in spots {
+    for (index, [x, y]) in spots.into_iter().enumerate() {
+        // Beim Faecher gilt die erste passende Stelle: Laufen alle Aeste frueh zur Mitte, reicht die Hoehe fuer einen Stamm.
+        if best.is_some() && gather.is_some_and(|g| index >= if g.inward { 2 } else { 5 }) { break; }
         if crate::supports::plan::cancelled() { return None; }
         let (da, db) = ((x - a.at[0]).hypot(y - a.at[1]), (x - b.at[0]).hypot(y - b.at[1]));
         let z = (a.at[2] - da / tan).min(b.at[2] - db / tan);
@@ -929,7 +1103,7 @@ fn junction(ctx: &Context, a: &Node, b: &Node) -> Option<(f64, Node)> {
         }
         let at = [x, y, z, a.at[3].max(b.at[3])];
         let arms = length(&a.at, &at) + length(&b.at, &at);
-        if apart - arms < MERGE_SAVING {
+        if apart - arms < least {
             continue;
         }
         let (end_a, end_b) = ([x, y, z, a.at[3]], [x, y, z, b.at[3]]);
@@ -940,24 +1114,52 @@ fn junction(ctx: &Context, a: &Node, b: &Node) -> Option<(f64, Node)> {
         if !ctx.clear(a.at, end_a) || !ctx.clear(b.at, end_b) {
             continue;
         }
-        let incoming: Vec<[f64; 2]> = [ha, hb].into_iter().flatten().collect();
+        let incoming = vec![mean_heading(ha, wa, hb, wb)];
         // Unter einer Vereinigung laeuft der Stamm gerade, sonst bleiben die Aeste lieber einzeln.
-        let worth = (apart - arms - MERGE_SAVING).min(0.8 * apart - arms);
+        let worth = (apart - arms - least).min((1.0 - least_share) * apart - arms);
         if worth <= 0.0 {
             continue;
         }
         let Some(route) = straight_route(ctx, at, tan, &incoming, Search { limit: worth, bend: false }) else { continue };
-        let saving = apart - arms - route.cost;
-        if saving < MERGE_SAVING || saving < 0.2 * apart || best.as_ref().is_some_and(|(s, _)| saving <= *s) {
+        if route.points.len() < 2 { continue; }
+        // Auf einer schmalen Notauflage steht kein Stamm mit vielen Spitzen.
+        if route.pad.is_some() && a.tips.len() + b.tips.len() > 4 && route.points.last().is_some_and(|foot| foot[3] < at[3] - 1e-9) {
             continue;
         }
-        let mut parts: Vec<_> = a.parts.iter().chain(&b.parts).cloned().collect();
-        for (from, to, owners) in [(a.at, end_a, &a.tips), (b.at, end_b, &b.tips)] {
-            if length(&from, &to) > 1e-3 {
-                parts.push((vec![from, to], Arc::from(owners.as_slice())));
-            }
+        let saving = apart - arms - route.cost;
+        if saving < least || saving < least_share * apart || best.as_ref().is_some_and(|(s, _)| saving <= *s) {
+            continue;
         }
+        // Aeste, die schon mehrere Spitzen tragen, werden nach unten dicker, wo Platz ist. Jeder beginnt so breit, wie die Aeste
+        // darueber enden; geht das nicht, entfaellt diese Vereinigung.
+        let mut arms: Vec<(Vec<Point>, Arc<[usize]>)> = Vec::new();
+        let mut thick: f64 = at[3];
+        let mut possible = true;
+        for (node, end) in [(a, end_a), (b, end_b)] {
+            let run = length(&node.at, &end);
+            if run <= 1e-3 {
+                thick = thick.max(node.thick);
+                continue;
+            }
+            let wanted = carrying_radius(&node.shape, node.tips.len()).max(node.thick);
+            let grown = wanted.min(node.thick + GROWTH * run);
+            let sides = |r: f64| [[node.at[0], node.at[1], node.at[2], node.thick], [x, y, z, r]];
+            let arm = [grown, node.thick].into_iter().map(sides)
+                .find(|[p, q]| q[3] > end[3] + 0.01 && ctx.clear(*p, *q) && collar_fits(ctx, at, route.points[1], q[3]))
+                .map(|pair| pair.to_vec());
+            let arm = match arm {
+                Some(arm) => arm,
+                None if collar_fits(ctx, node.at, end, node.thick) => collared(&[node.at, end], node.thick),
+                None => { possible = false; break; }
+            };
+            thick = thick.max(arm[arm.len() - 1][3]);
+            arms.push((arm, Arc::from(node.tips.as_slice())));
+        }
+        if !possible || !collar_fits(ctx, at, route.points[1], thick) { continue; }
+        let mut parts: Vec<_> = a.parts.iter().chain(&b.parts).cloned().collect();
+        parts.extend(arms);
         let node = Node {
+            thick,
             at,
             tan,
             shape: if wa >= wb { a.shape } else { b.shape },
@@ -975,9 +1177,6 @@ fn junction(ctx: &Context, a: &Node, b: &Node) -> Option<(f64, Node)> {
 
 /// Größter Abstand zweier Spitzen im selben Fächer: eine Rundung soll ein großer Fächer werden, nicht viele kleine.
 const FAN_REACH: f64 = 22.0;
-/// Kleinster Faecher, dessen Stamm auf dem Teil statt auf dem Bett steht.
-const BORE_FAN_LEAST: usize = 8;
-const BORE_SEARCH: f64 = 4.5;
 
 fn neighbours(tips: &[Tip], mut left: Vec<usize>) -> Vec<Vec<usize>> {
     let mut groups = Vec::new();
@@ -1012,107 +1211,13 @@ fn neighbours(tips: &[Tip], mut left: Vec<usize>) -> Vec<Vec<usize>> {
     groups
 }
 
+/// Faecher: dicht beieinander liegende Spitzen auf moeglichst einem gemeinsamen Stamm. Der Anschluss ist wie beim Baum gestuft:
+/// Strahlen laufen paarweise zu dickeren Aesten zusammen, diese zum Stamm. Treffen alle Strahlen an einer Stelle auf einen Stamm,
+/// schliessen sie kleine Hohlraeume ein, deren Waende in der Luft beginnen (am G-Code nachgewiesen 2026-12-24, Stuetzenteil).
 /// Gibt die Spitzen zurueck, die der Baum uebernehmen soll.
-fn fan(ctx: &Context, tips: &mut [Tip], group: Vec<usize>, out: &mut Output) -> Vec<usize> {
-    if group.len() < 2 {
-        return group;
-    }
-    let shape = tips[group[0]].shape;
-    let tan = (shape.branch_angle * PI / 180.0).tan();
-    let count = group.len() as f64;
-    let cx = group.iter().fold(0.0, |sum, &t| sum + tips[t].x) / count;
-    let cy = group.iter().fold(0.0, |sum, &t| sum + tips[t].y) / count;
-    let body = shape.body_width / 2.0;
-    // Ein Faecher traegt viele Strahlen auf einem Stamm: er darf deutlich dicker werden als ein Baumstamm.
-    let trunk = (body * FAN_BODY_LIMIT).min(body * (1.0 + shape.thicken / 100.0 * (count - 1.0)).sqrt());
-    let mut spots = vec![[0.0, 0.0]];
-    for d in [2.0, 4.0, 7.0, 10.0] {
-        spots.extend(ctx.around16.iter().map(|[ux, uy]| [ux * d, uy * d]));
-    }
-    let ends: Vec<Point> = group.iter().map(|&t| tips[t].points[tips[t].points.len() - 1]).collect();
-
-    for [dx, dy] in spots {
-        let (hx, hy) = (cx + dx, cy + dy);
-        let hz = ends.iter().fold(f64::INFINITY, |low, [x, y, z, _]| low.min(z - (x - hx).hypot(y - hy) / tan));
-        // Der Stamm braucht Hoehe ueber dem Boden unter ihm: Bett oder Auflage auf dem Teil.
-        let under = ctx.field.floor_below(hx, hy, hz.max(0.0)).max(0.0);
-        if hz < under + shape.base_height + 1.0 {
-            continue;
-        }
-        // Boden: das Bett, sonst die Auflage auf dem Teil (Bohrung, Rundung).
-        let mut pad = None;
-        let mut ground = 0.0;
-        if !(ctx.on_bed(hx, hy, trunk) && ctx.clear([hx, hy, hz, trunk], [hx, hy, 0.0, trunk])) {
-            // Auf dem Teil nur grosse Faecher: kleine Reste gehoeren in den Baum, nicht auf eine Auflage.
-            if group.len() < BORE_FAN_LEAST {
-                break;
-            }
-            // Die flache Stelle liegt nahe der Mitte der Spitzen; weiter weg lohnt die teure Suche nicht.
-            if dx.hypot(dy) > BORE_SEARCH {
-                continue;
-            }
-            let Some(below) = ctx.landing([hx, hy, hz, trunk]) else { continue };
-            if hz - below.foot[2] < 3.0 {
-                continue;
-            }
-            ground = below.foot[2];
-            pad = Some(below.pad);
-        }
-        let hub = [hx, hy, hz, body];
-        // Laenglicher Uebergang: eine kurze Leiste in der Hauptrichtung der Spitzen. Die Strahlen enden verteilt auf ihr,
-        // der Stamm laeuft darunter gerade und gleich breit weiter (keine Spitze, keine Glocke).
-        let spread = trunk - body;
-        let (mut sxx, mut syy, mut sxy) = (0.0, 0.0, 0.0);
-        for &t in &group {
-            let (vx, vy) = (tips[t].x - hx, tips[t].y - hy);
-            sxx += vx * vx;
-            syy += vy * vy;
-            sxy += vx * vy;
-        }
-        let angle = 0.5 * (2.0 * sxy).atan2(sxx - syy);
-        let (ux, uy) = (angle.cos(), angle.sin());
-        let along: Vec<f64> = group.iter().map(|&t| (tips[t].x - hx) * ux + (tips[t].y - hy) * uy).collect();
-        let reach = along.iter().fold(0.0_f64, |m, a| m.max(a.abs()));
-        let half = spread.min(reach * 0.6);
-        let scale = if reach > 1e-6 { half / reach } else { 0.0 };
-        let joins: Vec<Point> = along.iter().map(|a| [hx + ux * a * scale, hy + uy * a * scale, hz, body]).collect();
-        if !ends.iter().zip(&joins).all(|(&end, &join)| ctx.clear(end, join)) {
-            continue;
-        }
-        let stem = if spread > 1e-3 { vec![[hx, hy, hz, trunk], [hx, hy, ground, trunk]] } else { vec![hub, [hx, hy, ground, body]] };
-        let base = if pad.is_some() { None } else { ctx.flare(&stem, &shape, f64::INFINITY) };
-        let from = (out.branches.len(), out.feet.len());
-        for (&t, &join) in group.iter().zip(&joins) {
-            out.push(tips[t].points.iter().copied().chain([join]).collect(), std::iter::once(tips[t].id.clone()));
-            tips[t].done = true;
-        }
-        if half > 1e-3 {
-            out.push(vec![[hx - ux * half, hy - uy * half, hz, body], [hx + ux * half, hy + uy * half, hz, body]], group.iter().map(|&t| tips[t].id.clone()));
-        }
-        out.push(stem, group.iter().map(|&t| tips[t].id.clone()));
-        if let Some(base) = base {
-            out.push(base, group.iter().map(|&t| tips[t].id.clone()));
-        }
-        if let Some(pad) = pad {
-            out.feet.extend(pad);
-        }
-        out.group(group.iter().map(|&i| &tips[i].id), from);
-        return Vec::new();
-    }
-    if group.len() < 4 {
-        return group;
-    }
-    let span = |value: &dyn Fn(&Tip) -> f64| {
-        let values = group.iter().map(|&t| value(&tips[t]));
-        values.clone().fold(f64::NEG_INFINITY, f64::max) - values.fold(f64::INFINITY, f64::min)
-    };
-    let by_x = span(&|t| t.x) >= span(&|t| t.y);
-    let mut sorted = group.clone();
-    sorted.sort_by(|&a, &b| if by_x { tips[a].x.total_cmp(&tips[b].x) } else { tips[a].y.total_cmp(&tips[b].y) });
-    let second = sorted.split_off(sorted.len() / 2);
-    let mut left = fan(ctx, tips, sorted, out);
-    left.extend(fan(ctx, tips, second, out));
-    left
+fn fan(ctx: &Context, tips: &mut [Tip], group: Vec<usize>, out: &mut Output, cache: &RouteCache) -> Vec<usize> {
+    if group.len() > 1 { trees(ctx, tips, &group, out, cache, true); }
+    group.into_iter().filter(|&t| !tips[t].done).collect()
 }
 
 // Knotenblech: schraeg von der naechsten Wand, ohne Material bis zum Bett
