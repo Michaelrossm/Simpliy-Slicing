@@ -31,7 +31,8 @@ function Build-Linux {
   $linuxRoot = "/mnt/$drive" + $root.Substring(2).Replace('\', '/')
   # Das Skript geht ueber die Eingabe hinein, ohne Windows-Zeilenenden.
   $script = (Get-Content (Join-Path $PSScriptRoot 'build-linux-wsl.sh') -Raw) -replace "`r", ''
-  $script | wsl -d $Distro -- bash -s -- "$linuxRoot"
+  # PowerShell haengt beim Weiterleiten CRLF an: die Schlusszeile ist deshalb ein Kommentar.
+  ($script + "`n#") | wsl -d $Distro -- bash -s -- "$linuxRoot"
   if ($LASTEXITCODE) { throw 'Linux-Build fehlgeschlagen.' }
   Get-ChildItem (Join-Path $dist 'linux') -File | ForEach-Object { Write-Host "  linux\$($_.Name)" }
 }
