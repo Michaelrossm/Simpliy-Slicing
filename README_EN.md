@@ -10,6 +10,12 @@
 
 ![G-code preview with model and supports](bilder/vorschau.png)
 
+## New 3D view (coming with 0.3.1 Beta)
+
+Fine edges, grooves and engraved text are much easier to see. Left: the previous view (“Alte Anzeige”), right: the new one (“Neue Anzeige”).
+
+![3D view comparison: old and new](bilder/ansicht-alt-neu.png)
+
 ## What does Simpliy Slicing offer?
 
 ### Models and build plates

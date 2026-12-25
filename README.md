@@ -10,6 +10,12 @@
 
 ![G-Code-Vorschau mit Modell und Stützen](bilder/vorschau.png)
 
+## Neue 3D-Ansicht (kommt mit 0.3.1 Beta)
+
+Feine Kanten, Rillen und eingravierte Schrift sind deutlich besser zu erkennen. Links die bisherige Anzeige, rechts die neue.
+
+![Vergleich der 3D-Ansicht: alt und neu](bilder/ansicht-alt-neu.png)
+
 ## Video
 
 [![Simpliy Slicing – Video auf YouTube ansehen](https://img.youtube.com/vi/-lpHk1fcBpQ/hqdefault.jpg)](https://www.youtube.com/watch?v=-lpHk1fcBpQ)
