@@ -77,3 +77,31 @@ export function resetToBase(proc, processes, key) {
   follow(proc.variant.seen.values, base.values, key);
   return true;
 }
+
+/**
+ * Rückgängig/Wiederholen für einen Prozess, der zusammen mit einer Zuweisung angelegt wurde.
+ * Er verschwindet nur, wenn ihn kein Teil mehr nutzt und keine Variante auf ihm aufbaut; „Wiederholen“ bringt ihn
+ * mit allen inzwischen geänderten Werten zurück.
+ */
+export function createdProcessStep(state, id, previousActive) {
+  let removed = null;
+  return {
+    undo() {
+      const now = state();
+      const used = now.models.some(m => m.process === id || Object.values(m.zone_processes || {}).includes(id))
+        || now.processes.some(p => p.variant?.base === id);
+      const found = now.processes.find(p => p.id === id);
+      if (used || !found) return;
+      removed = found;
+      now.processes = now.processes.filter(p => p !== found);
+      if (now.active_process_id === id) now.active_process_id = previousActive;
+    },
+    redo() {
+      const now = state();
+      if (!removed || now.processes.some(p => p.id === id)) return;
+      now.processes.push(removed);
+      now.active_process_id = id;
+      removed = null;
+    },
+  };
+}

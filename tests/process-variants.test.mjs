@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makeVariant, syncVariants, resetToBase, ownKeys, baseOf} from '../frontend/core/process-variants.js';
+import {makeVariant, syncVariants, resetToBase, ownKeys, baseOf, createdProcessStep} from '../frontend/core/process-variants.js';
 
 const setup = () => {
   const base = {id: 'b', name: 'Standard', library_id: 's1', printer_id: 'x', material_id: 'pla', values: {temperature: 210, layer_height: 0.2}, origins: {}};
@@ -77,4 +77,32 @@ test('anderer Drucker in der Variante: Abgleich ruht', () => {
   base.values.temperature = 260;
   syncVariants(all);
   assert.equal(variant.values.temperature, 210);
+});
+
+test('Rückgängig entfernt den mit angelegten Prozess, Wiederholen bringt ihn geändert zurück', async () => {
+  const {createModelActions} = await import('../frontend/core/model-actions.js');
+  const {base, variant} = setup();
+  const state = {models: [{id: 'm', process: 'b'}], plates: [], ui: {}, processes: [base], active_process_id: 'b'};
+  const actions = createModelActions({state: () => state});
+  actions.remember(createdProcessStep(() => state, 'v', state.active_process_id));
+  state.processes.push(variant);
+  state.models[0].process = state.active_process_id = 'v';
+  variant.values.layer_height = 0.1;
+
+  actions.undo();
+  assert.deepEqual(state.processes.map(p => p.id), ['b']);
+  assert.equal(state.active_process_id, 'b');
+  assert.equal(state.models[0].process, 'b');
+
+  actions.redo();
+  assert.equal(state.processes.find(p => p.id === 'v').values.layer_height, 0.1);
+  assert.equal(state.active_process_id, 'v');
+  assert.equal(state.models[0].process, 'v');
+});
+
+test('Ein noch genutzter Prozess bleibt beim Rückgängig erhalten', () => {
+  const {base, variant} = setup();
+  const state = {models: [{id: 'm', zone_processes: {z: 'v'}}], processes: [base, variant], active_process_id: 'v'};
+  createdProcessStep(() => state, 'v', 'b').undo();
+  assert.equal(state.processes.length, 2);
 });

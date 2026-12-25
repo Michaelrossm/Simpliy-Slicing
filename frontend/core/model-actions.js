@@ -31,8 +31,9 @@ export function createModelActions(env) {
       state.ui.active_plate = active;
     }
   };
-  const remember = () => {
-    history.push(snapshot());
+  // `extra` {undo, redo}: was außer Modellen und Platten zu diesem Schritt gehört (z. B. ein dabei angelegter Prozess).
+  const remember = extra => {
+    history.push({text: snapshot(), extra});
     future.length = 0; // Eine neue Änderung beendet die Wiederholen-Kette
     if (history.length > 30) history.shift();
   };
@@ -113,15 +114,19 @@ export function createModelActions(env) {
 
     undo() {
       if (!history.length) return false;
-      future.push(snapshot());
-      restore(history.pop());
+      const {text, extra} = history.pop();
+      future.push({text: snapshot(), extra});
+      restore(text);
+      extra?.undo();
       return true;
     },
 
     redo() {
       if (!future.length) return false;
-      history.push(snapshot());
-      restore(future.pop());
+      const {text, extra} = future.pop();
+      history.push({text: snapshot(), extra});
+      restore(text);
+      extra?.redo();
       return true;
     },
 

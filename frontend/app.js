@@ -2,7 +2,7 @@ import {sectionRange, clampSectionPosition} from './core/section.js';
 import {visibleProcesses} from './core/process-utils.js';
 import {processColour, modelColours, changesFor, assignProcess, processFor} from './core/process-colors.js';
 import {createProcessCompareActions} from './actions/process-compare.js';
-import {syncVariants, baseOf, ownKeys} from './core/process-variants.js';
+import {syncVariants, baseOf, ownKeys, createdProcessStep} from './core/process-variants.js';
 import {adaptiveRanges, layerLimits, LEVELS} from './core/adaptive-layers.js';
 import {Viewport, ROLE_COLOURS as PREVIEW_ROLE_COLOURS} from './ui/viewport.js';
 import {readPacket, readMesh} from './core/native.js';
@@ -876,8 +876,9 @@ function ownProcess(ids){
   // Der Hauptprozess wechselt; Zonenprozesse mit anderem Drucker bleiben ein Widerspruch.
   const result=changesFor(chosen,ids,made.id,[...visibleProcesses(state.processes),made],printerOf);
   if(result.error)return notify(result.error,true);
+  models.remember(createdProcessStep(()=>state,made.id,state.active_process_id));
   state.processes.push(made);
-  models.remember();assignProcess(result.changed,made.id);
+  assignProcess(result.changed,made.id);
   state.active_process_id=made.id;processMarks.clear();update();
   notify(`Variante „${made.name}“ angelegt und zugewiesen. Änderungen daran gelten nur für diese Auswahl.`);
 }
