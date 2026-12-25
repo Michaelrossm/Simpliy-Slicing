@@ -3082,6 +3082,8 @@ document.addEventListener('change',async event=>{
   catch (error) { console.error('Sprache:', error); render(); }
 },true);
 async function boot(){
+  // Die Mac-Version ist noch ungetestet: das sagt Simpliy bei jedem Start.
+  const macNote=()=>{if(/Macintosh/.test(globalThis.navigator?.userAgent))notify('Die Mac-Version ist experimentell und wurde noch nicht getestet. Bitte den G-Code vor dem Druck in der Vorschau prüfen.',true)};
   try{
     const [rs,rc]=await Promise.all([fetch('/api/state'),fetch('./engine-catalog.json')]);
     if(!rs.ok)throw Error((await rs.json()).error||'Arbeitsbereich nicht lesbar.');
@@ -3138,6 +3140,7 @@ async function boot(){
     reportUnsaved();
     // Neueste Prusa-Engine holen (im Hintergrund, nicht beim Start blockierend).
     setTimeout(()=>engineUpdate.check(),4000);
+    macNote();
   }catch(e){
     app.innerHTML=`<div class="boot"><h2>Simpliy Slicing konnte nicht starten</h2><p>${esc(e.message)}</p></div>`;
   }
@@ -3157,5 +3160,4 @@ mountSimpliyTooltips(document.body,{
   getTheme:()=>resolvedTheme()==='light'?'light':'dark',
   delay:500,
 });
-// Die Mac-Version ist noch ungetestet: das sagt Simpliy bei jedem Start.
-boot().then(()=>{if(/Macintosh/.test(globalThis.navigator?.userAgent))notify('Die Mac-Version ist experimentell und wurde noch nicht getestet. Bitte den G-Code vor dem Druck in der Vorschau prüfen.',true)});
+boot();
