@@ -168,6 +168,12 @@ input[type=color] { width: 52px; padding: 1px; }
 .gl-host canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 .stage-note { position: absolute; left: 7px; bottom: 6px; z-index: 1; padding: 2px 5px; color: #cfcfcf; pointer-events: none; }
 .stage-note:empty { display: none; }
+.process-legend{position:absolute;top:9px;left:10px;z-index:3;display:flex;flex-direction:column;gap:3px;width:230px;max-height:calc(100% - 40px);overflow:auto;padding:7px;background:#1d2229e6;border:1px solid #66717a;border-radius:3px;color:#f4f6f8}
+.process-legend strong{font-size:11px;margin-bottom:2px}
+.process-legend button{display:flex;align-items:center;gap:7px;text-align:left;background:transparent;border:1px solid transparent;color:inherit;padding:3px 5px}
+.process-legend button.active{border-color:#4db3ff;background:#2b4a63}
+.process-legend i{flex:none;width:14px;height:14px;border-radius:2px}
+.process-legend button span.truncate{flex:1}
 .stage-note.bad { background: #5a2c29; color: #ffd9d5; }
 
 .tool-rail {
@@ -422,6 +428,15 @@ input[type=color] { width: 52px; padding: 1px; }
 .edit-entry .meta { color: var(--dim); font-size: 10px; }
 .editor-tools { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
 .assign-table, .effective-table { width: 100%; border-collapse: collapse; }
+.variant-mark { font-style: normal; opacity: .6; margin-right: 4px; }
+.s-row.own label { font-weight: 600; box-shadow: inset 2px 0 #4a90d9; padding-left: 4px; }
+.compare-pick { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.compare-pick select { flex: 1; min-width: 0; }
+.compare-table td { overflow-wrap: anywhere; }
+.compare-table td:not(.compare-move) { width: 30%; }
+.compare-move { white-space: nowrap; text-align: center !important; }
+.compare-move button + button { margin-left: 4px; }
+.compare-table tr.done td { opacity: .65; }
 :is(.assign-table, .effective-table) :is(td, th) { padding: 2px 4px; text-align: left; vertical-align: top; border-bottom: 1px solid #444; }
 .effective-table th { position: sticky; top: 0; background: #414141; }
 .base-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 5px; align-items: center; margin: 2px 0; }

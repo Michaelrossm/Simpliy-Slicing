@@ -236,6 +236,7 @@ export function saveToLibrary(library, proc, {asNew = false, name, overwrite = f
 export function loadFromLibrary(proc, entry) {
   for (const key of STORED) delete proc[key];
   delete proc.pending;
+  delete proc.variant; // ein geladener Stand ist ein eigener Prozess
   Object.assign(proc, clone(entry.data));
   proc.library_id = entry.id;
   proc.name = entry.name;

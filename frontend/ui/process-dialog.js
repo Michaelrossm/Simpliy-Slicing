@@ -151,12 +151,13 @@ function row({key, label}, ctx, wide) {
   const kind = ctx.nozzleOf?.has(key) ? 'nozzle' : sourceKind(source);
   const origin = source || (inBase ? 'Prusa-Basisprofil' : 'Standardwert der Engine');
   const compat = SUPPORT_COMPAT[key];
-  const title = [spec.tip, compat?.[1], scope, `Schlüssel: ${key}`, `Quelle: ${origin}`, LOCKED[key], error && `Fehler: ${error}`]
+  const own = !!ctx.variant?.own.has(key);
+  const title = [spec.tip, compat?.[1], scope, `Schlüssel: ${key}`, `Quelle: ${origin}`, own && `Eigener Wert dieser Variante (Basis: ${ctx.variant.base})`, LOCKED[key], error && `Fehler: ${error}`]
     .filter(Boolean).join('\n');
-  const reset = ctx.favMode ? `<button class="undo" data-action="fav-remove" data-key="${esc(key)}" title="Aus den Favoriten entfernen">×</button>` : ((ctx.resettable ? ctx.resettable.has(key) : Object.hasOwn(ctx.proc.overrides || {}, key))
+  const reset = own && !ctx.favMode ? `<button class="undo" data-action="variant-reset" data-key="${esc(key)}" title="Wieder wie Basis">↶</button>` : ctx.favMode ? `<button class="undo" data-action="fav-remove" data-key="${esc(key)}" title="Aus den Favoriten entfernen">×</button>` : ((ctx.resettable ? ctx.resettable.has(key) : Object.hasOwn(ctx.proc.overrides || {}, key))
     ? `<button class="undo" data-action="clear-override" data-key="${esc(key)}" title="Manuelle Änderung zurücknehmen">↶</button>`
     : '<i></i>');
-  const classes = ['s-row', wide && 'wide', error && 'invalid', ctx.highlight === key && 'found'].filter(Boolean).join(' ');
+  const classes = ['s-row', own && 'own', wide && 'wide', error && 'invalid', ctx.highlight === key && 'found'].filter(Boolean).join(' ');
   return `<div class="${classes}" data-row="${esc(key)}" title="${esc(title)}">`
     + `<i class="src ${kind}"></i><label for="s-${esc(key)}">${compat ? `<span class="compat c-${compat[0]}" title="${esc(compat[1])}">${COMPAT_MARK[compat[0]]}</span>` : ''}${esc(label)}</label>`
     + `<span class="s-value">${control(key, spec, shown, label, wide, extra)}<span class="unit">${esc(unitOf(spec, shown))}</span>${offsetNote(key, spec, shown, ctx)}</span>`

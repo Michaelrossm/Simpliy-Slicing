@@ -25,6 +25,9 @@ mod projects;
 mod prusa_import;
 mod bgcode;
 mod repair;
+mod engine_bundles;
+mod simplify;
+mod split;
 mod shading;
 mod supports;
 mod upload;
@@ -309,6 +312,53 @@ async fn check_mesh(engine_path: String, path: String) -> Result<Value, String> 
     blocking(move || {
         let mesh = engine::Engine::open(&engine_path)?.cached_mesh(&path)?;
         serde_json::to_value(repair::analyse(&mesh)).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Netz in seine einzelnen Körper zerlegen; je Körper eine neue Datei, das Original bleibt unverändert.
+#[tauri::command]
+async fn split_mesh(engine_path: String, path: String) -> Result<Value, String> {
+    blocking(move || {
+        let mesh = engine::Engine::open(&engine_path)?.cached_mesh(&path)?;
+        let parts = split::split(&mesh)?;
+        let mut saved = Vec::new();
+        if parts.len() > 1 {
+            let folder = data_path()?.with_file_name("repaired");
+            fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+            for part in &parts {
+                let data = repair::to_stl(part);
+                mesh::Mesh::from_stl(&data)?;
+                let target = folder.join(format!("{}.stl", uid("mesh")));
+                fs::write(&target, data).map_err(|e| e.to_string())?;
+                saved.push(json!({"path": target.to_string_lossy(), "anchor": split::anchor(part)}));
+            }
+        }
+        Ok(json!({"parts": saved}))
+    })
+    .await
+}
+
+/// Netz mit weniger Dreiecken als neue Datei; das Original bleibt unverändert.
+#[tauri::command]
+async fn simplify_mesh(engine_path: String, path: String, tolerance: f64, save: bool) -> Result<Value, String> {
+    blocking(move || {
+        let mesh = engine::Engine::open(&engine_path)?.cached_mesh(&path)?;
+        let small = simplify::simplify(&mesh, tolerance)?;
+        let (before, after) = (mesh.triangles.len(), small.triangles.len());
+        // Lohnt sich erst, wenn wirklich etwas wegfällt.
+        let changed = after * 100 < before * 99;
+        let mut saved = None;
+        if save && changed {
+            let data = repair::to_stl(&small);
+            mesh::Mesh::from_stl(&data)?;
+            let folder = data_path()?.with_file_name("repaired");
+            fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+            let target = folder.join(format!("{}.stl", uid("mesh")));
+            fs::write(&target, data).map_err(|e| e.to_string())?;
+            saved = Some(target.to_string_lossy().into_owned());
+        }
+        Ok(json!({"before": before, "after": after, "path": saved, "changed": changed}))
     })
     .await
 }
@@ -615,7 +665,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![bed_visual,gcode_read_text,gcode_validate,gcode_preview_text,gcode_save_new,serial_ports,serial_connect,serial_disconnect,serial_snapshot,serial_query,serial_control,workspace::get_workspace,workspace::save_workspace,import_profile,export_profile,detect_engine,dialogs::choose_models,dialogs::choose_output,load_mesh,read_preview,query_prusa_profiles,prusa_import,thumbnails::add_thumbnails,set_unsaved,close_app,printer_net::printer_view_show,printer_net::printer_view_hide,engine_base_config,slicing::slicing_status,slicing::slicing_progress,slicing::slice_project,slicing::keep_previews, slicing::slice_preview,slicing::export_preview,slicing::export_project,slicing::cancel_slicing,printer_net::open_printer_web,dialogs::choose_project,dialogs::choose_folder,dialogs::choose_gcode,mesh_export::export_mesh,flash::flash_boards,flash::flash_check,flash::flash_run,flash::choose_flash_file,plugins::plugins_list,plugins::plugin_inspect,plugins::plugin_install,plugins::plugin_enable,plugins::plugins_disable_all,plugins::plugin_rollback,plugins::plugin_remove,plugins::plugin_settings,plugins::plugin_export_settings,plugins::plugin_import_settings,plugins::choose_plugin_file,meshes::file_stamps,recovery::ui_step,save_project,open_project,workspace::backup_workspace,fonts::list_fonts,holes::hole_scan,holes::hole_adjust,fonts::read_font,check_mesh,repair_mesh,calibration_save,support_schema,support_plate,support_edit,support_hover,support_stl,support_prepare,printer_net::printer_test,printer_net::printer_upload,download_progress,check_app_update,download_app_update,engine_releases,engine_auto_update,install_engine,remove_engine,legal_texts,set_app_icon,engine_texts,engine_schema])
+        .invoke_handler(tauri::generate_handler![bed_visual,gcode_read_text,gcode_validate,gcode_preview_text,gcode_save_new,serial_ports,serial_connect,serial_disconnect,serial_snapshot,serial_query,serial_control,workspace::get_workspace,workspace::save_workspace,import_profile,export_profile,detect_engine,dialogs::choose_models,dialogs::choose_output,load_mesh,read_preview,query_prusa_profiles,prusa_import,thumbnails::add_thumbnails,set_unsaved,close_app,printer_net::printer_view_show,printer_net::printer_view_hide,engine_base_config,slicing::slicing_status,slicing::slicing_progress,slicing::slice_project,slicing::keep_previews, slicing::slice_preview,slicing::export_preview,slicing::export_project,slicing::cancel_slicing,printer_net::open_printer_web,dialogs::choose_project,dialogs::choose_folder,dialogs::choose_gcode,mesh_export::export_mesh,flash::flash_boards,flash::flash_check,flash::flash_run,flash::choose_flash_file,plugins::plugins_list,plugins::plugin_inspect,plugins::plugin_install,plugins::plugin_enable,plugins::plugins_disable_all,plugins::plugin_rollback,plugins::plugin_remove,plugins::plugin_settings,plugins::plugin_export_settings,plugins::plugin_import_settings,plugins::choose_plugin_file,meshes::file_stamps,recovery::ui_step,save_project,open_project,workspace::backup_workspace,fonts::list_fonts,holes::hole_scan,holes::hole_adjust,fonts::read_font,check_mesh,repair_mesh,simplify_mesh,split_mesh,calibration_save,support_schema,support_plate,support_edit,support_hover,support_stl,support_prepare,printer_net::printer_test,printer_net::printer_upload,download_progress,check_app_update,download_app_update,engine_releases,engine_auto_update,install_engine,remove_engine,legal_texts,set_app_icon,engine_texts,engine_schema])
         .run(tauri::generate_context!())
         .expect("Simpliy Slicing: nativer Tauri-Start fehlgeschlagen");
 }

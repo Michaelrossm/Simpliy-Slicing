@@ -27,13 +27,14 @@ export function usedIds(models, processes, activeId) {
   return ids;
 }
 
-/** Vorbelegung: letzte Wahl dieser Platte (soweit die Prozesse noch existieren), sonst die vom Auftrag verwendeten Prozesse. */
+/** Vorbelegung: letzte Wahl dieser Platte (soweit die Prozesse noch existieren und damit noch ein Bauteil gedruckt wird), sonst die vom Auftrag verwendeten Prozesse. */
 export function defaultChoice(cands, models, processes, activeId, saved, head = {}) {
   const known = new Set(cands.map(c => c.id));
   const fromSaved = (saved?.ids || []).filter(id => known.has(id));
   const used = usedIds(models, processes, activeId).filter(id => known.has(id));
   const clearance = Number(saved?.clearance) > 0 ? Number(saved.clearance) : head.height ?? '';
-  return {ids: fromSaved.length ? fromSaved : used, mode: MODES.includes(saved?.mode) ? saved.mode : 'continuous', clearance};
+  const printsSomething = models.some(m => m.enabled !== false && fromSaved.includes(effectiveProcess(m, processes, activeId)?.id));
+  return {ids: printsSomething ? fromSaved : used, mode: MODES.includes(saved?.mode) ? saved.mode : 'continuous', clearance};
 }
 
 /** Sind mehrere gewählte Prozesse im Auftrag tatsächlich in Gebrauch und bleiben mindestens zwei Bauteile übrig (nur dann gibt es einen Druckmodus)? */

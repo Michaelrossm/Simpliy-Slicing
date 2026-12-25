@@ -2,7 +2,7 @@
   "name": "simpliy-slicing-desktop",
   "private": true,
   "license": "AGPL-3.0-or-later",
-  "version": "0.0.2-alpha.1",
+  "version": "0.3.1-beta.1",
   "description": "Rust/Tauri Windows desktop shell for Simpliy Slicing (no browser window)",
   "scripts": {
     "dev": "tauri dev",

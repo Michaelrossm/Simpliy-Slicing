@@ -202,9 +202,9 @@ pub fn parse(text: &str, mut progress: impl FnMut(f64)) -> Result<Preview, Strin
     let mut support_ids = std::collections::HashSet::<i64>::new();
     let mut layer = Layer::default();
     let mut points: Vec<[f64; 3]> = Vec::new();
-    let mut meta: [Option<&str>; 4] = [None; 4];
-    const META: [&str; 4] =
-        ["estimated printing time (normal mode)", "filament used [mm]", "filament used [cm3]", "filament used [g]"];
+    let mut meta: [Option<&str>; 5] = [None; 5];
+    const META: [&str; 5] =
+        ["estimated printing time (normal mode)", "filament used [mm]", "filament used [cm3]", "filament used [g]", "total filament cost"];
     let mut read = 0usize;
 
     for (number, raw) in text.split('\n').enumerate() {
@@ -394,7 +394,7 @@ pub fn parse(text: &str, mut progress: impl FnMut(f64)) -> Result<Preview, Strin
         Some(value) if !value.is_empty() => format!("{value}{unit}"),
         _ => String::new(),
     };
-    out.summary = json!({"time": shown(0, ""), "length": shown(1, " mm"), "volume": shown(2, " cm3"), "weight": shown(3, " g")});
+    out.summary = json!({"time": shown(0, ""), "length": shown(1, " mm"), "volume": shown(2, " cm3"), "weight": shown(3, " g"), "cost": shown(4, "")});
     Ok(out)
 }
 
@@ -490,7 +490,7 @@ pub fn load(path: &str, progress: impl FnMut(f64)) -> Result<Arc<Preview>, Strin
 mod tests {
     use super::*;
 
-    const SOURCE: &str = "; filament_diameter = 1.75\nG90\nM83\n;LAYER_CHANGE\nG1 X50 Y50 F6000\n;TYPE:External perimeter\n;WIDTH:0.45\n;HEIGHT:0.2\nG1 Z0.2\nM106 S127.5\nM104 S215\nG1 X60 E0.4 F1800\nG1 Y60\n;TYPE:Custom\nG1 X0 Y0 E1\n; estimated printing time (normal mode) = 1m 2s\n; filament used [mm] = 12.5\n";
+    const SOURCE: &str = "; filament_diameter = 1.75\nG90\nM83\n;LAYER_CHANGE\nG1 X50 Y50 F6000\n;TYPE:External perimeter\n;WIDTH:0.45\n;HEIGHT:0.2\nG1 Z0.2\nM106 S127.5\nM104 S215\nG1 X60 E0.4 F1800\nG1 Y60\n;TYPE:Custom\nG1 X0 Y0 E1\n; estimated printing time (normal mode) = 1m 2s\n; filament used [mm] = 12.5\n; total filament cost = 0.42\n";
 
     #[test]
     fn support_paths_keep_object_origin_for_octoprint_and_rrf_labels() {
@@ -511,6 +511,7 @@ mod tests {
         assert_eq!(p.travel.len(), 12);
         assert_eq!(p.summary["length"], "12.5 mm");
         assert_eq!(p.summary["time"], "1m 2s");
+        assert_eq!(p.summary["cost"], "0.42");
     }
 
     #[test]

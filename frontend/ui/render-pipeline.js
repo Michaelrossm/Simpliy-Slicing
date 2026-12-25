@@ -16,6 +16,7 @@ uniform mat4 uProjection;
 uniform mat4 uInverse;
 uniform float uFine;
 uniform float uWide;
+uniform float uDetail;
 varying vec2 vUv;
 
 vec3 viewAt(vec2 uv) {
@@ -41,10 +42,28 @@ float occlusion(vec3 p, vec3 n, float radius, float turn) {
   return sum / 14.0;
 }
 
+// Feine Details: Liegen die Nachbarn beiderseits über der Fläche, ist es eine Rille (dunkler),
+// darunter eine Kante (etwas heller). Nur wenige Pixel weit, damit Fugen und Fenster scharf bleiben.
+float cavity(vec3 p, vec3 n, float pixels) {
+  float sum = 0.0;
+  for (int i = 0; i < 4; i++) {
+    float a = float(i) * 0.7853981634;
+    vec2 o = vec2(cos(a), sin(a)) * pixels / uSize;
+    vec3 u = viewAt(vUv + o) - p;
+    vec3 v = viewAt(vUv - o) - p;
+    float span = length(u - v);
+    // Ein Tiefensprung (Umriss vor entferntem Hintergrund) ist keine Rille.
+    float step = 2.0 * pixels / (uProjection[1][1] * 0.5 * uSize.y) * -p.z;
+    if (span < 1e-6 || span > step * 4.0) continue;
+    sum += clamp(dot(n, u + v) / span, -1.0, 1.0);
+  }
+  return sum / 4.0;
+}
+
 void main() {
   float depth = texture2D(tDepth, vUv).x;
   if (depth >= 0.999999) {
-    gl_FragColor = vec4(1.0);
+    gl_FragColor = vec4(0.5);
     return;
   }
   vec3 p = viewAt(vUv);
@@ -59,7 +78,10 @@ void main() {
   vec3 n = normalize(cross(abs(r.z) < abs(l.z) ? r : l, abs(t.z) < abs(b.z) ? t : b));
   float turn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
   float dark = occlusion(p, n, uFine, turn) * 1.35 + occlusion(p, n, uWide, turn + 1.3) * 0.85;
-  gl_FragColor = vec4(vec3(clamp(1.0 - dark, 0.22, 1.0)), 1.0);
+  float fine = uDetail > 0.0 ? cavity(p, n, max(1.5, uSize.y / 900.0)) + 0.6 * cavity(p, n, max(3.0, uSize.y / 420.0)) : 0.0;
+  float shade = clamp(1.0 - dark, 0.22, 1.0) * clamp(1.0 - uDetail * (fine > 0.0 ? 0.9 * fine : 0.35 * fine), 0.35, 1.3);
+  // Halbiert gespeichert, damit helle Kanten über 1 in 8 Bit passen.
+  gl_FragColor = vec4(vec3(shade * 0.5), 1.0);
 }`;
 
 const COMPOSE = /* glsl */`
@@ -90,8 +112,10 @@ void main() {
       weights += w;
     }
   }
-  float shade = weights > 1e-4 ? sum / weights : 1.0;
-  gl_FragColor = vec4(colour * mix(1.0, shade, uStrength), 1.0);
+  // Die Mitte zählt stark mit, sonst verwischt das Glätten die feinen Linien wieder.
+  float own = texture2D(tShade, vUv).r;
+  float shade = weights > 1e-4 ? mix(sum / weights, own, 0.6) : own;
+  gl_FragColor = vec4(colour * mix(1.0, shade * 2.0, uStrength), 1.0);
   #include <colorspace_fragment>
 }`;
 
@@ -111,6 +135,7 @@ export class RenderPipeline {
       uInverse: {value: new THREE.Matrix4()},
       uFine: {value: 0.8},
       uWide: {value: 4},
+      uDetail: {value: 1},
     });
     this.compose = pass(COMPOSE, {
       tColour: {value: this.sceneTarget.texture},
@@ -127,6 +152,8 @@ export class RenderPipeline {
     this.quadScene.add(this.quad);
     this.quadCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     this.shadows = true;
+    /** Stärke des feinen Kanten- und Rillenschattens, 0 = aus. */
+    this.detail = 1;
   }
 
   /** @param width,height CSS-Pixel */
@@ -144,6 +171,7 @@ export class RenderPipeline {
 
     if (this.shadows) {
       const u = this.occlusion.uniforms;
+      u.uDetail.value = this.detail;
       u.uProjection.value.copy(camera.projectionMatrix);
       u.uInverse.value.copy(camera.projectionMatrixInverse);
       this.quad.material = this.occlusion;

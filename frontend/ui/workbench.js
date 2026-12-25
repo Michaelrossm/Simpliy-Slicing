@@ -103,6 +103,7 @@ const PANELS = {
   select({model, size}) {
     return box(model.name, `<div class="d-info"><span>Größe</span><b>${size.map(v => num(v, 1)).join(' × ')} mm</b></div>`)
       + `<div class="stack"><button data-action="duplicate-model">Duplizieren</button>`
+      + `<button data-action="copies-model">Mehrere Kopien …</button>`
       + `<button data-action="arrange-models">Alle anordnen</button>`
       + `<button data-action="delete-model">Entfernen</button></div>`;
   },
@@ -213,6 +214,8 @@ const PANELS = {
     return box('Schichthöhe je Höhenbereich',
       `<table class="ranges"><tr><th>von Z</th><th>bis Z</th><th>Schicht</th><th></th></tr>${rows}</table>`
       + '<button class="full" data-action="add-range">+ Bereich</button>')
+      + box('Automatisch nach der Form', '<div class="button-row"><button data-action="auto-layers" data-level="fine">Fein</button><button data-action="auto-layers" data-level="normal">Normal</button><button data-action="auto-layers" data-level="coarse">Grob</button></div>')
+      + '<p class="d-note">Flache Rundungen werden fein, senkrechte Wände grob. Ersetzt die vorhandenen Bereiche.</p>'
       + '<p class="d-note">Alle Angaben in mm. Außerhalb gilt die Schichthöhe des Prozesses.</p>';
   },
 
@@ -333,7 +336,7 @@ export function renderSidebar({models, assignment = '', usage = new Map(), selec
       <span class="order-no" title="Position in der Druckreihenfolge (beim sequentiellen Druck druckt die Engine in dieser Reihenfolge)">${esc(String(models.indexOf(model) + 1))}</span><span class="truncate grow">${esc(model.name)}<small class="${problem ? 'bad' : ''}">${esc(problem || modelBadges(model, processes))}</small></span></div>`;
   }).join('');
   const processRow = proc =>
-    `<div class="list-row ${(markedProcesses || [activeProcess]).includes(proc.id) ? 'selected' : ''}" data-action="pick-process" data-edit="process" data-id="${esc(proc.id)}" title="Doppelklick: Einstellungen"><span class="truncate grow">${esc(proc.name)}</span>${usage.has(proc.id) ? `<small>${usage.get(proc.id)}</small>` : ''}</div>`;
+    `<div class="list-row ${(markedProcesses || [activeProcess]).includes(proc.id) ? 'selected' : ''}" data-action="pick-process" data-edit="process" data-id="${esc(proc.id)}" title="${proc.variant ? 'Variante: folgt ihrer Basis. Doppelklick: Einstellungen' : 'Doppelklick: Einstellungen'}">${proc.variant ? '<i class="variant-mark">↳</i>' : ''}<span class="truncate grow">${esc(proc.name)}</span>${usage.has(proc.id) ? `<small>${usage.get(proc.id)}</small>` : ''}</div>`;
   const processRows = processGroups(processes, printers).map(g => (g.title === null ? '' : `<div class="list-group ${g.orphan ? 'bad' : ''}" title="${g.orphan ? 'Diese Prozesse haben keinen Drucker. Im Prozessdialog unter „Drucker“ zuordnen.' : ''}">${esc(g.title)}</div>`) + g.items.map(processRow).join('')).join('');
 
   return `<aside class="sidebar ${collapsed ? 'collapsed' : ''}">
@@ -351,6 +354,7 @@ export function renderSidebar({models, assignment = '', usage = new Map(), selec
       <div class="left-items" data-keep-scroll="processes">${processRows}</div>
       <div class="button-row"><button data-action="add-process">Hinzufügen</button><button data-action="duplicate-process">Duplizieren</button><button data-action="delete-process">Löschen</button></div>
       <button class="full" data-action="open-process">Prozesseinstellungen bearbeiten</button>
+      <div class="button-row"><button data-action="add-variant" title="Neue Variante des gewählten Prozesses: folgt ihm, bis ein Wert eigens geändert wird">Variante</button><button data-action="compare-processes" title="Zeigt nur die Unterschiede zweier Prozesse">Vergleichen</button></div>
     </div>
     <button class="slice ${slicing ? 'running' : ''}" data-action="${slicing ? 'cancel-slice' : 'slice-now'}">${slicing ? 'Slicing abbrechen' : 'Jetzt slicen'}</button>
   </aside>`;

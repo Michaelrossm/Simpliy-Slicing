@@ -1,5 +1,9 @@
 import {sectionRange, clampSectionPosition} from './core/section.js';
 import {visibleProcesses} from './core/process-utils.js';
+import {processColour, modelColours, changesFor, assignProcess, processFor} from './core/process-colors.js';
+import {createProcessCompareActions} from './actions/process-compare.js';
+import {syncVariants, baseOf, ownKeys} from './core/process-variants.js';
+import {adaptiveRanges, layerLimits, LEVELS} from './core/adaptive-layers.js';
 import {Viewport, ROLE_COLOURS as PREVIEW_ROLE_COLOURS} from './ui/viewport.js';
 import {readPacket, readMesh} from './core/native.js';
 import {readPreview} from './core/preview-data.js';
@@ -46,7 +50,7 @@ import {createOffsetActions} from './actions/offsets.js';
 import {createZoneActions} from './actions/zones.js';
 import {createSliceSelectActions} from './actions/slice-select.js';
 import {createGcodeEditorActions} from './actions/gcode-editor.js';
-import {candidatesOf, defaultChoice, applyChoice, headOf} from './core/slice-selection.js';
+import {candidatesOf, defaultChoice, applyChoice, headOf, effectiveProcess} from './core/slice-selection.js';
 import {createAssignmentActions} from './actions/model-assignment.js';
 import {createFavoriteActions} from './actions/favorites.js';
 import {createProcessResetActions} from './actions/process-reset.js';
@@ -137,6 +141,7 @@ const actionEnv={
   fetchJson:url=>fetch(url).then(r=>{if(!r.ok)throw Error(url);return r.json()}),
   activatePrinter:async printerId=>{libraryActions.view.printerEdit=printerId;await libraryActions.actions['set-default-printer']()},
   selectedLibraryPrinter:()=>libraryActions.view.printerEdit||state.active_printer_id,
+  markedProcesses:()=>markedProcesses(),
   shell:(...a)=>shell(...a),activeProcess:()=>activeProcess(),visibleProcesses:list=>visibleProcesses(list),
   invalidateBase:()=>{baseKey=''},byId:id=>document.getElementById(id),
   resetEngine:()=>{baseKey='';prusaPrinters=[];prusaProfiles=[]},resetUpdateInfo:()=>{updateInfo=null},
@@ -251,6 +256,7 @@ const navigationActions=createNavigationActions(actionEnv);
 const jobActions=createJobActions(actionEnv);
 const toolListsActions=createToolListsActions(actionEnv);
 const processOpsActions=createProcessOpsActions(actionEnv);
+const processCompare=createProcessCompareActions(actionEnv);
 const configFilesActions=createConfigFilesActions(actionEnv);
 const autoConfigActions=createAutoConfigActions(actionEnv);
 const profileEditorActions=createProfileEditorActions(actionEnv);
@@ -263,11 +269,11 @@ const fieldChanges=createFieldChangeActions(actionEnv);
 const engineUpdate=createEngineUpdateActions(actionEnv);
 /** Aktionsname -> Funktion({proc, el}). Was hier steht, steht nicht mehr im grossen Schalter von handleAction. */
 const nozzleValues=createNozzleValues({processes:()=>state.processes,ui:()=>state.ui,printerOf:proc=>printerOf(proc),proc:()=>activeProcess(),values:proc=>proc.values?resolve(processProfile(proc),proc).values:{},catalog:()=>catalogEntriesSync,defaults:()=>nozzleDefaults,presets:()=>(state.presets||[]).filter(p=>p.kind==='nozzle'),materialTemp:proc=>{const t=autoList('material',proc).find(m=>m.id===proc?.material_id)?.settings?.temperature;return Number(Array.isArray(t)?t[0]:t)||0},render:()=>render(),update:()=>update(),notify:(...a)=>notify(...a)});
-const actionTable={...offsets.actions,...colors.actions,...zones.actions,...sliceSelect.actions,...gcodeEditor.actions,...assignment.actions,...favorites.actions,...processReset.actions,...engineUpdate.actions,...navigationActions.actions,...jobActions.actions,...toolListsActions.actions,...processOpsActions.actions,...configFilesActions.actions,...autoConfigActions.actions,...profileEditorActions.actions,...libraryActions.actions,...wizard.actions,...cr3d.actions,...expertRules.actions,...printerScripts.actions,...nozzleValues.actions};
+const actionTable={...offsets.actions,...colors.actions,...zones.actions,...sliceSelect.actions,...gcodeEditor.actions,...assignment.actions,...processCompare.actions,...favorites.actions,...processReset.actions,...engineUpdate.actions,...navigationActions.actions,...jobActions.actions,...toolListsActions.actions,...processOpsActions.actions,...configFilesActions.actions,...autoConfigActions.actions,...profileEditorActions.actions,...libraryActions.actions,...wizard.actions,...cr3d.actions,...expertRules.actions,...printerScripts.actions,...nozzleValues.actions};
 /** Feldname (data-field) -> Funktion({el, proc, bundle}); true = Ereignis erledigt, sonst folgt update(). */
 const fieldTable={...fieldChanges.actions,...engineUpdate.fields};
 /** Aenderungs-Ereignisse der Module (liefern true, wenn sie das Ereignis behandelt haben). */
-const earlyChange=[assignment.change];
+const earlyChange=[assignment.change,processCompare.change];
 const lateChange=[colors.change,zones.change,sliceSelect.change,offsets.change];
 function autoList(cat,proc){
   if(cat==='material')return [...(printerOf(proc)?.material_profiles||[]),...state.filaments,...pendingOf(proc,'material')].filter((m,i,a)=>a.findIndex(x=>x.id===m.id)===i);
@@ -579,7 +585,7 @@ function scheduleRender(){
     render();
   },0);
 }
-function update(){markSave();scheduleRender();reportUnsaved()}
+function update(){if(state&&!jobRunning)syncVariants(state.processes);markSave();scheduleRender();reportUnsaved()}
 // Rust haelt das Schliessen nur an, wenn hier ungespeicherte Prozesse gemeldet sind.
 let unsavedTimer=null,unsavedSent=null;
 function unsavedProcesses(){
@@ -778,16 +784,24 @@ async function rederive(path,mesh){
   const next=new Map();
   for(const model of list){
     if(model.derived==='holes'){next.set(model,path);continue}
-    const tolerance=model.repair_tolerance||0.001;
-    const answer=await invoke('repair_mesh',{enginePath:state.engine_path,path,tolerance,save:true});
-    if(answer.changed){await loadMesh(answer.path);if(!meshes.has(answer.path))throw Error(meshErrors.get(answer.path)||'Repariertes Netz fehlt');next.set(model,answer.path)}
-    else next.set(model,path);
+    // Reparatur und Vereinfachung in derselben Reihenfolge wiederholen.
+    let target=path;
+    const steps=[];
+    if(model.derived!=='simplify')steps.push(['repair_mesh',model.repair_tolerance||0.001]);
+    if(model.simplify_tolerance)steps.push(['simplify_mesh',model.simplify_tolerance]);
+    for(const [command,tolerance] of steps){
+      const answer=await invoke(command,{enginePath:state.engine_path,path:target,tolerance,save:true});
+      if(!answer.changed)continue;
+      await loadMesh(answer.path);if(!meshes.has(answer.path))throw Error(meshErrors.get(answer.path)||'Repariertes Netz fehlt');
+      target=answer.path;
+    }
+    next.set(model,target);
   }
   let holes=false;
   for(const [model,target] of next){
     holes||=model.derived==='holes';
     model.path=target;
-    if(target===path)for(const key of ['original_path','original_stamp','derived','repair_tolerance'])delete model[key];
+    if(target===path)for(const key of ['original_path','original_stamp','derived','repair_tolerance','simplify_tolerance'])delete model[key];
     else model.original_stamp=stamp;
     delete model.paint;
     model.signature=meshes.get(target)?.signature??mesh.signature;
@@ -831,6 +845,46 @@ function selectModel(key,mods={}){
   state.ui.selected_model_id=pick(modelMarks,state.ui.selected_model_id,plateModels(state).map(m=>m.id),key,mods);
   toolOptions.cutHeight=null;update();
 }
+/** Legende der Prozessfarben: gewählter Prozess, den ein Klick auf ein Teil zuweist ('' = keiner). */
+let assignProcessId='';
+function assignByClick(key){
+  if(!state.ui.process_colors||!assignProcessId||!key)return false;
+  const processes=visibleProcesses(state.processes),models_=plateModels(state);
+  if(!processes.some(p=>p.id===assignProcessId)){assignProcessId='';return false}
+  const chosen=markedModels();
+  assignTo(chosen.includes(key)?chosen:[key],assignProcessId);
+  return true;
+}
+function assignTo(ids,processId){
+  const result=changesFor(plateModels(state),ids,processId,visibleProcesses(state.processes),printerOf);
+  if(result.error)notify(result.error,true);
+  else if(result.changed.length){models.remember();assignProcess(result.changed,processId);update()}
+}
+function assignMenu(x,y,ids){
+  const processes=visibleProcesses(state.processes),chosen=plateModels(state).filter(m=>ids.includes(m.id));
+  const current=new Set(chosen.map(m=>effectiveProcess(m,processes,activeProcess()?.id)?.id));
+  showMenu(x,y,processes.map(p=>({label:p.name,key:current.has(p.id)?'✓':'',run:()=>assignTo(ids,p.id)})));
+}
+/** Kopie des bisherigen Prozesses nur für die markierten Teile anlegen und zuweisen. */
+function ownProcess(ids){
+  const chosen=plateModels(state).filter(m=>ids.includes(m.id));
+  const source=chosen.length&&effectiveProcess(chosen[0],visibleProcesses(state.processes),activeProcess()?.id);
+  if(!source)return;
+  const made=processFor(source,chosen,state.processes,id('proc'));
+  // Der Hauptprozess wechselt; Zonenprozesse mit anderem Drucker bleiben ein Widerspruch.
+  const result=changesFor(chosen,ids,made.id,[...visibleProcesses(state.processes),made],printerOf);
+  if(result.error)return notify(result.error,true);
+  state.processes.push(made);
+  models.remember();assignProcess(result.changed,made.id);
+  state.active_process_id=made.id;processMarks.clear();update();
+  notify(`Variante „${made.name}“ angelegt und zugewiesen. Änderungen daran gelten nur für diese Auswahl.`);
+}
+function processLegend(){
+  if(!state.ui.process_colors||previewMode)return '';
+  const processes=visibleProcesses(state.processes),usage=modelColours(plateModels(state),processes,activeProcess()?.id);
+  const count=colour=>Object.values(usage).filter(c=>c===colour).length;
+  return `<div class="process-legend"><strong>Prozess wählen, dann Teile anklicken</strong>${processes.map(p=>{const colour=processColour(processes,p.id);return `<button data-action="legend-process" data-id="${esc(p.id)}" class="${assignProcessId===p.id?'active':''}" aria-pressed="${assignProcessId===p.id}"><i style="background:${colour}"></i><span class="truncate">${esc(p.name)}</span><span class="meta">${count(colour)||''}</span></button>`}).join('')}</div>`;
+}
 function selectProcess(key,mods={}){
   listFocus='process';
   state.active_process_id=pick(processMarks,activeProcess()?.id,visibleProcesses(state.processes).map(p=>p.id),key,mods);
@@ -848,6 +902,15 @@ function copyModels(){const ids=markedModels();modelClipboard=structuredClone(pl
 function markModels(ids){modelMarks.clear();ids.forEach(x=>modelMarks.add(x))}
 function pasteModels(){const made=models.insert(modelClipboard);if(made.length){markModels(made);update()}}
 function duplicateModels(){const ids=markedModels();const made=models.insert(plateModels(state).filter(m=>ids.includes(m.id)));if(made.length){markModels(made);update()}}
+async function copyMany(){
+  const ids=markedModels();if(!ids.length)return;
+  const answer=await askName('Wie viele Kopien?','5');if(!answer)return;
+  const count=Number(answer.trim());
+  if(!Number.isInteger(count)||count<1||count>200)return notify('Bitte eine ganze Zahl von 1 bis 200 eingeben.',true);
+  const {made,missing}=models.copies(ids,count);
+  if(made.length){markModels(made);update()}
+  if(missing)notify(`Nur ${count-missing} von ${count} Kopien passen aufs Druckbett.`,true);
+}
 function groupModels(on){const ids=markedModels();if(on?models.group(ids):models.ungroup(ids)){markModels(ids);update()}}
 async function renameModel(){
   const model=selectedModel();if(!model)return;
@@ -895,11 +958,16 @@ function modelMenu(key,x,y){
     {label:'Kopieren',key:'Strg+C',run:copyModels},
     paste,
     {label:'Duplizieren',run:duplicateModels},
+    {label:'Mehrere Kopien …',run:()=>copyMany()},
     {label:'Entfernen',key:'Entf',run:removeModels},
+    null,
+    {label:'Prozess zuweisen …',run:()=>assignMenu(x,y,ids)},
+    {label:one?'Neuer Prozess nur für dieses Teil':'Neuer Prozess nur für diese Teile',run:()=>ownProcess(ids)},
     null,
     {label:'Gruppieren',key:'Strg+G',disabled:ids.length<2,run:()=>groupModels(true)},
     {label:'Gruppierung auflösen',key:'Strg+Umschalt+G',disabled:!grouped,run:()=>groupModels(false)},
     null,
+    {label:'In Einzelteile trennen',disabled:!one||!meshes.has(selectedModel()?.path),run:()=>handleAction('split-parts',{dataset:{}})},
     {label:'Modelltyp ändern …',disabled:!one||!typeTargets().length,run:()=>typeMenu(x,y)},
     {label:'Datei neu laden',disabled:!one,run:reloadSelectedModel},
     {label:'Netz prüfen und reparieren',disabled:!one,run:()=>{if(!(state.ui.dock_open&&state.ui.tool==='repair'))handleAction('select-tool',{dataset:{tool:'repair'}})}},
@@ -930,8 +998,16 @@ function processMenu(key,x,y){
   showMenu(x,y,[
     {label:'Prozesseinstellungen bearbeiten',disabled:many,run:()=>handleAction('open-process',{dataset:{}})},
     {label:'Neuer Prozess',run:()=>handleAction('add-process',{dataset:{}})},
+    {label:'Neue Variante',disabled:many||!activeProcess()?.values,run:()=>handleAction('add-variant',{dataset:{}})},
+    ...(!many&&activeProcess()?.variant?[
+      {label:'Unterschiede zur Basis …',run:()=>handleAction('compare-base',{dataset:{}})},
+      {label:'Alle Werte wie Basis',run:()=>handleAction('variant-reset-all',{dataset:{}})},
+      {label:'Von Basis lösen',run:()=>handleAction('variant-detach',{dataset:{}})},
+    ]:[]),
     {label:'Duplizieren',run:()=>handleAction('duplicate-process',{dataset:{}})},
     {label:'Löschen',key:'Entf',run:()=>handleAction('delete-process',{dataset:{}})},
+    null,
+    {label:'Prozesse vergleichen …',disabled:visibleProcesses(state.processes).length<2,run:()=>handleAction('compare-processes',{dataset:{}})},
   ]);
 }
 const typing=el=>el?.isContentEditable||el?.tagName==='TEXTAREA'||el?.tagName==='SELECT'||(el?.tagName==='INPUT'&&!['checkbox','radio','button','range'].includes(el.type));
@@ -972,6 +1048,7 @@ const features=createFeatures({
   printerFlavor:id=>{const p=state.printers.find(x=>x.id===id);return p?String((p.use_values&&p.gcode_flavor)||p.settings?.gcode_flavor||baseFlat?.gcode_flavor||''):''},
   printerValues:id=>{const pr=state.printers.find(p=>p.id===id);if(!pr)return {};const mat=P.materialsFor(pr,state.filaments).find(m=>m.id===pr.default_material)||P.materialsFor(pr,state.filaments)[0];return {...plateValues(),...(mat?.settings||{}),...(pr.settings||{})}},
   invoke,id,notify,
+  bed:()=>currentBed(),
   confirm:(message,opts)=>confirmRemove(message,opts),
   update:()=>update(),
   render:()=>scheduleRender(),
@@ -1258,11 +1335,11 @@ function render(){
           <button class="view-tab ${previewMode&&!printerView?'active':''}" data-action="preview-view" title="${preview||features.outputs.has(state.ui.active_plate)?'G-Code-Vorschau':'Noch nicht gesliced: G-Code-Datei zum Ansehen öffnen'}">G-Code</button>
           <button class="view-tab ${printerView?'active':''}" data-action="printer-view" title="Weboberfläche des Druckers in diesem Fenster">Drucker</button>
           <span class="grow"></span>
-          ${printerView?'':[['iso','Iso'],['top','Oben'],['bottom','Unten'],['front','Vorne'],['back','Hinten'],['right','Rechts'],['fit','Einpassen']].map(([key,label])=>`<button class="flat-btn" data-action="camera" data-view="${key}">${label}</button>`).join('')}${printerView?'':bedHint()}${printerView?'':bedDecorButtons()}${printerView?'':`<button class="flat-btn icon-btn ${state.ui.show_triangles?'active':''}" data-action="toggle-triangles" title="Dreiecke anzeigen" aria-label="Dreiecke anzeigen" aria-pressed="${!!state.ui.show_triangles}"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M3 20L12 4l9 16z M7.500 12h9 M12 4v16 M3 20l9-8 9 8" fill="none" stroke="currentColor" stroke-width="1.600" stroke-linejoin="round"/></svg></button>`}
+          ${printerView?'':[['iso','Iso'],['top','Oben'],['bottom','Unten'],['front','Vorne'],['back','Hinten'],['right','Rechts'],['fit','Einpassen']].map(([key,label])=>`<button class="flat-btn" data-action="camera" data-view="${key}">${label}</button>`).join('')}${printerView?'':bedHint()}${printerView?'':bedDecorButtons()}${printerView?'':`<button class="flat-btn ${state.ui.process_colors?'active':''}" data-action="toggle-process-colors" title="Teile nach Prozess einfärben und per Klick zuweisen" aria-pressed="${!!state.ui.process_colors}">Prozessfarben</button>`}${printerView?'':`<button class="flat-btn ${state.ui.detail_shadows!==false?'active':''}" data-action="toggle-detail" title="Feine Kanten und Rillen mit Schatten hervorheben" aria-pressed="${state.ui.detail_shadows!==false}">Details</button>`}${printerView?'':`<button class="flat-btn icon-btn ${state.ui.show_triangles?'active':''}" data-action="toggle-triangles" title="Dreiecke anzeigen" aria-label="Dreiecke anzeigen" aria-pressed="${!!state.ui.show_triangles}"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M3 20L12 4l9 16z M7.500 12h9 M12 4v16 M3 20l9-8 9 8" fill="none" stroke="currentColor" stroke-width="1.600" stroke-linejoin="round"/></svg></button>`}
         </div>
         ${renderPlateBar(state.plates,state.ui.active_plate,counts)}
         ${previewMode&&preview&&!printerView?'<div class="preview-actions"><button data-action="open-gcode" title="G-Code (.gcode und .bgcode, auch komprimiert) zum Ansehen öffnen; die Datei wird nicht verändert">G-Code öffnen</button><button data-action="open-gcode-editor" title="G-Code bearbeiten: geöffnete Datei oder letztes Slice-Ergebnis; gespeichert wird nur als neue, gekennzeichnete Datei">G-Code bearbeiten</button></div>':''}
-        <div class="stage" id="model-view">${printerView?printerHost():''}<div class="stage-note" id="stage-note"></div>${previewMode&&preview&&previewView.metric!=='type'?`<div class="preview-scale"><strong>${metricTitle()}</strong><div class="preview-scale-body"><i></i><span id="preview-scale-ticks"></span></div></div>`:''}</div>
+        <div class="stage" id="model-view">${printerView?printerHost():processLegend()}<div class="stage-note" id="stage-note"></div>${previewMode&&preview&&previewView.metric!=='type'?`<div class="preview-scale"><strong>${metricTitle()}</strong><div class="preview-scale-body"><i></i><span id="preview-scale-ticks"></span></div></div>`:''}</div>
         ${previewMode&&preview?renderPreviewControls(preview,previewView,{path:previewPath,stale:!previewExternal&&previewStamp!==stampPlate()}):''}
         ${renderQuickbar(state.ui.tool,open,previewMode,supportMode)}
       </main>
@@ -1306,10 +1383,12 @@ function renderFeatureStats(data){
 }
 function roleColour(role){return PREVIEW_ROLE_COLOURS[role]||'#c8c8c8';}
 
+/** Kosten aus dem G-Code der Engine (Kilopreis des Materials); ohne Preis nichts erfinden. */
+function costText(raw){const cost=Number(raw);return cost>0?`${cost.toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2})} €`:'kein Kilopreis eingetragen'}
 function renderPreviewSidebar(data,{collapsed,modelCount,stale}){
   const meta=data.summary||{};
   const row=(label,value)=>`<div class="preview-summary-row"><span>${label}</span><b>${esc(value||'--')}</b></div>`;
-  return `<aside class="sidebar preview-sidebar ${collapsed?'collapsed':''}"><div class="left-group"><div class="left-title">Build-Zusammenfassung</div><div class="preview-summary">${row('Bauzeit',meta.time)}${row('Materiall\u00e4nge',meta.length)}${row('Materialvolumen',meta.volume)}${row('Materialgewicht',meta.weight)}${row('Schichtzahl',String(data.layers.length))}${row('Modelle',String(modelCount))}${renderFeatureStats(data)}${stale?'<p class="bad">Vorschau ist veraltet. Bitte neu slicen.</p>':''}</div><button class="full" data-action="export-gcode" ${stale?'disabled':''}>G-Code speichern ...</button><button class="full" data-action="open-upload" ${stale?'disabled':''}>Zum Drucker hochladen ...</button><button class="full" data-action="open-process">Prozesseinstellungen bearbeiten</button><button class="full primary" data-action="model-view">Vorschaumodus verlassen</button><p class="muted">Hochladen startet keinen Druck.</p></div></aside>`;
+  return `<aside class="sidebar preview-sidebar ${collapsed?'collapsed':''}"><div class="left-group"><div class="left-title">Build-Zusammenfassung</div><div class="preview-summary">${row('Bauzeit',meta.time)}${row('Materiall\u00e4nge',meta.length)}${row('Materialvolumen',meta.volume)}${row('Materialgewicht',meta.weight)}${row('Materialkosten',costText(meta.cost))}${row('Schichtzahl',String(data.layers.length))}${row('Modelle',String(modelCount))}${renderFeatureStats(data)}${stale?'<p class="bad">Vorschau ist veraltet. Bitte neu slicen.</p>':''}</div><button class="full" data-action="export-gcode" ${stale?'disabled':''}>G-Code speichern ...</button><button class="full" data-action="open-upload" ${stale?'disabled':''}>Zum Drucker hochladen ...</button><button class="full" data-action="open-process">Prozesseinstellungen bearbeiten</button><button class="full primary" data-action="model-view">Vorschaumodus verlassen</button><p class="muted">Hochladen startet keinen Druck.</p></div></aside>`;
 }
 function metricTitle(){const [,name,unit]=PREVIEW_METRICS.find(m=>m[0]===previewView.metric)||['','',''];return unit?`${name} (${unit})`:name}
 function metricUnit(){return (PREVIEW_METRICS.find(m=>m[0]===previewView.metric)||['','',''])[2]}
@@ -1397,10 +1476,11 @@ function showScene(values){
   const onPlate=plateModels(state);
   const zoneBoxes=zonesOfSelected(onPlate);
   const chosen=markedModels();
-  const key=JSON.stringify([bed,state.ui.active_plate,state.ui.selected_model_id,chosen,onPlate,onPlate.map(m=>meshes.has(m.path)),zoneBoxes]);
+  const colours=state.ui.process_colors?modelColours(onPlate,visibleProcesses(state.processes),activeProcess()?.id):null;
+  const key=JSON.stringify([bed,state.ui.active_plate,state.ui.selected_model_id,chosen,onPlate,onPlate.map(m=>meshes.has(m.path)),zoneBoxes,colours]);
   if(key!==modelsKey){
     modelsKey=key;
-    viewWarnings=viewport.setModels(onPlate,meshes,state.ui.selected_model_id,zoneBoxes,chosen);
+    viewWarnings=viewport.setModels(onPlate,meshes,state.ui.selected_model_id,zoneBoxes,chosen,colours);
   }
   const analysed=state.ui.dock_open&&!previewMode&&state.ui.tool==='supports'?selectedModel():null;
   const shape=analysed?supports.settings(analysed):null;
@@ -1416,6 +1496,7 @@ function showScene(values){
   }
   if(previewMode)viewport.setQuickSupports(null);
   viewport.setAnalysis?.(analysed?.id,shape,analysed&&supports.views().get(analysed.id)?.minima);
+  viewport.setDetail(state.ui.detail_shadows!==false);
   viewport.setTriangles(!!state.ui.show_triangles||(state.ui.dock_open&&state.ui.tool==='paint'&&!previewMode));
   viewport.setTool({...toolOptions,name:state.ui.dock_open&&!previewMode?state.ui.tool:'select',mode:supportMode,moving:!!supportMoving,modelId:state.ui.selected_model_id});
   const info=viewport.setToolpath(previewMode?preview:null,{...previewView});
@@ -1517,7 +1598,7 @@ function processContext(){
     highlight:highlightKey,
     target:settingEditTarget,
     autoMenu:autoConfigActions.view.autoMenu,labels:state.auto_labels||{},autoCats:P.autoCategories(state),
-    modern:!!proc.values,printers:state.printers,printer:draftPrinter(proc,printer),materials:autoList('material',proc),presets:draftPresets(proc),library,
+    modern:!!proc.values,variant:proc.variant?{own:ownKeys(proc),base:baseOf(proc,state.processes)?.name||''}:null,printers:state.printers,printer:draftPrinter(proc,printer),materials:autoList('material',proc),presets:draftPresets(proc),library,
     dirty:!!proc.values&&P.unsaved(proc,library),
     resettable:proc.values?new Set(Object.keys(proc.values).filter(k=>Object.hasOwn(printer?.settings||{},k))):null,
     network:{printer,secret:features.printerSecret(printer?.id),message:netMessage},
@@ -1578,6 +1659,7 @@ function renderModal(){
       renderAssign({rows:[...PLACE].filter(([key])=>!SCRIPT_KEY_LIST.includes(key)).map(([key,p])=>({key,label:p.label,tab:p.tab})),draft:autoConfigActions.view.assignDraft||{},filter:autoConfigActions.view.assignFilter,categories:P.autoCategories(state)}),
       '<button data-action="assign-cancel">Abbrechen</button><button class="primary" data-action="assign-apply">OK</button>',false)}</div>`;
     case'process-models':return assignment.renderDialog();
+    case'compare-processes':return processCompare.renderDialog();
     case'prusa-presets':return renderPrusaPresets();
     case'profile':return renderProfileDialog();
     case'wizard':return wizard.render();
@@ -2583,7 +2665,7 @@ function bindViewport(){
   if(!window.__TAURI__)return;
   try{
     viewport=new Viewport({
-      select(key,mods){selectModel(key,mods)},
+      select(key,mods){if(!assignByClick(key))selectModel(key,mods)},
       menu:modelMenu,
       move(key,position){models.moveTo(key,position);update()},
       gizmo(key,name,values){if(models.gizmo(key,name,values))update()},
@@ -2619,6 +2701,7 @@ function workbenchAction(action,el){
   switch(action){
     case'undo':changed=models.undo();break;
     case'redo':changed=models.redo();break;
+    case'copies-model':copyMany();return true;
     case'duplicate-model':if(markedModels().length>1){duplicateModels();return true}changed=models.duplicate();break;
     case'delete-model':
       if(markedModels().length>1){removeModels();return true}
@@ -2642,6 +2725,15 @@ function workbenchAction(action,el){
     case'remove-volume':changed=models.removeVolume(Number(d.index));break;
     case'restore-volume':{const back=model&&models.restoreType(model.id,Number(d.index));if(back)loadMesh(back.path);changed=!!back;break}
     case'add-range':changed=models.addRange();break;
+    case'auto-layers':{
+      const mesh=model&&meshes.get(model.path);if(!mesh)return true;
+      const proc=effectiveProcess(model,visibleProcesses(state.processes),activeProcess()?.id);
+      const limits=layerLimits(proc?.values?resolve(processProfile(proc),proc).values:plateValues());
+      const ranges=adaptiveRanges(mesh,placement(model,mesh,currentBed()),{...limits,cusp:LEVELS[d.level]});
+      changed=models.setRanges(ranges);
+      if(changed)notify(ranges.length?`${ranges.length} Höhenbereiche berechnet. Sie lassen sich von Hand ändern oder mit Strg+Z zurücknehmen.`:'Dieses Modell braucht keine abweichende Schichthöhe.');
+      break;
+    }
     case'remove-range':changed=models.removeRange(Number(d.index));break;
     case'remove-extra':changed=models.setExtra(d.owner,Number(d.index),d.key,undefined);break;
     case'cut-axis':toolOptions.cutAxis=Number(d.axis);toolOptions.cutHeight=null;render();return true;
@@ -2652,6 +2744,9 @@ function workbenchAction(action,el){
       break;
     }
     case'toggle-triangles':state.ui.show_triangles=!state.ui.show_triangles;break;
+    case'toggle-detail':state.ui.detail_shadows=state.ui.detail_shadows===false;break;
+    case'toggle-process-colors':state.ui.process_colors=!state.ui.process_colors;assignProcessId='';break;
+    case'legend-process':assignProcessId=assignProcessId===d.id?'':d.id;render();return true;
     case'adopt-bed':adoptBed();return true;
     case'toggle-bed-texture':state.ui.show_bed_texture=state.ui.show_bed_texture===false;break;
     case'toggle-bed-model':state.ui.show_bed_model=state.ui.show_bed_model===false;break;
@@ -2924,6 +3019,7 @@ document.addEventListener('keydown',e=>{
   // Neu laden und Drucken der Oberfläche gehören nicht zum Programm.
   if(e.key==='F5'||((e.ctrlKey||e.metaKey)&&['r','p'].includes(e.key.toLowerCase()))){e.preventDefault();return}
   if(e.key==='Escape'&&menuOpen()){closeMenu();return}
+  if(e.key==='Escape'&&assignProcessId&&!modal){assignProcessId='';render();return}
   if(selectionKey(e))return;
   if(e.key==='F2'&&!modal&&state){e.preventDefault();renamePlate(state.ui.active_plate);return;}
   if(e.key==='Escape'&&sectionState.pickPoint){sectionState.pickPoint=false;scheduleRender();return;}

@@ -192,3 +192,11 @@ test('Brücken- und Überhangwerte wechseln nur mit Herstellerwerten; Überhäng
   for (const key of Object.keys(values)) assert.equal(other[key], values[key], key);
   assert.equal(explainNozzle(values, {}, {}, defaults, null, 0.8, 0.4).rows.bridge_speed, undefined);
 });
+
+test('Abweichung auf eine Linienbreite zählt auf die automatische Breite', () => {
+  const printer = {nozzle_offsets: {'0.6': {solid_infill_extrusion_width: 2}}};
+  const out = applyNozzleSet({solid_infill_extrusion_width: 0, infill_extrusion_width: 0}, {}, printer, {}, null, 0.6, 0.6);
+  assert.equal(out.solid_infill_extrusion_width, '122%');
+  assert.equal(out.infill_extrusion_width, '120%', 'die übrigen Breiten bleiben automatisch');
+  assert.equal(out['simpliy.auto_width'], false);
+});

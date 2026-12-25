@@ -1,5 +1,6 @@
 // Eine dauerhafte 3D-Ansicht: Bett, Modelle, Bemalung, Zusatzkoerper, Werkzeugwege.
 // Wird beim Neuzeichnen der Oberflaeche nur umgehaengt, Kamera und Geometrie bleiben erhalten.
+import {renderRatio} from '../core/render-budget.js';
 import * as THREE from '../vendor/build/three.module.js';
 import {OrbitControls} from '../vendor/addons/controls/OrbitControls.js';
 import {placement, keptPlanes, volumeMesh, insideBed, overlapping} from '../core/geometry.js';
@@ -119,17 +120,19 @@ export class Viewport {
     this.camera.up.set(0, 0, 1);
     this.renderer = new THREE.WebGLRenderer({antialias: true});
     this.renderer.localClippingEnabled = true;
-    // Auch auf 100-%-Bildschirmen feiner rechnen als anzeigen.
+    // Auch auf 100-%-Bildschirmen feiner rechnen als anzeigen; resize() begrenzt das bei großen Fenstern.
     this.pixelRatio = 2;
     this.renderer.setPixelRatio(this.pixelRatio);
+    // Die Fehlerabfrage je Schattierer hält das erste Bild spürbar an (gemessen rund 100 ms).
+    this.renderer.debug.checkShaderErrors = false;
     this.pipeline = new RenderPipeline(this.renderer);
     this.element.append(this.renderer.domElement);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.addEventListener('change', () => this.redraw());
 
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.75));
+    this.scene.add(new THREE.AmbientLight(0xffffff, 0.62));
     // Licht haengt an der Kamera, damit keine Seite schwarz wird.
-    for (const [intensity, x, y, z] of [[1.85, 120, 260, 300], [0.65, -280, -60, 220], [0.3, 40, -300, 60]]) {
+    for (const [intensity, x, y, z] of [[2.05, 120, 260, 300], [0.7, -280, -60, 220], [0.35, 40, -300, 60]]) {
       const light = new THREE.DirectionalLight(0xffffff, intensity);
       light.position.set(x, y, z);
       light.target.position.set(0, 0, 0);
@@ -219,10 +222,20 @@ export class Viewport {
     const w = this.element.clientWidth;
     const h = this.element.clientHeight;
     if (!w || !h) return;
+    const ratio = renderRatio(w, h, window.devicePixelRatio);
+    if (ratio !== this.pixelRatio) { this.pixelRatio = ratio; this.renderer.setPixelRatio(ratio); }
     this.renderer.setSize(w, h, false);
     this.pipeline.setSize(w, h, this.pixelRatio);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.redraw();
+  }
+
+  /** Feinen Kanten- und Rillenschatten ein- oder ausschalten. */
+  setDetail(on) {
+    const value = on ? 1 : 0;
+    if (this.pipeline.detail === value) return;
+    this.pipeline.detail = value;
     this.redraw();
   }
 
@@ -394,7 +407,7 @@ export class Viewport {
   }
 
   /** @returns Meldungen zur Platzierung */
-  setModels(models, meshes, selectedId, zones = [], marked = []) {
+  setModels(models, meshes, selectedId, zones = [], marked = [], colours = null) {
     empty(this.modelGroup);
     this.placed.clear();
     this.selectedId = selectedId;
@@ -410,7 +423,7 @@ export class Viewport {
       holder.matrix.set(...a, x, ...b, y, ...c, z, 0, 0, 0, 1);
 
       const body = new THREE.Mesh(this.geometryOf(mesh), new THREE.MeshStandardMaterial({
-        color: TOOL_COLOURS[Math.max(0, (model.tool || 1) - 1) % TOOL_COLOURS.length], roughness: 0.52, metalness: 0, side: THREE.DoubleSide,
+        color: colours?.[model.id] || TOOL_COLOURS[Math.max(0, (model.tool || 1) - 1) % TOOL_COLOURS.length], roughness: 0.52, metalness: 0, side: THREE.DoubleSide,
         polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
       }));
       body.userData = {shared: true, id: model.id};

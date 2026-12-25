@@ -75,7 +75,7 @@ export function renderMeasurePanel({mode, picks, result}) {
     <button class="full" data-action="measure-clear">Neu messen</button>`;
 }
 
-export function renderRepairPanel({model, report, tolerance, holes = {}}) {
+export function renderRepairPanel({model, report, tolerance, holes = {}, simplifyTolerance = 0.005}) {
   if (!model) return '<p class="d-note">Zuerst ein Modell auswählen.</p>';
   let result = '';
   if (report) {
@@ -91,6 +91,10 @@ export function renderRepairPanel({model, report, tolerance, holes = {}}) {
       + '<button class="full" data-action="repair-apply">Netz reparieren</button>')}
     ${result}
     ${renderHolesBox(holes)}
+    ${box('Einzelne Körper', '<button class="full" data-action="split-parts">In Einzelteile trennen</button>')}
+    ${box('Vereinfachen', row('Höchste Abweichung', `<input type="number" min="0.0001" max="1" step="any" data-repair="simplify" value="${simplifyTolerance}">`, 'mm')
+      + '<button class="full" data-action="simplify-apply">Netz vereinfachen</button>'
+      + '<p class="hint">Weniger Dreiecke bei gleicher Form. Die Originaldatei bleibt unverändert.</p>')}
     ${model.original_path ? '<button class="full" data-action="repair-revert">Original wiederherstellen</button>' : ''}
     <p class="d-note">Die Originaldatei bleibt unverändert. Sich durchdringende Flächen werden nicht aufgelöst, große Löcher werden eben geschlossen.</p>`;
 }

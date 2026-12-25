@@ -3,7 +3,8 @@ import {parse as parseFont} from '../vendor/opentype/opentype.module.js';
 import {textVolume} from '../core/text-mesh.js';
 import {measure, MODES} from '../core/measure.js';
 import {plateModels, ensurePlates, freePlateName, setPlateName} from '../core/plate-plan.js';
-import {linear} from '../core/geometry.js';
+import {linear, placement} from '../core/geometry.js';
+import {partModels} from '../core/split-parts.js';
 import {projectDocument, applyProject} from '../core/project-file.js';
 import {createCalibration} from './calibration.js';
 import {renderTextPanel, renderMeasurePanel, renderRepairPanel, renderUploadDialog} from './feature-panels.js';
@@ -26,6 +27,7 @@ export function createFeatures(env) {
   let fonts = null;
   let fontsLoading = null;
   let tolerance = 0.001;
+  let simplifyTolerance = 0.005;
   const holeScans = new Map(); // Modell-ID -> {path, holes}
   let undersize = DEFAULT_UNDERSIZE;
   let upload = {printer: '', file: null, busy: false, text: '', error: false};
@@ -332,6 +334,73 @@ export function createFeatures(env) {
     env.update();
   }
 
+  async function applySimplify() {
+    const model = env.selected();
+    if (!model || !env.meshes().get(model.path)) return;
+    const source = model.path;
+    env.setStatus('Netz wird vereinfacht');
+    await nextFrame();
+    const painted = Object.values(model.paint || {}).some(layer => Object.keys(layer).length);
+    const request = {enginePath: state().engine_path, path: source, tolerance: Number(simplifyTolerance)};
+    let answer = await env.invoke('simplify_mesh', {...request, save: !painted});
+    if (!answer.changed) {
+      env.setStatus('Bei dieser Abweichung lässt sich nichts einsparen');
+      env.render();
+      return;
+    }
+    if (painted) {
+      if (!await env.confirm('Das Vereinfachen ändert die Dreiecke. Die Bemalung dieses Modells wird dabei gelöscht. Fortfahren?')) return;
+      answer = await env.invoke('simplify_mesh', {...request, save: true});
+    }
+    const {before, after, path} = answer;
+    await env.loadMesh(path);
+    if (!state().models.includes(model) || model.path !== source) return;
+    const stamp = await originalStamp(model, source);
+    env.history.remember();
+    model.original_path ??= source;
+    model.original_stamp = stamp;
+    model.derived ??= 'simplify';
+    model.simplify_tolerance = Number(simplifyTolerance);
+    model.path = path;
+    delete model.paint;
+    delete model.signature;
+    reports.delete(model.id);
+    env.setStatus(`Netz vereinfacht: ${after} statt ${before} Dreiecke`);
+    env.update();
+  }
+
+  // Einzelne Körper einer Datei als eigene Modelle
+
+  async function splitParts() {
+    const model = env.selected();
+    const mesh = model && env.meshes().get(model.path);
+    if (!mesh) return;
+    if (model.volumes?.length) {
+      env.notify('Bitte zuerst die Zusatzkörper und Schnitte dieses Modells entfernen.', true);
+      return;
+    }
+    const source = model.path;
+    env.setStatus('Modell wird getrennt');
+    await nextFrame();
+    const {parts} = await env.invoke('split_mesh', {enginePath: state().engine_path, path: source});
+    if (!parts.length) {
+      env.setStatus('Das Modell besteht aus nur einem Körper');
+      env.render();
+      return;
+    }
+    const painted = Object.values(model.paint || {}).some(layer => Object.keys(layer).length);
+    if (painted && !await env.confirm('Beim Trennen wird die Bemalung dieses Modells gelöscht. Fortfahren?')) return;
+    for (const part of parts) await env.loadMesh(part.path);
+    const at = state().models.indexOf(model);
+    if (at < 0 || model.path !== source || parts.some(part => !env.meshes().has(part.path))) return;
+    const made = partModels(model, placement(model, mesh, env.bed()), parts, () => env.id('model'));
+    env.history.remember();
+    state().models.splice(at, 1, ...made);
+    state().ui.selected_model_id = made[0].id;
+    env.setStatus(`In ${made.length} Teile getrennt`);
+    env.update();
+  }
+
   // Bohrungen: erkennen, erwartetes Druckmaß zeigen, vergrößern (als Kopie)
 
   async function scanHoles() {
@@ -378,7 +447,7 @@ export function createFeatures(env) {
     if (!model?.original_path) return;
     env.history.remember();
     model.path = model.original_path;
-    for (const key of ['original_path', 'original_stamp', 'derived', 'repair_tolerance', 'paint', 'signature']) delete model[key];
+    for (const key of ['original_path', 'original_stamp', 'derived', 'repair_tolerance', 'simplify_tolerance', 'paint', 'signature']) delete model[key];
     env.update();
   }
 
@@ -481,6 +550,8 @@ export function createFeatures(env) {
     },
     'repair-check': () => checkMesh(),
     'repair-apply': () => applyRepair(),
+    'simplify-apply': () => applySimplify(),
+    'split-parts': () => splitParts(),
     'repair-revert': () => revertRepair(),
     'hole-scan': () => scanHoles(),
     'hole-adjust': () => adjustHoles(),
@@ -527,6 +598,8 @@ export function createFeatures(env) {
       if (d.text) {
         text[d.text] = ['height', 'depth', 'angle', 'tool'].includes(d.text) ? Number(el.value) : el.value;
         guarded(changeText);
+      } else if (d.repair === 'simplify') {
+        simplifyTolerance = target.value;
       } else if (d.repair === 'undersize') {
         const value = Number(String(el.value).replace(',', '.'));
         if (value >= 0 && value <= 2) undersize = value;
@@ -600,7 +673,7 @@ export function createFeatures(env) {
       const saved = model && reports.get(model.id);
       const scan = model && holeScans.get(model.id);
       const holes = scan && scan.path === model.path ? {advice: holeAdvice(scan.holes, env.processValues?.() || {}, undersize), undersize} : {undersize};
-      return renderRepairPanel({model, report: saved && saved.path === model.path ? saved.report : null, tolerance, holes});
+      return renderRepairPanel({model, report: saved && saved.path === model.path ? saved.report : null, tolerance, holes, simplifyTolerance});
     },
 
     printerSecret: id => secrets.get(id) || '',

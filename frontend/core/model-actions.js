@@ -70,8 +70,9 @@ export function createModelActions(env) {
       const padded = {min: moved.min.map(v => v - 3), max: moved.max.map(v => v + 3)};
       if (others.some(other => overlapping([padded, other]).size)) continue;
       model.position = spot;
-      return;
+      return true;
     }
+    return false;
   }
 
   /** Alle Teile, die eine Änderung an diesem Teil mitmachen: die Markierung (falls es dazugehört) samt Gruppen. */
@@ -231,6 +232,36 @@ export function createModelActions(env) {
     },
 
     /** Kopien auf der aktuellen Platte ablegen; Gruppen bleiben als neue, eigene Gruppen erhalten. Liefert die neuen Kennungen. */
+    /**
+     * `count` Kopien der gewählten Teile auf freie Plätze der Platte legen (ein Rückgängig-Schritt).
+     * Passt ein Satz nicht mehr, wird er ganz weggelassen. Liefert {made: ids, missing: Anzahl fehlender Sätze}.
+     */
+    copies(ids, count) {
+      const state = env.state();
+      const sources = state.models.filter(m => ids.includes(m.id) && m.plate === state.ui.active_plate);
+      if (!sources.length) return {made: [], missing: 0};
+      remember();
+      const made = [];
+      for (let set = 0; set < count; set++) {
+        const before = state.models.length, groups = new Map();
+        const fits = sources.every(source => {
+          const twin = {...copy(source), id: env.id('model')};
+          if (twin.group) {
+            if (!groups.has(twin.group)) groups.set(twin.group, env.id('group'));
+            twin.group = groups.get(twin.group);
+          }
+          state.models.push(twin);
+          return !env.meshes().has(twin.path) || placeFree(twin) !== false;
+        });
+        if (!fits) {
+          state.models.length = before;
+          return {made, missing: count - set};
+        }
+        made.push(...state.models.slice(before).map(m => m.id));
+      }
+      return {made, missing: 0};
+    },
+
     insert(sources) {
       if (!sources.length) return [];
       remember();
@@ -415,6 +446,11 @@ export function createModelActions(env) {
     editRange: withModel((model, index, key, value) => {
       const range = model.ranges?.[index];
       if (range) range[key] = numberOr(value, range[key]);
+    }),
+
+    setRanges: withModel((model, ranges) => {
+      if (ranges.length) model.ranges = ranges;
+      else delete model.ranges;
     }),
 
     removeRange: withModel((model, index) => model.ranges?.splice(index, 1)),

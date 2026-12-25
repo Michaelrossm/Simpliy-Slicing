@@ -1,6 +1,6 @@
 # Enthaltene Komponenten (automatisch erzeugt)
 
-Stand: Version 0.0.2-alpha.1, erzeugt mit `node tools/release-check.mjs --liste` aus `cargo metadata` (Windows-Ziel, einschließlich Build-Abhängigkeiten).
+Stand: Version 0.3.1-beta.1, erzeugt mit `node tools/release-check.mjs --liste` aus `cargo metadata` (Windows-Ziel, einschließlich Build-Abhängigkeiten).
 Die vollständigen Lizenztexte stehen in den jeweiligen Paketen bzw. unter frontend/vendor.
 
 ## JavaScript

@@ -2,6 +2,7 @@
 // Erzeugt aus dem frueheren Aktions-Schalter von app.js; Abhaengigkeiten kommen ausdruecklich ueber `env`.
 import {visibleProcesses} from '../core/process-utils.js';
 import * as P from '../core/profiles.js';
+import {makeVariant, resetToBase} from '../core/process-variants.js';
 
 /** Eine Funktion fuer mehrere Aktionsnamen. */
 const share = (names, fn) => Object.fromEntries(names.map((n) => [n, fn]));
@@ -36,6 +37,27 @@ export function createProcessOpsActions(env) {
     env.state.active_process_id = cp.id;
     env.update();
     env.notify(`„${cp.name}“ angelegt. Sie ist unabhängig vom Original.`);
+  }
+
+  async function addVariantAction({proc}) {
+    if (!proc.values) return env.notify('Dieser Prozess wird gerade umgestellt. Bitte kurz warten.', true);
+    const made = makeVariant(proc, env.id('proc'), env.state.processes);
+    env.state.processes.push(made);
+    env.state.active_process_id = made.id;
+    env.update();
+    env.notify(`Variante „${made.name}“ angelegt. Sie folgt der Basis, bis du einen Wert in ihr änderst.`);
+  }
+
+  async function resetVariantAction({el, proc}) {
+    const key = el.dataset.key;
+    if (!key && !(await env.confirmRemove(`Alle eigenen Werte von „${proc.name}“ verwerfen und wieder wie die Basis drucken?`))) return;
+    if (resetToBase(proc, env.state.processes, key)) env.update();
+  }
+
+  async function detachVariantAction({proc}) {
+    delete proc.variant;
+    env.update();
+    env.notify(`„${proc.name}“ ist jetzt ein eigenständiger Prozess.`);
   }
 
   async function deleteProcessAction({proc}) {
@@ -129,6 +151,9 @@ Den gespeicherten Prozess mit den aktuellen Werten überschreiben?`))
     'save-as-profile': saveAsProfileAction,
     'duplicate-process': duplicateProcessAction,
     'delete-process': deleteProcessAction,
+    'add-variant': addVariantAction,
+    ...share(['variant-reset', 'variant-reset-all'], resetVariantAction),
+    'variant-detach': detachVariantAction,
     'add-process': addProcessAction,
     'clear-override': clearOverrideAction,
     ...share(['save-process', 'save-process-as'], saveProcessAction),

@@ -189,6 +189,7 @@ impl Engine {
         let data = data_path()?.parent().ok_or("Datenordner fehlt")?.join("prusa-cli");
         fs::create_dir_all(&data).map_err(|e| e.to_string())?;
         install_neutral(&data)?;
+        crate::engine_bundles::complete(&exe, &data);
         Ok(Self { exe, data })
     }
 
@@ -687,7 +688,8 @@ fn explain(log: &str) -> String {
 }
 
 /// Haeufige Regeln der Engine, die in der Oberflaeche nicht offensichtlich sind.
-const HINTS: [(&str, &str); 5] = [
+const HINTS: [(&str, &str); 6] = [
+    ("Extrusion width is too large", "Eine Linienbreite ist zu groß für die Düse. Linienbreiten prüfen, auch die Abweichungen im Reiter „Düse“."),
     ("only supported with the relative extruder addressing", "Reinigungsturm braucht relative Extrusion: Ausgabe > G-Code, oder den Turm unter Ergänzungen ausschalten."),
     ("only supported for multiple objects if they", "Mit Reinigungsturm müssen alle Modelle gleiche Schichthöhen haben: Turm ausschalten oder Platten trennen."),
     ("Machine limits cannot be emitted", "Für diese Firmware unter Geschwindigkeiten > Maschinengrenzen „nur Zeitschätzung“ wählen."),

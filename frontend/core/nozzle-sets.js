@@ -3,6 +3,7 @@
 // Sie gelten beim Slicen statt der Prozesswerte; von Hand, per Auto-Konfiguration oder Material gesetzte Werte haben Vorrang. Gespeicherte Werte bleiben unverändert.
 
 import {derivedSet, gapSet, singleValues, originalNozzle, temperatureOffset} from './nozzle-derive.js';
+import {withAutoWidth, autoWidth} from './profiles.js';
 
 /** [Gruppe, [[Schlüssel, Beschriftung, Einheit]]] – nur Werte, die wirklich von der Düse abhängen. Aufbau, Brücken, Beschleunigung, Einzug
  * und Füllung gehören zu Drucker, Material oder Entwurf und werden von der Düse nicht angefasst. */
@@ -175,13 +176,17 @@ const SINGLE_ONLY = ['elefant_foot_compensation', 'infill_anchor', 'infill_ancho
  */
 export function applyNozzleSet(values, proc, printer, defaults, entry, size, original) {
   if (!printer || printer.nozzle_auto === false) return values;
-  const {rows} = explainNozzle(values, proc, printer, defaults, entry, size, original);
+  // Eine Abweichung auf eine Linienbreite zählt auf den angezeigten Wert, bei automatischer Breite also auf diese (nicht auf 0).
+  const shifted = autoWidth(values).enabled && Object.entries(printer.nozzle_offsets?.[sizeKey(size)] || {}).some(([key, v]) => isWidth(key) && Number(v));
+  const start = shifted ? withAutoWidth(values) : values;
+  const {rows} = explainNozzle(start, proc, printer, defaults, entry, size, original);
   const changed = Object.entries(rows).filter(([, row]) => JSON.stringify(row.result) !== JSON.stringify(row.base));
   const single = singleValues(Object.fromEntries(SINGLE_ONLY.filter(k => k in values).map(k => [k, values[k]])));
   if (!changed.length && !Object.keys(single).length) return values;
-  const out = {...values, ...single};
+  const out = {...start, ...single};
   for (const [key, row] of changed) out[key] = row.result;
-  if (changed.some(([key]) => isWidth(key)) && proc?.origins?.['simpliy.auto_width'] !== 'Manuell') out['simpliy.auto_width'] = false;
+  // Nach einer Abweichung stehen alle Breiten ausgerechnet da; bliebe die Automatik an, überschriebe sie die Eingabe.
+  if (shifted || (changed.some(([key]) => isWidth(key)) && proc?.origins?.['simpliy.auto_width'] !== 'Manuell')) out['simpliy.auto_width'] = false;
   return out;
 }
 

@@ -131,3 +131,10 @@ test('Sequentiell: auch mit Zonen-Prozessen (Werte gelten in Haupt- und Zonenpro
   assert.equal(ok.main.values.complete_objects, true);
   ok.restore();
 });
+
+test('Gemerkte Wahl ohne passendes Bauteil wird verworfen', () => {
+  const procs = processes();
+  const list = [{id: 'm1', name: 'A', process: 'p1'}];
+  const choice = defaultChoice(candidatesOf(procs, 'a'), list, procs, 'p1', {ids: ['p2']});
+  assert.deepEqual(choice.ids, ['p1']);
+});
