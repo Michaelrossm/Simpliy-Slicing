@@ -19,7 +19,7 @@ export function renderEngineBox({state,engineList,busy}){
       <div class="row"><label class="check"><input type="checkbox" data-field="engine-auto-update" ${state.ui.engine_auto_update===false?'':'checked'}> Beim Start nach neuer Prusa-Engine suchen (installiert wird nur nach Rückfrage)</label><button data-action="engine-check-now" ${busy?'disabled':''}>Jetzt nach neuer Version suchen</button></div>
       <div class="row"><button data-action="list-engines" ${busy?'disabled':''}>Versionen von GitHub laden</button></div>
       ${l?.error?`<p class="bad">${esc(l.error)}</p>`:''}
-      ${l?.note&&!rows?`<p class="warn">${esc(l.note)}</p>`:''}
+      ${l?.note?`<p class="warn">${esc(l.note)}</p>`:''}
       ${rows?`<table class="engines"><thead><tr><th>Version</th><th>Veröffentlicht</th><th>Größe</th><th></th><th></th><th></th></tr></thead><tbody>${rows}</tbody></table>`:''}
       ${busy==='engine'?`<p id="download-state">Download läuft…</p>`:''}
       <p class="meta">Installiert wird nur in Simpliys eigenen Ordner (Windows: %LOCALAPPDATA%\\SimpliySlicing\\engines, Linux: ~/.local/share/SimpliySlicing/engines). Bestehende PrusaSlicer-Installationen und Prusa-Einstellungen bleiben unberührt. Quelle: github.com/prusa3d/PrusaSlicer (AGPLv3).</p>`;

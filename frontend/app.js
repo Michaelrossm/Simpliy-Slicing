@@ -585,7 +585,9 @@ function scheduleRender(){
     render();
   },0);
 }
-function update(){if(state&&!jobRunning)syncVariants(state.processes);markSave();scheduleRender();reportUnsaved()}
+/** > 0, solange ein Auftrag Prozesse vorübergehend ändert: dann würde der Abgleich das als Änderung sehen. */
+let temporaryChange=0;
+function update(){if(state&&!jobRunning&&!temporaryChange)syncVariants(state.processes);markSave();scheduleRender();reportUnsaved()}
 // Rust haelt das Schliessen nur an, wenn hier ungespeicherte Prozesse gemeldet sind.
 let unsavedTimer=null,unsavedSent=null;
 function unsavedProcesses(){
@@ -2284,8 +2286,9 @@ async function prepareJob(plate=state.ui.active_plate,opts={}){
   if(applied.error){notify(applied.error,true);return null}
   if(applied.excludedNames.length)notify(`Nicht gedruckt (Prozess nicht gewählt): ${applied.excludedNames.join(', ')}.`);
   if(applied.droppedZones.length)notify(`Zonenprozesse ohne Auswahl entfallen für diesen Druck: ${applied.droppedZones.join(', ')}.`);
+  temporaryChange++;
   try{const prepared=await prepareJobInner(plate,opts);if(prepared)prepared.stamp=stamp;return prepared}
-  finally{applied.restore()}
+  finally{applied.restore();temporaryChange--}
 }
 async function prepareJobInner(plate=state.ui.active_plate,opts={}){
   await nozzleReady;
@@ -2422,7 +2425,8 @@ Object.assign(built.job,fansAndTemps(plan.values,toolCount()));built.job.coastin
     built.job.parts=[];
     for(const zp of wanted){
       setJobStatus(`Zone „${zp.name}“ wird vorbereitet`);
-      const part=await zones.withProcess(list,zp,()=>prepareJob(plate,{quiet:true}));
+      temporaryChange++;
+      const part=await zones.withProcess(list,zp,()=>prepareJob(plate,{quiet:true})).finally(()=>temporaryChange--);
       if(!part?.job)return null;
       built.job.parts.push({job:part.job,zone:{...zoneOf(zp),name:zp.name}});
     }
@@ -2731,7 +2735,7 @@ function workbenchAction(action,el){
       const limits=layerLimits(proc?.values?resolve(processProfile(proc),proc).values:plateValues());
       const ranges=adaptiveRanges(mesh,placement(model,mesh,currentBed()),{...limits,cusp:LEVELS[d.level]});
       changed=models.setRanges(ranges);
-      if(changed)notify(ranges.length?`${ranges.length} Höhenbereiche berechnet. Sie lassen sich von Hand ändern oder mit Strg+Z zurücknehmen.`:'Dieses Modell braucht keine abweichende Schichthöhe.');
+      if(changed)notify(ranges.length?ranges.length===1?'1 Höhenbereich berechnet. Er lässt sich von Hand ändern oder mit Strg+Z zurücknehmen.':`${ranges.length} Höhenbereiche berechnet. Sie lassen sich von Hand ändern oder mit Strg+Z zurücknehmen.`:'Dieses Modell braucht keine abweichende Schichthöhe.');
       break;
     }
     case'remove-range':changed=models.removeRange(Number(d.index));break;
@@ -3153,4 +3157,5 @@ mountSimpliyTooltips(document.body,{
   getTheme:()=>resolvedTheme()==='light'?'light':'dark',
   delay:500,
 });
-boot();
+// Die Mac-Version ist noch ungetestet: das sagt Simpliy bei jedem Start.
+boot().then(()=>{if(/Macintosh/.test(globalThis.navigator?.userAgent))notify('Die Mac-Version ist experimentell und wurde noch nicht getestet. Bitte den G-Code vor dem Druck in der Vorschau prüfen.',true)});

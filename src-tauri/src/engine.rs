@@ -423,6 +423,7 @@ Zonen-Protokoll:
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("Slicing startet nicht: {e}"))?;
+        let memory = crate::memory_limit::engine_limit(&child);
         let stdout = child.stdout.take().ok_or("Engine-Ausgabe fehlt")?;
         let stderr = child.stderr.take().ok_or("Engine-Fehlerausgabe fehlt")?;
         let out_reader = std::thread::spawn(move || collect_log(stdout));
@@ -453,6 +454,9 @@ Zonen-Protokoll:
             // wurde ein stark wachsender Speicherverbrauch beobachtet. Der Kern bleibt unverändert, also nur der Hinweis.
             let crashed = status.code().is_some_and(|c| c as u32 == 0xC000_0409);
             let hint = if crashed { "\nDie Prusa-Engine ist abgestürzt. Bei vielen Werkzeugen mit Reinigungsturm und Höhenbereichen hilft meist: weniger Werkzeugwechsel, Höhenbereiche zusammenfassen oder den Reinigungsturm ausschalten." } else { "" };
+            if let Some(limit) = memory.as_ref().filter(|limit| limit.reached()) {
+                return Err(format!("Die Prusa-Engine brauchte mehr als {} GB Arbeitsspeicher und wurde gestoppt, damit der PC bedienbar bleibt. Meist hilft: weniger Werkzeugwechsel, Höhenbereiche zusammenfassen, den Reinigungsturm ausschalten oder das Netz vereinfachen.\n(Engine-Exit-Code: {code})", limit.gigabytes()));
+            }
             return Err(format!("{}{hint}\n(Engine-Exit-Code: {code})", explain(if err_log.trim().is_empty() { &out_log } else { &err_log })));
         }
         advance_progress(98);

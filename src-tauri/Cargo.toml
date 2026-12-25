@@ -31,6 +31,7 @@ serialport = { version = "4.7", default-features = false } # --simpliy-usb-monit
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 rfd = "0.15"
 [target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_SystemInformation", "Win32_System_Threading"] } # Speichergrenze für die Engine
 webview2-com = "0.39" # nur für die Wiederherstellung nach einem Absturz der Anzeige (steckt bereits in Tauri)
 [target.'cfg(target_os = "linux")'.dependencies]
 rfd = { version = "0.15", default-features = false, features = ["gtk3"] }

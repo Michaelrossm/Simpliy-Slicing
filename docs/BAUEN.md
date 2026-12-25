@@ -40,3 +40,6 @@ node tools/release-check.mjs             # Prüfübersicht
 node tools/release-check.mjs --export <leerer Ordner>   # genau den Quellstand für einen Probebau kopieren
 ```
 Vor einer Veröffentlichung zusätzlich die volle Testreihe auf dem eingefrorenen Stand laufen lassen und die offenen Punkte aus der Übersicht klären.
+
+## macOS (experimentell, ungetestet)
+Die `.dmg` wird nur im privaten Quellcode-Repository gebaut: Zweig `mac-test` (`Builder.cmd`, Punkt 4; Ablauf `.github/workflows/build-mac.yml`). Die App ist nicht signiert und muss beim ersten Start unter Systemeinstellungen → Datenschutz & Sicherheit mit „Dennoch öffnen“ freigegeben werden. Die Engine installiert Simpliy selbst aus Prusas `.dmg`.

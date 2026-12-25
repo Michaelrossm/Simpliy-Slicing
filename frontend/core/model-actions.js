@@ -53,10 +53,10 @@ export function createModelActions(env) {
   }
 
   /** Neuer Platz nahe der Bettmitte, ohne die vorhandenen Teile zu verschieben. */
-  function placeFree(model) {
-    const box = boxOf(model);
+  function placeFree(model, boxFor = boxOf) {
+    const box = boxFor(model);
     if (!box) return;
-    const others = env.state().models.filter(m => m !== model && m.plate === model.plate && m.enabled !== false).map(boxOf).filter(Boolean);
+    const others = env.state().models.filter(m => m !== model && m.plate === model.plate && m.enabled !== false).map(m => boxFor(m)).filter(Boolean);
     const bed = env.bed();
     const cx = (bed.minX + bed.maxX) / 2;
     const cy = (bed.minY + bed.maxY) / 2;
@@ -241,6 +241,22 @@ export function createModelActions(env) {
       const sources = state.models.filter(m => ids.includes(m.id) && m.plate === state.ui.active_plate);
       if (!sources.length) return {made: [], missing: 0};
       remember();
+      // Große Netze: Die Form eines Teils ändert sich beim Kopieren nicht, nur seine Lage auf dem Bett.
+      const shapes = new Map();
+      const boxFor = model => {
+        const key = JSON.stringify([model.path, model.scale, model.rotation, model.mirror, model.sink, model.bedZ, model.volumes]);
+        const at = model.position;
+        if (!at) return boxOf(model);
+        if (!shapes.has(key)) {
+          const box = boxOf(model);
+          if (!box) return null;
+          shapes.set(key, {box, at: [...at]});
+        }
+        const {box, at: from} = shapes.get(key);
+        const move = [at[0] - from[0], at[1] - from[1], 0];
+        const shift = v => v.map((n, a) => n + move[a]);
+        return {...box, offset: shift(box.offset), min: shift(box.min), max: shift(box.max)};
+      };
       const made = [];
       for (let set = 0; set < count; set++) {
         const before = state.models.length, groups = new Map();
@@ -251,7 +267,7 @@ export function createModelActions(env) {
             twin.group = groups.get(twin.group);
           }
           state.models.push(twin);
-          return !env.meshes().has(twin.path) || placeFree(twin) !== false;
+          return !env.meshes().has(twin.path) || placeFree(twin, boxFor) !== false;
         });
         if (!fits) {
           state.models.length = before;

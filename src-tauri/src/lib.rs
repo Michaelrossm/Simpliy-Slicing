@@ -26,6 +26,7 @@ mod prusa_import;
 mod bgcode;
 mod repair;
 mod engine_bundles;
+mod memory_limit;
 mod simplify;
 mod split;
 mod shading;

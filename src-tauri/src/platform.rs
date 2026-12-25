@@ -46,6 +46,8 @@ pub fn temp_dir() -> PathBuf {
 fn exe_names() -> &'static [&'static str] {
     if cfg!(windows) {
         &["PrusaSlicer.exe"]
+    } else if cfg!(target_os = "macos") {
+        &["PrusaSlicer.app/Contents/MacOS/PrusaSlicer", "PrusaSlicer.app/Contents/MacOS/prusa-slicer"]
     } else {
         &["bin/prusa-slicer", "bin/PrusaSlicer", "prusa-slicer", "PrusaSlicer"]
     }
@@ -83,7 +85,8 @@ pub fn pick_engine_asset<'a>(assets: &'a [serde_json::Value], plain: &str) -> Op
         return assets.iter().find(|a| name_of(a) == wanted);
     }
     if cfg!(target_os = "macos") {
-        return None; // nur .dmg veröffentlicht: nicht automatisch installierbar
+        let wanted = format!("PrusaSlicer-{plain}.dmg");
+        return assets.iter().find(|a| name_of(a) == wanted);
     }
     let arch = if cfg!(target_arch = "aarch64") { ["aarch64", "arm64"] } else { ["x64", "x86_64"] };
     assets.iter().find(|a| {
@@ -96,6 +99,8 @@ pub fn pick_engine_asset<'a>(assets: &'a [serde_json::Value], plain: &str) -> Op
 pub fn no_package_note() -> &'static str {
     if cfg!(windows) {
         "Für Windows ist keine 3.x-Version verfügbar."
+    } else if cfg!(target_os = "macos") {
+        "Für macOS ist keine 3.x-Version verfügbar."
     } else {
         "Prusa veröffentlicht für dieses System derzeit kein PrusaSlicer-3.x-Paket. Eine selbst gebaute oder anderweitig beschaffene 3.x-Engine \
          kann unter „Pfad“ eingetragen werden (Programmdatei prusa-slicer oder .AppImage), oder mit der Umgebungsvariable SIMPLIY_ENGINE angegeben werden. \
@@ -118,6 +123,13 @@ pub fn engine_candidates() -> Vec<PathBuf> {
             }
         }
     } else {
+        if cfg!(target_os = "macos") {
+            const PROGRAM: &str = "PrusaSlicer.app/Contents/MacOS/PrusaSlicer";
+            list.push(PathBuf::from("/Applications").join(PROGRAM));
+            if let Some(home) = env::var_os("HOME") {
+                list.push(PathBuf::from(home).join("Applications").join(PROGRAM));
+            }
+        }
         for dir in env::var_os("PATH").iter().flat_map(env::split_paths) {
             for name in ["prusa-slicer", "PrusaSlicer"] {
                 list.push(dir.join(name));
@@ -186,11 +198,13 @@ mod tests {
         if cfg!(windows) {
             assert_eq!(picked.as_deref(), Some("PrusaSlicer-3.0.0-alpha15.zip"));
         } else if cfg!(target_os = "macos") {
-            assert!(picked.is_none());
+            assert_eq!(picked.as_deref(), Some("PrusaSlicer-3.0.0-alpha15.dmg"));
         } else {
             assert!(picked.is_some_and(|n| n.ends_with(".AppImage")));
         }
-        assert!(pick_engine_asset(&assets[..1], "3.0.0-alpha15").is_none());
+        // Ein fremdes Paket allein wird nie genommen
+        let foreign = usize::from(cfg!(target_os = "macos"));
+        assert!(pick_engine_asset(&assets[foreign..foreign + 1], "3.0.0-alpha15").is_none());
     }
 
     #[test]
@@ -198,7 +212,8 @@ mod tests {
         let dir = std::env::temp_dir().join(crate::uid("simpliy-platform"));
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         assert!(find_engine_exe(&dir).is_none());
-        let name = if cfg!(windows) { "PrusaSlicer.exe" } else { "bin/prusa-slicer" };
+        let name = if cfg!(windows) { "PrusaSlicer.exe" } else if cfg!(target_os = "macos") { "PrusaSlicer.app/Contents/MacOS/PrusaSlicer" } else { "bin/prusa-slicer" };
+        std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
         std::fs::write(dir.join(name), b"x").unwrap();
         assert_eq!(find_engine_exe(&dir), Some(dir.join(name)));
         std::fs::remove_dir_all(dir).unwrap();

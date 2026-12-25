@@ -188,6 +188,8 @@ pub fn engines_dir() -> Result<PathBuf, String> {
     Ok(base.join("SimpliySlicing").join("engines"))
 }
 
+const MAC_NOTE: &str = "Die Mac-Version ist experimentell und wurde noch nicht getestet. Bitte den G-Code vor dem Druck in der Vorschau prüfen.";
+
 /// PrusaSlicer-3.x-Versionen auf GitHub mit Paket für dieses System, neueste zuerst; markiert die gepruefte und installierte.
 pub fn engine_releases() -> Result<Value, String> {
     engine_releases_in(Channel::Alpha)
@@ -231,6 +233,8 @@ pub fn engine_releases_in(channel: Channel) -> Result<Value, String> {
         }
     } else if releases.is_empty() {
         note = Some(crate::platform::no_package_note());
+    } else if cfg!(target_os = "macos") {
+        note = Some(MAC_NOTE);
     }
     Ok(json!({"tested": crate::engine::VERSION, "note": note, "releases": releases}))
 }
@@ -325,7 +329,7 @@ fn remove_engine_in(root: &Path, version: &str, active: &str) -> Result<(), Stri
     fs::remove_dir_all(&folder).map_err(|e| format!("Löschen fehlgeschlagen: {e}"))
 }
 
-/// Engine herunterladen und nach engines/<Version> entpacken (Windows: ZIP; Linux: ZIP oder AppImage). Nicht gepruefte Versionen nur mit `confirmed`.
+/// Engine herunterladen und nach engines/<Version> entpacken (Windows: ZIP; Linux: ZIP oder AppImage; macOS: DMG). Nicht gepruefte Versionen nur mit `confirmed`.
 pub fn install_engine(version: &str, url: &str, confirmed: bool, progress: &dyn Fn(u64, u64)) -> Result<String, String> {
     if !version.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c)) || version.is_empty() {
         return Err("Version ungültig.".into());
@@ -346,12 +350,17 @@ pub fn install_engine(version: &str, url: &str, confirmed: bool, progress: &dyn 
         return Ok(exe.to_string_lossy().into_owned());
     }
     let image = url.to_ascii_lowercase().ends_with(".appimage");
-    let archive = root.join(if image { format!("PrusaSlicer-{version}.AppImage.download") } else { format!("PrusaSlicer-{version}.zip") });
+    let dmg = url.to_ascii_lowercase().ends_with(".dmg");
+    let archive = root.join(if image { format!("PrusaSlicer-{version}.AppImage.download") } else if dmg { format!("PrusaSlicer-{version}.dmg") } else { format!("PrusaSlicer-{version}.zip") });
     download(url, &archive, progress)?;
     let target = root.join(version);
     let staging = root.join(format!("{version}.neu"));
     let _ = fs::remove_dir_all(&staging);
-    if image {
+    if dmg {
+        copy_from_disk_image(&archive, &staging).inspect_err(|_| {
+            let _ = fs::remove_dir_all(&staging);
+        })?;
+    } else if image {
         // AppImage: eine einzelne ausfuehrbare Datei
         fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
         let out = staging.join(format!("PrusaSlicer-{version}.AppImage"));
@@ -386,7 +395,7 @@ pub fn install_engine(version: &str, url: &str, confirmed: bool, progress: &dyn 
     }
     if crate::platform::find_engine_exe(&staging).is_none() {
         let _ = fs::remove_dir_all(&staging);
-        return Err(if cfg!(windows) { "Im Archiv fehlt PrusaSlicer.exe." } else { "Im Paket fehlt die Programmdatei (prusa-slicer oder .AppImage)." }.into());
+        return Err(if cfg!(windows) { "Im Archiv fehlt PrusaSlicer.exe." } else { "Im Paket fehlt die Programmdatei (prusa-slicer, .AppImage oder PrusaSlicer.app)." }.into());
     }
     // Alte Installation erst beiseite legen und bei einem Fehler zurueckholen, nie vorher loeschen.
     let old = root.join(format!("{version}.alt"));
@@ -409,6 +418,30 @@ pub fn install_engine(version: &str, url: &str, confirmed: bool, progress: &dyn 
     }
     let exe = crate::platform::find_engine_exe(&target).ok_or("Programmdatei der Engine nicht gefunden.")?;
     Ok(exe.to_string_lossy().into_owned())
+}
+
+/// macOS: Das Abbild unsichtbar und schreibgeschützt einhängen, die enthaltene .app nach `staging` kopieren und wieder auswerfen.
+/// `ditto` behält Rechte, Verknüpfungen und die Signatur des Programmpakets.
+fn copy_from_disk_image(image: &Path, staging: &Path) -> Result<(), String> {
+    let mount = image.with_extension("mount");
+    fs::create_dir_all(&mount).map_err(|e| e.to_string())?;
+    let run = |program: &str, args: &[&std::ffi::OsStr]| {
+        let out = std::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).output().map_err(|e| format!("{program} nicht ausführbar: {e}"))?;
+        if out.status.success() { Ok(()) } else { Err(format!("{program}: {}", String::from_utf8_lossy(&out.stderr).trim())) }
+    };
+    run("hdiutil", &["attach".as_ref(), "-nobrowse".as_ref(), "-readonly".as_ref(), "-mountpoint".as_ref(), mount.as_os_str(), image.as_os_str()])?;
+    let copied = fs::read_dir(&mount)
+        .map_err(|e| e.to_string())
+        .and_then(|entries| {
+            entries.filter_map(|e| e.ok().map(|e| e.path())).find(|p| p.join("Contents/MacOS/PrusaSlicer").is_file()).ok_or_else(|| "Im Abbild fehlt PrusaSlicer.app.".to_owned())
+        })
+        .and_then(|app| {
+            fs::create_dir_all(staging).map_err(|e| e.to_string())?;
+            run("ditto", &[app.as_os_str(), staging.join("PrusaSlicer.app").as_os_str()])
+        });
+    let _ = run("hdiutil", &["detach".as_ref(), mount.as_os_str(), "-force".as_ref()]);
+    let _ = fs::remove_dir(&mount); // nur wenn leer, also sicher ausgeworfen
+    copied
 }
 
 /// Unter Linux/macOS muss die Programmdatei ausfuehrbar sein; unter Windows entfaellt das.

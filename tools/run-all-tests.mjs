@@ -111,6 +111,7 @@ const ENGINE_OHNE = {
 };
 // Kein Regressionstest: getrennt geführt, weder bestanden noch übersprungen gezählt
 const ENGINE_GETRENNT = {
+  diagnose_branch_probes: ['Diagnosewerkzeug', 'Ast-Prüfstellen eines aufgezeichneten Auftrags (SIMPLIY_DIAG_JOB, SIMPLIY_DIAG_GCODE)'],
   analyse_floating_in_gcode: ['Diagnosewerkzeug', 'Schwebende Stützbahnen einer G-Code-Datei (SIMPLIY_ANALYSE_GCODE)'],
   bgcode_dump: ['Diagnosewerkzeug', 'Dump einer bgcode-Datei (SIMPLIY_BGCODE_IN)'],
   engine_probe_expressions: ['Diagnosewerkzeug', 'Ausdrücke der Engine abfragen (SIMPLIY_PROBE_RAW)'],

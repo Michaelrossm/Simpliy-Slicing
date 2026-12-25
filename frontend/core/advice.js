@@ -47,7 +47,7 @@ export function overhangArea(mesh, rows, offset) {
 export const OVERHANG_AREA = 100;
 
 export function overhangWarning(names) {
-  return names.length ? `Hinweis: ${names.join(', ')} hat Überhänge und keine Stützen. Falls nötig: Werkzeug „Stützen“ › „Automatische Stützen erzeugen“ oder das Teil anders ausrichten.` : '';
+  return names.length ? `Hinweis: ${names.join(', ')} ${names.length > 1 ? 'haben' : 'hat'} Überhänge und keine Stützen. Falls nötig: Werkzeug „Stützen“ › „Automatische Stützen erzeugen“ oder das Teil anders ausrichten.` : '';
 }
 
 export const BLOCK_ADVICE = 'Abhilfe: Teil etwas anders drehen oder skalieren, im Werkzeug „Stützen“ eine andere Stützart wählen (z. B. Baum) oder die genannte Stelle von Hand ändern, dann neu slicen.';

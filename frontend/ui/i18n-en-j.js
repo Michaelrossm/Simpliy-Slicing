@@ -1,5 +1,7 @@
 // Englische Texte der Oberfläche (Teil J: Meldungen und Fehler aus dem Rust-Teil: G-Code-Prüfung, Firmware, Plugins, Projekte, Stützen, Zonen, Updates).
 export const PAIRS_J = [
+["Die Mac-Version ist experimentell und wurde noch nicht getestet. Bitte den G-Code vor dem Druck in der Vorschau prüfen.", "The Mac version is experimental and has not been tested yet. Please check the G-code in the preview before printing."],
+["Für macOS ist keine 3.x-Version verfügbar.", "No 3.x version is available for macOS."],
 ["bgcode zu kurz", "bgcode too short"],
 ["Kein binärer G-Code", "Not binary G-code"],
 ["bgcode-Block unvollständig", "bgcode block incomplete"],
@@ -448,4 +450,7 @@ export const PAIRS_J = [
 ["{} Höhenbereiche berechnet. Sie lassen sich von Hand ändern oder mit Strg+Z zurücknehmen.", "{} height ranges calculated. Edit them by hand or undo with Ctrl+Z."],
 ["Dieses Modell braucht keine abweichende Schichthöhe.", "This model needs no different layer height."],
 ["Einzelne Körper", "Separate bodies"],
+["Die Prusa-Engine brauchte mehr als {} GB Arbeitsspeicher und wurde gestoppt, damit der PC bedienbar bleibt. Meist hilft: weniger Werkzeugwechsel, Höhenbereiche zusammenfassen, den Reinigungsturm ausschalten oder das Netz vereinfachen.", "The Prusa engine needed more than {} GB of memory and was stopped so the PC stays usable. Usually helps: fewer tool changes, merging height ranges, turning off the wipe tower or simplifying the mesh."],
+["1 Höhenbereich berechnet. Er lässt sich von Hand ändern oder mit Strg+Z zurücknehmen.", "1 height range calculated. Edit it by hand or undo with Ctrl+Z."],
+["Hinweis: {} haben Überhänge und keine Stützen. Falls nötig: Werkzeug „Stützen“ › „Automatische Stützen erzeugen“ oder das Teil anders ausrichten.", "Note: {} have overhangs and no supports. If necessary: tool “Supports” › “Generate automatic supports” or orient the part differently."],
 ];

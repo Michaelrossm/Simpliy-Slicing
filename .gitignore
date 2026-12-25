@@ -36,3 +36,6 @@ src-tauri/gen/schemas/
 /profile-check.gcode
 /profiles-query.json
 /printer-query.json
+
+# Ergebnisse des Builders
+/dist/

@@ -1,0 +1,30 @@
+name: macOS-Testpaket (nur privat)
+# Baut das .dmg ausschließlich in einem privaten Repository, ausgelöst durch einen Push auf mac-test.
+on:
+  push:
+    branches: [mac-test]
+permissions:
+  contents: read
+jobs:
+  mac:
+    if: github.event.repository.private
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm test
+      - run: cargo test --release --locked --lib --manifest-path src-tauri/Cargo.toml
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simpliy-slicing-macos-test
+          path: src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 14
