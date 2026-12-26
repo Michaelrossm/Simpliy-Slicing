@@ -13,18 +13,14 @@ import {createSerialPanel} from './ui/serial-panel.js'; // --simpliy-usb-monitor
 import {createFirmwarePanel} from './ui/firmware-panel.js';
 import {createPluginPanel} from './ui/plugin-panel.js';
 import {createNozzleValues} from './actions/nozzle-values.js';
-import {closeMenu,menuContains,menuOpen} from './ui/context-menu.js';
-import {setThemePreference,applyTheme,watchSystemTheme,resolvedTheme} from './ui/themes.js';
+import {applyTheme,watchSystemTheme,resolvedTheme} from './ui/themes.js';
 import {mountSimpliyTooltips} from './tooltips/integration.js';
 import {baseValues} from './core/engine-config.js';
 import {renderColorDialog} from './ui/color-dialog.js';
-import {setAppearance} from './core/filament-appearance.js';
-import {esc, renderProcessDialog, renderSearchResults, settingState} from './ui/process-dialog.js';
+import {esc,renderProcessDialog,settingState} from './ui/process-dialog.js';
 import {renderDock, renderRail, renderQuickbar, renderSidebar, renderPreviewControls, paintStates, PREVIEW_METRICS, ROLE_NAMES} from './ui/workbench.js';
 import {createModelActions} from './core/model-actions.js';
 import {effectiveBed} from './core/print-job.js';
-import {parseAreas,parsePlates} from './core/printer-extras.js';
-import {settingProblem} from './core/advice.js';
 let quickCache=null;
 import {ensurePlates,plateModels,plateProcesses} from './core/plate-plan.js';
 import {createFeatures} from './ui/features.js';
@@ -70,6 +66,7 @@ import {createProcessValues} from './actions/process-values.js';
 import {createAppDialogs} from './ui/app-dialogs.js';
 import {createModelImport} from './actions/model-import.js';
 import {createWorkbenchInput} from './ui/workbench-input.js';
+import {createEvents} from './ui/events.js';
 
 const $=(s,root=document)=>root.querySelector(s);
 const id=(p='id')=>`${p}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(10)),x=>x.toString(16).padStart(2,'0')).join('')}`;
@@ -387,7 +384,39 @@ const actionEnv={
   get supportPreview(){return supportPreview},
   get togglePlayback(){return togglePlayback},
   set viewport(v){viewport=v},
+  get actionTable(){return actionTable},
+  get cancelAppDialog(){return cancelAppDialog},
+  get deleteProcesses(){return deleteProcesses},
+  get duplicateProcesses(){return duplicateProcesses},
+  get earlyChange(){return earlyChange},
+  get exportMeshes(){return exportMeshes},
+  get fieldTable(){return fieldTable},
+  get firmwarePanel(){return firmwarePanel},
+  get helpAction(){return helpAction},
+  get importFile(){return importFile},
+  get lateChange(){return lateChange},
+  set materialFilter(v){materialFilter=v},
+  set materialMaker(v){materialMaker=v},
+  get okAppDialog(){return okAppDialog},
+  get pluginPanel(){return pluginPanel},
+  set pointerDown(v){pointerDown=v},
+  set printerFilter(v){printerFilter=v},
+  set printerMaterialFilter(v){printerMaterialFilter=v},
+  set printerMaterialSort(v){printerMaterialSort=v},
+  get processMenu(){return processMenu},
+  get renderQueued(){return renderQueued},
+  get searchTimer(){return searchTimer},set searchTimer(v){searchTimer=v},
+  sectionCenter:(...a)=>sectionCenter(...a),
+  get selectProcess(){return selectProcess},
+  get selectionKey(){return selectionKey},
+  get serialPanel(){return serialPanel},
+  get showMoves(){return showMoves},
+  get typing(){return typing},
+  get wizard(){return wizard},
+  get workbenchAction(){return workbenchAction},
+  get workbenchChange(){return workbenchChange},
 };
+const {bindEvents,handleAction,renamePlate}=createEvents(actionEnv);
 const {bindViewport,workbenchAction,workbenchChange}=createWorkbenchInput(actionEnv);
 const {absorbOverrides,addCategory,category,download,droppedModels,duplicateProfile,exportCurrent,fileBase64,importFile,importModels,isDraft,makeProfile,needsReview,option,pickFile,selectDefaultOption}=createModelImport(actionEnv);
 const {applyBranding,askName,cancelAppDialog,closeModal,closeProcess,confirmRemove,focusAppDialog,helpAction,okAppDialog,openAppDialog,openModal,openProcess,renderAppDialog,renderEngineDialog,renderFilamentDialog,renderHelpDialog,renderPrinterDialog,renderProfileDialog,renderPrusaPresets}=createAppDialogs(actionEnv);
@@ -735,186 +764,6 @@ if(window.__TAURI__?.event?.listen)window.__TAURI__.event.listen('tauri://drag-d
 
 
 
-async function handleAction(action,el){
- if(action==='dlg-ok'){okAppDialog();return}
- if(action==='dlg-cancel'){cancelAppDialog();return}
- if(action==='delete-process'&&state&&await deleteProcesses())return;
- if(action==='duplicate-process'&&state&&duplicateProcesses())return;
- if(action==='open-export'){openModal('export');render();return;}
- if(action==='export-as'){closeModal();await (el.dataset.format==='3mf'?exportProject():exportMeshes(el.dataset.format));return;}
- if(action==='plugins-open'){openModal('plugins');render();await pluginPanel.open();return;}
- if(action.startsWith('plugin-')){await pluginPanel.action(action,el);return;}
- if(action==='flash-open'){openModal('firmware');render();await firmwarePanel.open();return;}
- if(action.startsWith('flash-')){await firmwarePanel.action(action);return;}
- if(action==='serial-open'){openModal('serial');render();await serialPanel.open();return;}
- if(action.startsWith('serial-')){await serialPanel.action(action,el);return;}
- if(action!=='auto-menu')autoConfigActions.view.autoMenu='';if(workbenchAction(action,el))return;const handled=features.action(action,el);if(handled){await handled;return}const proc=activeProcess(),bundle=currentProfile(),p=bundle.profile;const run=actionTable[action];if(run){await run({proc,el,bundle,p,action});return}
- if(await helpAction(action,el))return;
- notify(`Unbekannte Aktion: ${action}`,true);
-}
-function renamePlate(plate){
-  const tab=[...app.querySelectorAll('.plate-tab')].find(b=>b.dataset.id===plate);
-  if(tab)features.renamePlate(tab);
-}
-/** Alle Ereignisse der Oberflaeche. */
-function bindEvents(){
-document.addEventListener('pointerdown',e=>{if(e.button===0)pointerDown=true},true);
-for(const type of ['pointerup','pointercancel'])document.addEventListener(type,()=>{pointerDown=false;if(renderQueued)scheduleRender()},true);
-app.addEventListener('click',e=>{
-  if(e.target.closest('[data-model-enabled]'))return;
-  const el=e.target.closest('[data-action]');
-  if(!el||(el.dataset.action==='click-backdrop'&&e.target!==el))return;
-  if(el.dataset.action==='pick-model')return selectModel(el.dataset.id,{ctrl:e.ctrlKey||e.metaKey,shift:e.shiftKey});
-  if(el.dataset.action==='pick-process')return selectProcess(el.dataset.id,{ctrl:e.ctrlKey||e.metaKey,shift:e.shiftKey});
-  handleAction(el.dataset.action,el);
-});
-app.addEventListener('dblclick',e=>{
-  if(e.target.closest('[data-edit="process"]'))return openProcess();
-  const tab=e.target.closest('.plate-tab');
-  // Der erste Klick hat neu gezeichnet: den aktuellen Reiter nehmen.
-  if(tab)setTimeout(()=>renamePlate(tab.dataset.id),30);
-});
-// Das Browsermenü nur in Textfeldern zulassen (Ausschneiden, Kopieren, Einfügen).
-document.addEventListener('contextmenu',e=>{if(!typing(e.target))e.preventDefault()});
-document.addEventListener('pointerdown',e=>{if(menuOpen()&&!menuContains(e.target))closeMenu()},true);
-// Letzter Schritt fürs Absturzprotokoll: nur der Name der angeklickten Aktion, keine Inhalte.
-document.addEventListener('click',e=>{const step=e.target?.closest?.('[data-action]')?.dataset?.action;if(step&&window.__TAURI__)invoke('ui_step',{step}).catch(()=>{})},true);
-globalThis.addEventListener?.('blur',closeMenu);
-app.addEventListener('contextmenu',e=>{
-  const tab=e.target.closest('.plate-tab');
-  if(tab){e.preventDefault();return renamePlate(tab.dataset.id)}
-  const row=e.target.closest('[data-action="pick-model"],[data-action="pick-process"]');
-  if(row)return (row.dataset.action==='pick-model'?modelMenu:processMenu)(row.dataset.id,e.clientX,e.clientY);
-  if(e.target.closest('[data-keep-scroll="models"]'))modelMenu('',e.clientX,e.clientY);
-});
-app.addEventListener('input',e=>{
-  const live=e.target.dataset.live;
-  if(live==='printer-filter'||live==='material-filter'||live==='assign-filter'||live==='wizard-filter'||live==='cr3d-filter'||live==='printer-material-filter'||live==='wizard-mat-filter'){
-    if(live==='wizard-mat-filter')wizard.model.matQuery=e.target.value;else if(live==='printer-material-filter')printerMaterialFilter=e.target.value;else if(live==='wizard-filter')wizard.model.query=e.target.value;else if(live==='cr3d-filter')cr3d.model.query=e.target.value;else if(live==='printer-filter')printerFilter=e.target.value;else if(live==='material-filter')materialFilter=e.target.value;else autoConfigActions.view.assignFilter=e.target.value;
-    clearTimeout(searchTimer);searchTimer=setTimeout(()=>{render();const box=document.querySelector(`[data-live="${live}"]`);if(box){box.focus();box.setSelectionRange(box.value.length,box.value.length)}},250);
-    return;
-  }
-  if(favorites.live(e))return;
-  if(live!=='search')return;
-  settingSearch=e.target.value;
-  clearTimeout(searchTimer);
-  searchTimer=setTimeout(()=>{const box=$('#search-results');if(box)box.innerHTML=renderSearchResults(settingSearch,catalogByKey)},90);
-});
-app.addEventListener('input',e=>{
- if(e.target.dataset.section!=='position')return;
- sectionState.position=clampSectionPosition(e.target.value,currentBed(),sectionState.orientation);
- const number=$('#section-number'),slider=$('#section-range'),label=$('#section-value');if(number&&number!==e.target)number.value=sectionState.position;if(slider&&slider!==e.target)slider.value=sectionState.position;if(label)label.textContent=sectionState.position.toFixed(2);
- viewport?.setSection(sectionState);
-});
-app.addEventListener('input',e=>{
- const key=e.target.dataset.preview;
- if(key==='move'&&preview&&previewMode){stopPlayback();previewView.move=Number(e.target.value)>=Number(e.target.max)?null:Number(e.target.value);showMoves();viewport?.setToolpath(preview,{...previewView});return}
- if(!['layer','minLayer'].includes(key)||!preview||!previewMode)return;
- const value=Math.max(0,Math.min(preview.layers.length-1,Number(e.target.value)));
- if(key==='layer'){previewView.move=null;stopPlayback();previewView.layer=value;previewView.minLayer=Math.min(previewView.minLayer||0,value)}else{previewView.minLayer=Math.min(value,previewView.layer);e.target.value=previewView.minLayer}
- const lower=$('#preview-min-layer');if(lower)lower.value=previewView.minLayer;const lowerLabel=$('#preview-min-label');if(lowerLabel)lowerLabel.textContent=String(previewView.minLayer+1);
- const label=$('#preview-layer-label'),height=$('#preview-layer-height');if(label)label.textContent=`${previewView.layer+1} / ${preview.layers.length}`;
- if(height)height.textContent=preview.layers[previewView.layer].z?.toFixed(2)||'--';
- showMoves();const info=viewport?.setToolpath(preview,{...previewView}),note=$('#stage-note');if(note&&info)note.textContent=`${info.shown} Werkzeugwege${info.total>info.shown?' (gekuerzt)':''}`;
-});
-app.addEventListener('input',e=>{const field=e.target.dataset.filterSelect;if(!field)return;const select=app.querySelector(`select[data-field="${field}"]`);if(!select)return;const query=e.target.value.trim().toLocaleLowerCase();for(const option of select.options){if(option.value)option.hidden=!option.textContent.toLocaleLowerCase().includes(query)}});
-app.addEventListener('change',async e=>{const el=e.target,field=el.dataset.field;
-  if(el.id==='serial-control-enable'||el.id==='serial-jog-step'){await serialPanel.action(el.id==='serial-control-enable'?'serial-control-toggle':'serial-jog-step',el);return;}
- if(el.dataset.live)return;
- for(const handle of earlyChange)if(handle(el))return;
- if(el.dataset.section){const key=el.dataset.section;if(key==='orientation'){
-   if(!/^[+-][XYZ]$/.test(el.value))return;sectionState.orientation=el.value;sectionState.position=sectionCenter(el.value);sectionState.initialized=true;
- }else if(key==='position'){sectionState.position=clampSectionPosition(el.value,currentBed(),sectionState.orientation)}
- else if(['enabled','showPlane','showGizmo'].includes(key)){sectionState[key]=el.checked;if(key==='enabled'&&!el.checked)sectionState.pickPoint=false;if(key==='enabled'&&el.checked&&!sectionState.initialized){sectionState.position=sectionCenter(sectionState.orientation);sectionState.initialized=true}}
- scheduleRender();return;}
- if(el.dataset.preview==='move'||el.dataset.preview==='rate'){
-  if(el.dataset.preview==='rate')previewView.rate=Number(el.value);
-  return;
- }
- if(el.dataset.preview){const key=el.dataset.preview;previewView[key]=['layer','minLayer'].includes(key)?Number(el.value):el.type==='checkbox'?el.checked:el.value;if(key==='layer')previewView.minLayer=Math.min(previewView.minLayer||0,previewView.layer);if(key==='minLayer')previewView.minLayer=Math.min(previewView.minLayer,previewView.layer);scheduleRender();return}
- if(workbenchChange(el)||nozzleValues.change(el)||features.change(el)||wizard.change(el)||cr3d.change(el))return;
- const bundle=currentProfile(),proc=activeProcess();
- if(el.dataset.field==='update-repo'){state.ui.update_repo=el.value.trim();update();return}
- for(const handle of lateChange)if(handle(el,proc))return;
- if(el.dataset.tempSeries){const num=v=>Number(String(v).replace(',','.'));
-  editTemps(t=>{const r=t[el.dataset.tempSeries]?.[Number(el.dataset.tempRow)];if(!r)return;const c=Number(el.dataset.tempCol),n=num(el.value);if(!Number.isFinite(n))return;
-   r[c]=c===0?Math.max(el.dataset.tempSeries==='chamber'?2:3,Math.round(n)):Math.max(0,Math.min(500,n));t[el.dataset.tempSeries].sort((a,b)=>a[0]-b[0])});return}
- if(el.dataset.fanField||el.dataset.fanRow!==undefined){
-  const num=v=>{const n=Number(String(v).replace(',','.'));return Number.isFinite(n)?n:0};
-  editFans(f=>{const fan=f[toolListsActions.view.activeFan];if(!fan)return;
-   if(el.dataset.fanField==='name')fan.name=el.value.trim();
-   else if(el.dataset.fanField==='index')fan.index=Math.max(0,Math.round(num(el.value)));
-   else{const r=fan.setpoints[Number(el.dataset.fanRow)];if(!r)return;const c=Number(el.dataset.fanCol);r[c]=c===0?Math.max(1,Math.round(num(el.value))):Math.min(100,Math.max(0,num(el.value)));fan.setpoints.sort((a,b)=>a[0]-b[0])}});
-  return}
- if(el.dataset.setting&&el.dataset.slot!==undefined){highlightKey='';
-  // Wert eines Extruders: nur seine Stelle aendern, die anderen Werkzeuge behalten ihre Werte.
-  const parts=el.dataset.all.split(';').map(s=>s.trim()),slot=Number(el.dataset.slot);
-  parts[slot]=el.dataset.type==='bool'?String(el.checked):el.value.trim();
-  writeSetting(el.dataset.setting,parts.map(v=>parseValue(v,el.dataset.type==='bool'?'bool':'')),proc,processProfile(proc));return}
- if(el.dataset.setting){highlightKey='';const entered=el.value,key=el.dataset.setting;writeSetting(key,el.dataset.type==='bool'?el.checked:parseValue(el.value,el.dataset.type),proc,processProfile(proc));const wrong=settingProblem(key,entered,printerOf(proc)?.settings?.nozzle_diameter??proc?.values?.nozzle_diameter);if(wrong)notify(wrong,true);return}
- if(el.dataset.assignmentKey){const o=option();if(o)o.assignments[el.dataset.assignmentKey]=parseValue(el.value,catalogByKey.get(el.dataset.assignmentKey)?.type);update();return}
- if(el.dataset.baseKey){bundle.profile.base_parameters[el.dataset.baseKey]=parseValue(el.value,catalogByKey.get(el.dataset.baseKey)?.type);update();return}
- if(el.dataset.assignKey){if(autoConfigActions.view.assignDraft)autoConfigActions.view.assignDraft[el.dataset.assignKey]=el.value;return}
- if(el.dataset.printerEngine!==undefined){const pr=state.printers.find(x=>x.id===libraryActions.view.printerEdit);if(!pr||!el.value)return;
-  // Nur die Struktur wechselt (Werkzeuganzahl). Die Druckerwerte bleiben die eigenen.
-  pr.engine=P.neutralSkeleton(Number(el.value));baseKey='';update();notify(`${pr.engine.tools} Werkzeug(e) eingestellt. Druckerwerte bleiben unverändert.`);return}
- if(el.dataset.printerNet){const pr=printerOf(proc);if(!pr)return;if(el.dataset.printerNet==='secret')features.setPrinterSecret(pr.id,el.value);else pr[el.dataset.printerNet]=el.value.trim();update();return}
- if(el.dataset.printerSetting||el.dataset.materialSetting){
-  const owner=el.dataset.printerSetting?state.printers.find(x=>x.id===libraryActions.view.printerEdit):state.filaments.find(x=>x.id===libraryActions.view.filamentEdit);
-  const key=el.dataset.printerSetting||el.dataset.materialSetting;
-  if(owner?.settings)owner.settings[key]=el.dataset.type==='bool'?el.checked:parseValue(el.value,el.tagName==='TEXTAREA'?'script':'');
-  update();return}
- if(el.dataset.qualityName){const q=state.printers.find(x=>x.id===libraryActions.view.printerEdit)?.qualities?.find(x=>x.id===el.dataset.qualityName);if(q)q.name=el.value.trim()||q.name;update();return}
- if(el.hasAttribute('data-material-maker')){materialMaker=el.value;render();return}
- if(el.hasAttribute('data-printer-material-sort')){printerMaterialSort=el.value==='manufacturer'?'manufacturer':'type';render();return}
- if(el.dataset.printerMaterial){const pr=state.printers.find(x=>x.id===libraryActions.view.printerEdit);if(!pr)return;const m=el.dataset.printerMaterial;const disabled=new Set(pr.disabled_materials||[]);el.checked?disabled.delete(m):disabled.add(m);pr.disabled_materials=[...disabled];if(!el.checked&&pr.default_material===m)pr.default_material='';update();return}
- if(el.dataset.materialAppearance){const f=state.filaments.find(p=>p.id===libraryActions.view.filamentEdit);if(f)setAppearance(f,el.dataset.materialAppearance,el.type==='checkbox'?el.checked:el.value);update();return}
- if(el.dataset.filamentVar){const pool=[...state.filaments,...state.printers.flatMap(p=>p.material_profiles||[])];const f=pool.find(p=>p.id===libraryActions.view.filamentEdit);if(f){(f.vars??={})[el.dataset.filamentVar]=el.value===''?'':Number(el.value)}update();return}
- if(el.dataset.filamentField){const f=state.filaments.find(p=>p.id===libraryActions.view.filamentEdit);if(f)f[el.dataset.filamentField]=el.type==='checkbox'?el.checked:el.type==='number'?(el.value===''?'':Number(el.value)):el.value;update();return}
- if(expertRules.change(el))return;
- if(el.dataset.printerList){const p=state.printers.find(p=>p.id===libraryActions.view.printerEdit);if(p){const v=el.dataset.printerList==='plates'?parsePlates(el.value):parseAreas(el.value);if(Array.isArray(v)){p.plates=v;if(!v.includes(p.bed_type))p.bed_type=''}else{if(v.errors.length)notify(v.errors.join(' · '),true);else p.exclude_areas=v.areas}}update();return}
- if(el.dataset.printerField){const p=state.printers.find(p=>p.id===libraryActions.view.printerEdit);if(p)p[el.dataset.printerField]=el.type==='checkbox'?el.checked:el.type==='number'?Number(el.value):el.value;update();return}
- if(!field)return;
- const handleField=fieldTable[field];
- if(handleField&&await handleField({el,proc,bundle}))return;
- update();
-});
-$('#profile-upload').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';await importFile(f)});
-document.addEventListener('change',e=>{if(e.target?.dataset?.pluginSetting)pluginPanel.change(e.target)});
-document.addEventListener('change',e=>{if(e.target?.dataset?.flash)firmwarePanel.change(e.target)});
-document.addEventListener('input',e=>{if(appDialog&&e.target?.id==='dlg-input')appDialog.value=e.target.value});
-document.addEventListener('input',e=>{zones.input(e.target);sliceSelect.input(e.target);gcodeEditor.input(e.target)});
-document.addEventListener('keydown',e=>{
-  if(appDialog){
-    if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();cancelAppDialog()}
-    else if(e.key==='Enter'&&e.target?.tagName!=='BUTTON'){e.preventDefault();e.stopImmediatePropagation();okAppDialog()}
-    return;
-  }
-  // Neu laden und Drucken der Oberfläche gehören nicht zum Programm.
-  if(e.key==='F5'||((e.ctrlKey||e.metaKey)&&['r','p'].includes(e.key.toLowerCase()))){e.preventDefault();return}
-  if(e.key==='Escape'&&menuOpen()){closeMenu();return}
-  if(e.key==='Escape'&&assignProcessId&&!modal){assignProcessId='';render();return}
-  if(selectionKey(e))return;
-  if(e.key==='F2'&&!modal&&state){e.preventDefault();renamePlate(state.ui.active_plate);return;}
-  if(e.key==='Escape'&&sectionState.pickPoint){sectionState.pickPoint=false;scheduleRender();return;}
-  if(e.key==='Escape'&&modal){
-    if(modal==='process'&&settingSearch){settingSearch='';render()}
-    else if(modal==='process')closeProcess(false);
-    else closeModal();
-  }
-  if(!e.ctrlKey)return;
-  const key=e.key.toLowerCase();
-  if(key==='s'){e.preventDefault();document.activeElement?.blur?.();sync();if(state)features.action('project-save',{dataset:{}})}
-  if((key==='z'||key==='y')&&!modal&&!e.target.matches?.('input,textarea')){e.preventDefault();if(key==='y'||e.shiftKey?models.redo():models.undo())update()}
-});
-globalThis.addEventListener?.('beforeunload',()=>{if(saveTimer)sync()});
-// Design ist eine eigenstaendige GUI-Einstellung, kein Prozessparameter.
-document.addEventListener('change', event=>{
-  if (event.target?.id !== 'simpliy-theme') return;
-  event.stopImmediatePropagation();
-  setThemePreference(event.target.value);
-}, true);
-}
 bindEvents();
 // Anwendungsweite Sprache; bewusst NICHT im Arbeitsbereich oder Projekt gespeichert.
 let rawLanguageCatalog=null,schemaPath=null,engineSchema=null;
