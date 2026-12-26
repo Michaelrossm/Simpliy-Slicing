@@ -2,7 +2,6 @@ import {sectionRange, clampSectionPosition} from './core/section.js';
 import {visibleProcesses} from './core/process-utils.js';
 import {createProcessCompareActions} from './actions/process-compare.js';
 import {syncVariants} from './core/process-variants.js';
-import {adaptiveRanges, layerLimits, LEVELS} from './core/adaptive-layers.js';
 import {Viewport, ROLE_COLOURS as PREVIEW_ROLE_COLOURS} from './ui/viewport.js';
 import {readPacket} from './core/native.js';
 import {readPreview} from './core/preview-data.js';
@@ -17,14 +16,13 @@ import {createNozzleValues} from './actions/nozzle-values.js';
 import {closeMenu,menuContains,menuOpen} from './ui/context-menu.js';
 import {setThemePreference,applyTheme,watchSystemTheme,resolvedTheme} from './ui/themes.js';
 import {mountSimpliyTooltips} from './tooltips/integration.js';
-import {baseValues,display} from './core/engine-config.js';
+import {baseValues} from './core/engine-config.js';
 import {renderColorDialog} from './ui/color-dialog.js';
 import {setAppearance} from './core/filament-appearance.js';
 import {esc, renderProcessDialog, renderSearchResults, settingState} from './ui/process-dialog.js';
 import {renderDock, renderRail, renderQuickbar, renderSidebar, renderPreviewControls, paintStates, PREVIEW_METRICS, ROLE_NAMES} from './ui/workbench.js';
 import {createModelActions} from './core/model-actions.js';
 import {effectiveBed} from './core/print-job.js';
-import {placement} from './core/geometry.js';
 import {parseAreas,parsePlates} from './core/printer-extras.js';
 import {settingProblem} from './core/advice.js';
 let quickCache=null;
@@ -36,7 +34,6 @@ import {createOffsetActions} from './actions/offsets.js';
 import {createZoneActions} from './actions/zones.js';
 import {createSliceSelectActions} from './actions/slice-select.js';
 import {createGcodeEditorActions} from './actions/gcode-editor.js';
-import {effectiveProcess} from './core/slice-selection.js';
 import {createAssignmentActions} from './actions/model-assignment.js';
 import {createFavoriteActions} from './actions/favorites.js';
 import {createProcessResetActions} from './actions/process-reset.js';
@@ -72,6 +69,7 @@ import {createEngineBase} from './actions/engine-base.js';
 import {createProcessValues} from './actions/process-values.js';
 import {createAppDialogs} from './ui/app-dialogs.js';
 import {createModelImport} from './actions/model-import.js';
+import {createWorkbenchInput} from './ui/workbench-input.js';
 
 const $=(s,root=document)=>root.querySelector(s);
 const id=(p='id')=>`${p}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(10)),x=>x.toString(16).padStart(2,'0')).join('')}`;
@@ -368,7 +366,29 @@ const actionEnv={
   get updateInfo(){return updateInfo},set updateInfo(v){updateInfo=v},
   get lastSynced(){return lastSynced},set lastSynced(v){lastSynced=v},
   set state(v){state=v},
+  get Viewport(){return Viewport},
+  get adoptBed(){return adoptBed},
+  get assignByClick(){return assignByClick},
+  get changeSupportSetting(){return changeSupportSetting},
+  get copyMany(){return copyMany},
+  get duplicateModels(){return duplicateModels},
+  get modelMenu(){return modelMenu},
+  get onSupportPick(){return onSupportPick},
+  get onSupportWipe(){return onSupportWipe},
+  get paintStates(){return paintStates},
+  get pathPicked(){return pathPicked},
+  get removeModels(){return removeModels},
+  renamePlate:(...a)=>renamePlate(...a),
+  get selectModel(){return selectModel},
+  get setSupportMode(){return setSupportMode},
+  get strokeActive(){return strokeActive},set strokeActive(v){strokeActive=v},
+  get strokeApplied(){return strokeApplied},set strokeApplied(v){strokeApplied=v},
+  get supportAction(){return supportAction},
+  get supportPreview(){return supportPreview},
+  get togglePlayback(){return togglePlayback},
+  set viewport(v){viewport=v},
 };
+const {bindViewport,workbenchAction,workbenchChange}=createWorkbenchInput(actionEnv);
 const {absorbOverrides,addCategory,category,download,droppedModels,duplicateProfile,exportCurrent,fileBase64,importFile,importModels,isDraft,makeProfile,needsReview,option,pickFile,selectDefaultOption}=createModelImport(actionEnv);
 const {applyBranding,askName,cancelAppDialog,closeModal,closeProcess,confirmRemove,focusAppDialog,helpAction,okAppDialog,openAppDialog,openModal,openProcess,renderAppDialog,renderEngineDialog,renderFilamentDialog,renderHelpDialog,renderPrinterDialog,renderProfileDialog,renderPrusaPresets}=createAppDialogs(actionEnv);
 const {changeToolCount,draftPresets,editFans,editTemps,nozzleSizeOf,processContext,ruleDefault,settingsSummary}=createProcessValues(actionEnv);
@@ -710,239 +730,10 @@ if(window.__TAURI__?.event?.listen)window.__TAURI__.event.listen('tauri://drag-d
 
 
 
-function layerFor(model,mesh){
-  const painted=Object.values(model.paint||{}).some(layer=>Object.keys(layer).length);
-  if(painted&&model.signature!==mesh.signature){
-    notify('Die Datei wurde seit dem Anmalen geändert. Bitte die Bemalung zuerst löschen.',true);
-    return null;
-  }
-  model.signature=mesh.signature;
-  return ((model.paint??={})[toolOptions.kind]??={});
-}
 
-function paintAt(hit,{erase}){
-  const model=hit.item.model;
-  if(!strokeActive){
-    models.remember();
-    strokeActive=true;
-    state.ui.selected_model_id=model.id;
-  }
-  if(toolOptions.kind==='color'&&toolCount()<2)return;
-  const layer=layerFor(model,hit.item.mesh);
-  if(!layer)return;
-  const value=erase?0:toolOptions.state;
-  const mesh=hit.item.mesh,mode=toolOptions.paintMode;
-  // Flaechen-Werkzeuge wirken einmal pro Klick, nicht bei jeder Mausbewegung des Zugs.
-  if(['face','fill','bucket'].includes(mode)){if(strokeApplied)return;strokeApplied=true}
-  const changed=mode==='triangle'?mesh.paintTriangle(layer,hit.triangle,value)
-    :mode==='face'?mesh.paintFace(layer,hit.triangle,value,{planeAngle:toolOptions.planeAngle,smoothAngle:toolOptions.smoothAngle})
-    :mode==='fill'?mesh.fill(layer,hit.triangle,value,toolOptions.fillAngle)
-    :mode==='bucket'?mesh.bucket(layer,hit.triangle,value)
-    :mesh.brush(layer,hit.point,toolOptions.radius,value,toolOptions.front?hit.view:null);
-  if(changed){viewport.refreshPaint(model.id);if(mode!=='brush'&&mode!=='triangle')viewport.showFlatFace(null)}
-}
 
-function bindViewport(){
-  if(!window.__TAURI__)return;
-  try{
-    viewport=new Viewport({
-      select(key,mods){if(!assignByClick(key))selectModel(key,mods)},
-      menu:modelMenu,
-      move(key,position){models.moveTo(key,position);update()},
-      gizmo(key,name,values){if(models.gizmo(key,name,values))update()},
-      rotate(key,rotation){if(models.gizmo(key,'rotate',rotation))update()},
-      face(key,normal){models.layOnFace(key,normal);update()},
-      pick(tool,hit){features.pick(tool,hit)},
-      paint:paintAt,
-      strokeEnd(){strokeActive=false;strokeApplied=false;update()},
-      supportPoint(point){onSupportPick(point)},
-      pathPick(index){pathPicked(index,false)},
-      pathEdit(index){pathPicked(index,true)},
-      supportWipe(points){onSupportWipe(points)},
-      supportPreview(point){return supportPreview(point)},
-      sectionPoint(point){const index={X:0,Y:1,Z:2}[sectionState.orientation[1]];sectionState.position=clampSectionPosition(point[index],currentBed(),sectionState.orientation);sectionState.pickPoint=false;scheduleRender()},
-    });
-  }catch(e){
-    notify(`3D-Ansicht nicht verfügbar: ${e}`,true);
-  }
-}
 
-/** Aktionen des Arbeitsbereichs. true = erledigt. */
-function workbenchAction(action,el){
-  if(action==='preview-play'){togglePlayback();return true;}
-  if(action==='support-mode'){setSupportMode(el.dataset.mode);return true;}
-  if(action==='support-fold'){supportTabs.fold=supportTabs.fold==='open'?'closed':'open';update();return true;}
-  if(action==='support-tab'){if(el.dataset.group in supportTabs){supportTabs[el.dataset.group]=el.dataset.tab;supportMode='none';supportMoving=null;update()}return true;}
-  if(action==='support-style'){changeSupportSetting('style',el.dataset.style);return true;}
-  if(supportAction(action))return true;
-  if(action==='rename-plate'){renamePlate(el.dataset.id);return true;}
-  const d=el.dataset||{};
-  const model=selectedModel();
-  let changed=true;
-  switch(action){
-    case'undo':changed=models.undo();break;
-    case'redo':changed=models.redo();break;
-    case'copies-model':copyMany();return true;
-    case'duplicate-model':if(markedModels().length>1){duplicateModels();return true}changed=models.duplicate();break;
-    case'delete-model':
-      if(markedModels().length>1){removeModels();return true}
-      if(model&&!meshes.has(model.path)){
-        models.remember();
-        state.models=state.models.filter(m=>m!==model);
-        state.ui.selected_model_id=plateModels(state).at(-1)?.id||'';
-      }else changed=models.remove();
-      break;
-    case'open-gcode':openGcodeFile();return true;
-    case'arrange-models':changed=models.arrangeAll();break;
-    case'model-order-up':changed=models.moveInOrder(-1);break;
-    case'model-order-down':changed=models.moveInOrder(1);break;
-    case'auto-orient':changed=models.autoOrient();break;
-    case'center-model':changed=models.center();break;
-    case'mirror-model':changed=models.mirror(Number(d.axis));break;
-    case'turn-model':changed=models.turn(Number(d.axis),Number(d.degrees));break;
-    case'reset-scale':changed=models.resetScale();break;
-    case'reset-rotation':changed=models.resetRotation();break;
-    case'add-volume':changed=models.addVolume(d.kind);break;
-    case'remove-volume':changed=models.removeVolume(Number(d.index));break;
-    case'restore-volume':{const back=model&&models.restoreType(model.id,Number(d.index));if(back)loadMesh(back.path);changed=!!back;break}
-    case'add-range':changed=models.addRange();break;
-    case'auto-layers':{
-      const mesh=model&&meshes.get(model.path);if(!mesh)return true;
-      const proc=effectiveProcess(model,visibleProcesses(state.processes),activeProcess()?.id);
-      const limits=layerLimits(proc?.values?resolve(processProfile(proc),proc).values:plateValues());
-      const ranges=adaptiveRanges(mesh,placement(model,mesh,currentBed()),{...limits,cusp:LEVELS[d.level]});
-      changed=models.setRanges(ranges);
-      if(changed)notify(ranges.length?ranges.length===1?'1 Höhenbereich berechnet. Er lässt sich von Hand ändern oder mit Strg+Z zurücknehmen.':`${ranges.length} Höhenbereiche berechnet. Sie lassen sich von Hand ändern oder mit Strg+Z zurücknehmen.`:'Dieses Modell braucht keine abweichende Schichthöhe.');
-      break;
-    }
-    case'remove-range':changed=models.removeRange(Number(d.index));break;
-    case'remove-extra':changed=models.setExtra(d.owner,Number(d.index),d.key,undefined);break;
-    case'cut-axis':toolOptions.cutAxis=Number(d.axis);toolOptions.cutHeight=null;render();return true;
-    case'cut-model':{
-      const {cutHeight,meshHeight}=dockContext(plateValues());
-      if(!(cutHeight>0&&cutHeight<meshHeight)){notify('Die Schnitthöhe muss im Modell liegen.',true);return true}
-      changed=models.cut(cutHeight,d.keep,toolOptions.cutAxis,toolOptions.cutTilt);
-      break;
-    }
-    case'toggle-triangles':state.ui.show_triangles=!state.ui.show_triangles;break;
-    case'toggle-detail':state.ui.detail_shadows=state.ui.detail_shadows===false;break;
-    case'toggle-process-colors':state.ui.process_colors=!state.ui.process_colors;assignProcessId='';break;
-    case'legend-process':assignProcessId=assignProcessId===d.id?'':d.id;render();return true;
-    case'adopt-bed':adoptBed();return true;
-    case'toggle-bed-texture':state.ui.show_bed_texture=state.ui.show_bed_texture===false;break;
-    case'toggle-bed-model':state.ui.show_bed_model=state.ui.show_bed_model===false;break;
-    case'paint-kind':toolOptions.kind=d.kind;toolOptions.state=1;render();return true;
-    case'paint-state':{
-      const value=Number(d.value);
-      if(value===0||paintStates(toolOptions.kind,toolCount()).some(([v])=>v===value))toolOptions.state=value;
-      render();
-      return true;
-    }
-    case'paint-mode':if(['brush','triangle','face','fill','bucket'].includes(d.mode))toolOptions.paintMode=d.mode;render();return true;
-    case'paint-height':{
-      const mesh=model&&meshes.get(model.path);
-      if(!mesh)return true;
-      const layer=layerFor(model,mesh);
-      if(!layer)return true;
-      models.remember();
-      changed=mesh.heightRange(layer,placement(model,mesh,currentBed()).rows,Number(toolOptions.heightFrom),Number(toolOptions.heightTo),toolOptions.state);
-      if(!changed)notify('Im Höhenbereich ändert sich nichts (von muss kleiner als bis sein, und der Bereich im Modell liegen).');
-      break;
-    }
-    case'paint-gaps':{
-      const mesh=model&&meshes.get(model.path);
-      if(!mesh)return true;
-      const layer=layerFor(model,mesh);
-      if(!layer)return true;
-      models.remember();
-      changed=mesh.gapFill(layer,Number(toolOptions.gapArea),toolOptions.state);
-      if(!changed)notify('Keine umschlossenen Lücken bis zu dieser Fläche gefunden.');
-      break;
-    }
-    case'paint-clear':
-      if(!model?.paint)return true;
-      models.remember();
-      delete model.paint[toolOptions.kind];
-      break;
-    case'paint-overhangs':{
-      const mesh=model&&meshes.get(model.path);
-      if(!mesh)return true;
-      models.remember();
-      const layer=layerFor(model,mesh);
-      if(!layer)return true;
-      changed=mesh.markOverhangs(layer,toolOptions.angle,placement(model,mesh,currentBed()).rows);
-      if(!changed)notify('Keine neuen Überhänge bei diesem Winkel gefunden.');
-      break;
-    }
-    case'camera':viewport?.setView(d.view);return true;
-    case'section-flip':sectionState.orientation=(sectionState.orientation[0]==='+'?'-':'+')+sectionState.orientation[1];scheduleRender();return true;
-    case'section-pick':if(sectionState.enabled){sectionState.pickPoint=!sectionState.pickPoint;scheduleRender()}return true;
-    case'cancel-slice':cancelAll=true;setJobStatus('Wird abgebrochen');invoke('cancel_slicing').catch(e=>notify(String(e),true));return true;
-    default:return false;
-  }
-  if(changed)update();
-  return true;
-}
 
-/** Eingaben des Arbeitsbereichs. true = erledigt. */
-function workbenchChange(el){
-  const d=el.dataset;
-  if(d.supportSetting){
-    const value=el.type==='checkbox'?el.checked:['placement','build','existing','contactPattern','contactLoops','bodyPattern'].includes(d.supportSetting)?el.value:Number(el.value);
-    changeSupportSetting(d.supportSetting,value);
-    return true;
-  }
-  const index=Number(d.index);
-  if(d.modelEnabled){
-    const model=state.models.find(m=>m.id===d.modelEnabled);
-    if(model)model.enabled=el.checked;
-  }else if(d.modelTool!==undefined){
-    const model=selectedModel();
-    if(!model)return true;
-    models.remember();
-    if(Number(el.value))model.tool=Number(el.value);else delete model.tool;
-  }else if(d.processTool!==undefined){
-    const proc=activeProcess();
-    if(Number(el.value))proc.tool=Number(el.value);else delete proc.tool;
-  }else if(d.slotFilament){
-    const preset=state.ui.prusa_preset;
-    const list=Array.from({length:toolCount()},(_,i)=>preset.filaments?.[i]||'');
-    list[Number(d.slotFilament)]=el.value;
-    preset.filaments=list;
-    syncPrusaPrinter();
-  }else if(d.slotMaterial){
-    state.tool_materials??={};
-    if(el.value)state.tool_materials[d.slotMaterial]=el.value;else delete state.tool_materials[d.slotMaterial];
-  }else if(d.transform){
-    models.transform(d.transform,Number(d.axis),el.value,toolOptions.uniform);
-  }else if(d.toolOption){
-    const key=d.toolOption;
-    if(el.type==='checkbox'){
-      toolOptions[key]=el.checked;
-    }else if(el.value!==''&&Number.isFinite(Number(el.value))){
-      const limits={radius:[0.2,100],angle:[1,89],fillAngle:[1,90],cutHeight:[0,1e5],cutTilt:[-60,60],planeAngle:[0.1,20],smoothAngle:[1,90],heightFrom:[0,1e5],heightTo:[0,1e5],gapArea:[0.1,1e4]}[key];
-      if(!limits)return true;
-      toolOptions[key]=Math.min(limits[1],Math.max(limits[0],Number(el.value)));
-    }
-    scheduleRender();
-    return true;
-  }else if(d.volume){
-    models.editVolume(index,d.volume,Number(d.axis),el.value);
-  }else if(d.range){
-    models.editRange(index,d.range,el.value);
-  }else if(d.extraKey){
-    models.setExtra(d.owner,index,d.extraKey,el.type==='checkbox'?el.checked:parseValue(el.value));
-  }else if(d.addExtra!==undefined){
-    if(!el.value)return true;
-    const spec=catalogByKey.get(el.value),{values}=resolve();
-    const raw=values[el.value]??baseFlat?.[el.value]??spec.default;
-    models.setExtra(d.owner,index,el.value,spec.type==='Bool'?[true,'true',1,'1'].includes(raw):display(raw,spec));
-  }else{
-    return false;
-  }
-  update();
-  return true;
-}
 
 async function handleAction(action,el){
  if(action==='dlg-ok'){okAppDialog();return}
@@ -961,6 +752,12 @@ async function handleAction(action,el){
  if(await helpAction(action,el))return;
  notify(`Unbekannte Aktion: ${action}`,true);
 }
+function renamePlate(plate){
+  const tab=[...app.querySelectorAll('.plate-tab')].find(b=>b.dataset.id===plate);
+  if(tab)features.renamePlate(tab);
+}
+/** Alle Ereignisse der Oberflaeche. */
+function bindEvents(){
 document.addEventListener('pointerdown',e=>{if(e.button===0)pointerDown=true},true);
 for(const type of ['pointerup','pointercancel'])document.addEventListener(type,()=>{pointerDown=false;if(renderQueued)scheduleRender()},true);
 app.addEventListener('click',e=>{
@@ -971,10 +768,6 @@ app.addEventListener('click',e=>{
   if(el.dataset.action==='pick-process')return selectProcess(el.dataset.id,{ctrl:e.ctrlKey||e.metaKey,shift:e.shiftKey});
   handleAction(el.dataset.action,el);
 });
-function renamePlate(plate){
-  const tab=[...app.querySelectorAll('.plate-tab')].find(b=>b.dataset.id===plate);
-  if(tab)features.renamePlate(tab);
-}
 app.addEventListener('dblclick',e=>{
   if(e.target.closest('[data-edit="process"]'))return openProcess();
   const tab=e.target.closest('.plate-tab');
@@ -1121,6 +914,8 @@ document.addEventListener('change', event=>{
   event.stopImmediatePropagation();
   setThemePreference(event.target.value);
 }, true);
+}
+bindEvents();
 // Anwendungsweite Sprache; bewusst NICHT im Arbeitsbereich oder Projekt gespeichert.
 let rawLanguageCatalog=null,schemaPath=null,engineSchema=null;
 async function refreshLanguageCatalog() {
