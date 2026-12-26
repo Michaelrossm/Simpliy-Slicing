@@ -21,7 +21,7 @@ import {showMenu,closeMenu,menuContains,menuOpen} from './ui/context-menu.js';
 import {createFileWatch} from './actions/file-watch.js';
 import {getThemePreference,setThemePreference,applyTheme,watchSystemTheme,resolvedTheme} from './ui/themes.js';
 import {mountSimpliyTooltips} from './tooltips/integration.js';
-import {baseValues, compileConfig, display, convert} from './core/engine-config.js';
+import {baseValues,compileConfig,display} from './core/engine-config.js';
 import {renderColorDialog} from './ui/color-dialog.js';
 import {setAppearance} from './core/filament-appearance.js';
 import {esc, renderProcessDialog, renderSearchResults, settingState} from './ui/process-dialog.js';
@@ -78,6 +78,7 @@ import * as Z from './core/zone-plan.js';
 import {planNativeZones, installNativeZones, canUseLegacyZoneFallback} from './core/native-zone-plan.js';
 const {zoneOf,zoneActive}=Z;
 import {renderPrinterManager,renderMaterialLibrary,renderAssign} from './ui/profile-ui.js';
+import {createConfigTransfer} from './actions/config-transfer.js';
 
 const $=(s,root=document)=>root.querySelector(s);
 const id=(p='id')=>`${p}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(10)),x=>x.toString(16).padStart(2,'0')).join('')}`;
@@ -233,7 +234,18 @@ const actionEnv={
   sync:(...a)=>sync(...a),
   syncPrusaPrinter:(...a)=>syncPrusaPrinter(...a),
   get toolOptions(){return toolOptions},
+  get activeColorOf(){return activeColorOf},
+  get colorsOf(){return colorsOf},
+  get editColors(){return editColors},
+  ensureEngine:(...a)=>ensureEngine(...a),
+  fileBase64:(...a)=>fileBase64(...a),
+  get libraryActions(){return libraryActions},
+  loadBase:(...a)=>loadBase(...a),
+  get materialOf(){return materialOf},
+  nozzleSizeOf:(...a)=>nozzleSizeOf(...a),
+  offsetsOf:(...a)=>offsetsOf(...a),
 };
+const {exportConfig,importConfigFile,importPrusa,loadEnginePrinters,processBundle}=createConfigTransfer(actionEnv);
 const colors=createColorActions(actionEnv);
 const {materialOf,colorsOf,activeColorOf,editColors,colorOptions}=colors;
 const offsets=createOffsetActions(actionEnv);
@@ -1811,282 +1823,18 @@ async function fileBase64(file){
   for(let i=0;i<bytes.length;i+=0x8000)text+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
   return btoa(text);
 }
-// Geruest fuer einen importierten Prusa-Drucker: Struktur aus den Systemprofilen, Werte bleiben die importierten.
-/** Druckerliste der Engine fuer die Auswahl der Engine-Grundlage (nur lesen). */
-async function loadEnginePrinters(){
-  if(prusaPrinters.length||!window.__TAURI__||!state.engine_path)return;
-  try{
-    const data=await invoke('query_prusa_profiles',{enginePath:state.engine_path,printer:null});
-    prusaPrinters=data.printer_models.flatMap(m=>[...(m.printer_profiles||[]),...(m.variants||[]).flatMap(v=>v.printer_profiles||[])].map(p=>({...p,technology:m.technology,vendor_name:m.vendor_name}))).sort((a,b)=>(/^Simpliy/.test(b.name)-/^Simpliy/.test(a.name))||a.name.localeCompare(b.name));
-    render();
-  }catch{}
-}
-async function skeletonFor(printerName){
-  try{
-    const answer=await invoke('query_prusa_profiles',{enginePath:state.engine_path,printer:printerName});
-    const print=answer.print_profiles?.[0];
-    if(print)return {printer:printerName,print:print.name,tool:print.tool_print_profiles?.[0]||'',filament:print.filament_profiles?.[0]||''};
-  }catch{}
-  return {...(enginePreset()||P.DEFAULT_SKELETON)};
-}
-async function addImportedPrinter(src){
-  const existing=state.printers.find(p=>p.name===src.name&&p.settings);
-  if(existing&&await confirmRemove(`Den Drucker „${src.name}“ gibt es schon. Seine Druckerwerte mit dem Import aktualisieren?\n(Abbrechen = als neuen Drucker anlegen)`)){
-    Object.assign(existing.settings,src.settings);if(src.skeleton)existing.engine=P.neutralSkeleton(P.toolsOf(src.skeleton));return existing;
-  }
-  const skeleton=src.skeleton||await skeletonFor(src.name);
-  const pr=P.makePrinter({name:existing?`${src.name} (Import)`:src.name,base:{...baseFlat,...src.settings},byKey:catalogByKey,skeleton,taken:state.printers.map(x=>x.id)});
-  pr.settings={...pr.settings,...src.settings};pr.manufacturer='Prusa-Import';
-  state.printers.push(pr);return pr;
-}
-function addImportedMaterial(src){
-  const m=P.makeMaterial({name:src.name,values:{...baseFlat,...src.values},byKey:catalogByKey,taken:state.filaments.map(x=>x.id)});
-  if(Array.isArray(src.colors))m.colors=clone(src.colors);
-  if(state.filaments.some(x=>x.name===m.name))m.name=`${m.name} (Import)`;
-  state.filaments.push(m);return m;
-}
-// ---- Konfiguration: Export, Import und Wiederherstellung aus Simpliy-G-Code ----------------------------------------
-const safeFileName=n=>String(n||'Konfiguration').replace(/[\\/:*?"<>|]+/g,'_').trim()||'Konfiguration';
-const appVersion=()=>legal?.version||'';
 
-/** Verwendete Auto-Konfigurationen: je Kategorie nur die gewählte Option samt ihren verbundenen Parametern. */
-function usedAuto(proc){
-  const out=[];
-  for(const c of P.autoCategories(state)){
-    const option=autoList(c.id,proc).find(x=>x.id===proc[autoField[c.id]]);
-    if(option){const o=clone(option);if(c.id==='material')delete o.colors;out.push({cat:c.id,catName:c.name,keys:[...controls(c.id)],option:o})}
-  }
-  return out;
-}
 
-/** Exportierte Offsets: die aktiven Regeln plus alle düsenabhängigen Regeln (sie gelten je Düse und gehören zusammen). */
-function exportOffsets(proc){const all=offsetsOf(proc),active=P.activeOffsets(proc,all,proc.values||{},nozzleSizeOf);return [...active,...all.filter(o=>o.cat==='nozzle'&&!active.includes(o))]}
-/** Prozess, sein Drucker (ohne die Listen anderer Schichthöhen/Materialien), nur die verwendeten Auto-Konfigurationen und aktive Offsets. */
-function processBundle(proc,withOrigins=true){
-  const printer=clone(printerOf(proc));
-  if(printer){printer.qualities=[];printer.default_quality='';printer.materials=[];printer.default_material=''}
-  return P.configBundle({proc,printer,auto:usedAuto(proc),offsets:exportOffsets(proc),color:(c=>c?{materialName:materialOf(proc)?.name||'',...clone(c)}:null)(activeColorOf(proc)),app:appVersion(),withOrigins});
-}
 
-function exportConfig(kind){
-  const proc=activeProcess();
-  if(!proc?.values&&kind!=='printer')return notify('Dieser Prozess wird gerade umgestellt. Bitte kurz warten.',true);
-  const printer=kind==='printer'?(state.printers.find(x=>x.id===libraryActions.view.printerEdit)||printerOf(proc)):printerOf(proc);
-  if(!printer)return notify('Es ist kein Drucker vorhanden.',true);
-  const bundle=kind==='printer'?P.configBundle({printer,app:appVersion()}):processBundle(proc);
-  // Favoriten gehoeren zur Datei, nicht in den G-Code.
-  if(kind!=='printer'&&(state.favorites||[]).length)bundle.favorites=[...state.favorites];
-  const name=kind==='printer'?printer.name:proc.name;
-  download(new Blob([JSON.stringify(bundle,null,2)],{type:'application/json'}),`${safeFileName(name)}.simpliyconfig.json`);
-  const used=(bundle.auto||[]).map(a=>`${a.catName}: ${a.option.name}`).join(', ');
-  notify(kind==='printer'?`Drucker „${printer.name}“ exportiert.`:`Konfiguration „${proc.name}“ exportiert. Auto-Konfigurationen: ${used||'keine'}.`);
-}
 
-function freshId(list,make){return make({name:'x',base:{},values:{},byKey:catalogByKey,taken:list.map(x=>x.id)}).id}
 
-/**
- * Drucker aus einer Simpliy-Konfiguration. Gibt es ihn schon, werden nur abweichende Druckerwerte übernommen;
- * Schichthöhen, Materialien und alles andere bleiben unverändert.
- */
-async function addSimpliyPrinter(src){
-  const rec=clone(src);
-  const existing=state.printers.find(p=>p.name===rec.name);
-  if(existing){
-    const changed=Object.keys(rec.settings||{}).filter(k=>!P.sameValues(rec.settings[k],existing.settings?.[k]));
-    if(!changed.length)return existing;
-    if(await confirmRemove(`Der Drucker „${rec.name}“ existiert schon. ${changed.length} abweichende Druckerwerte übernehmen (${changed.slice(0,5).join(', ')}${changed.length>5?' …':''})?\nSchichthöhen, Materialien und alle anderen Werte bleiben unverändert.\n(Abbrechen = als neuen Drucker anlegen)`)){
-      for(const k of changed)(existing.settings??={})[k]=rec.settings[k];
-      return existing;
-    }
-    rec.name=`${rec.name} (Import)`;
-  }
-  rec.id=freshId(state.printers,P.makePrinter);
-  rec.materials=[];rec.default_material='';
-  if(!rec.qualities?.length)rec.qualities=P.defaultQualities({...(baseFlat||{}),...(rec.settings||{})});
-  if(!rec.qualities.some(q=>q.id===rec.default_quality))rec.default_quality=rec.qualities.find(q=>q.id==='layer-20')?.id||rec.qualities[0]?.id||'';
-  state.printers.push(rec);return rec;
-}
 
-/**
- * Eine verwendete Auto-Konfiguration in den Entwurf übernehmen: vorhandene Optionen bleiben unverändert, es wird nur
- * gewählt. Neue Optionen liegen im Prozess (proc.pending) und werden erst mit „Prozess speichern“ angelegt.
- */
-function adoptAuto(entry,proc,report){
-  const cat=entry.cat;
-  if(!P.autoCategories(state).some(c=>c.id===cat)){
-    report.push(`${entry.catName||cat}: „${entry.option.name}“ – diese Auto-Konfiguration gibt es hier nicht (Werte stehen trotzdem im Prozess)`);
-    return;
-  }
-  const valuesOf=o=>cat==='material'?(o.settings||{}):(o.values||{});
-  const option={...entry.option};
-  if(cat!=='material'&&cat!=='quality')option.kind=cat;
-  const r=P.adoptOption(autoList(cat,proc),option,valuesOf);
-  if(r.added)((proc.pending??={})[cat]??=[]).push(r.added);
-  proc[autoField[cat]]=r.option.id;
-  report.push(`${catName(cat)}: ${r.option.name} – ${r.status==='same'?'vorhandene Option gewählt':r.status==='new'?'neue Option im Entwurf':'Kopie im Entwurf, Original unverändert'}`);
-}
 
-/** Farbe samt Farb-Offsets aus der Datei: gleiche vorhandene Farbe waehlen, sonst im Entwurf anlegen (Vorhandenes bleibt unveraendert). */
-function adoptColor(src,proc,report){
-  if(!materialOf(proc)){report.push(`Farbe „${src.name}“: kein Material gewählt (Farb-Offsets nicht übernommen)`);return}
-  const strip=({name,colour,colour2,transparent,rainbow,neon,glow,offsets})=>({name,colour,colour2:colour2||'',transparent:!!transparent,rainbow:!!rainbow,neon:!!neon,glow:!!glow,offsets:offsets||{}});
-  const list=colorsOf(proc);
-  const same=list.find(x=>P.sameValues(strip(x),strip(src)));
-  if(same){proc.color_id=same.id;report.push(`Farbe: ${same.name} – vorhandene Farbe gewählt`);return}
-  let name=src.name;if(list.some(x=>x.name===name))name=`${src.name} (Import)`;
-  const col={...clone(src),id:P.makeColor({taken:list.map(x=>x.id)}).id,name};delete col.materialName;
-  editColors(proc,l=>l.push(col));proc.color_id=col.id;
-  report.push(`Farbe: ${name} – ${name===src.name?'neue Farbe':'Kopie'} im Entwurf mit ${Object.keys(col.offsets||{}).length} Farb-Offset(s)`);
-}
 
-/** Druckerwerte aus der Datei: abweichende Werte kommen als Werte in den Prozess, der Drucker selbst bleibt unverändert. */
-function adoptPrinterValues(src,proc,report){
-  const byName=state.printers.find(p=>p.name===src.name);
-  const target=byName||printerOf(proc);
-  if(byName&&byName.id!==proc.printer_id)proc.printer_id=byName.id;
-  const diff=Object.keys(src.settings||{}).filter(k=>!P.sameValues(src.settings[k],(target?.settings||{})[k])&&!(k in proc.values));
-  for(const k of diff)proc.values[k]=clone(src.settings[k]);
-  report.push(byName
-    ?`Drucker „${target.name}“ gewählt, ${diff.length} abweichende Druckerwerte im Prozess`
-    :`Drucker „${src.name}“ gibt es hier nicht: ${diff.length} abweichende Druckerwerte im Prozess, Drucker „${target?.name}“ bleibt`);
-}
 
-/** Konfiguration (aus Datei oder G-Code) in den Prozess-Entwurf einlesen. Gespeichert wird erst mit „Prozess speichern“. `only:'printer'` = nur den Drucker (Druckerverwaltung). */
-async function applyConfig(bundle,label,{only=''}={}){
-  const proc=activeProcess();
-  if(only==='printer'){
-    if(!bundle.printer)return notify('Die Datei enthält keinen Drucker.',true);
-    if(!await confirmRemove(`Drucker „${bundle.printer.name}“ aus „${label}“ übernehmen?\nEinen vorhandenen Drucker mit gleichem Namen ändert das nur bei abweichenden Druckerwerten und nach Rückfrage.`,{title:'Drucker laden',ok:'Übernehmen'}))return;
-    const pr=await addSimpliyPrinter(bundle.printer);libraryActions.view.printerEdit=pr.id;update();
-    return notify(`Drucker „${pr.name}“ übernommen. Mit „Speichern“ im Druckerfenster sichern.`);
-  }
-  const doProcess=!!bundle.process,doPrinter=!!bundle.printer;
-  const autos=[...(bundle.auto||[])];
-  // Ältere Dateien: Material als eigener Eintrag.
-  if(bundle.material&&!autos.some(a=>a.cat==='material'))autos.push({cat:'material',catName:'Material',keys:[],option:bundle.material});
-  const picks=bundle.auto_select||[];
-  const offsets=bundle.auto_offsets||[];
-  if((doProcess||doPrinter||autos.length||picks.length||offsets.length)&&!proc?.values)return notify('Dieser Prozess wird gerade umgestellt. Bitte kurz warten.',true);
-  const wants=[];
-  if(doProcess)wants.push(`Prozesswerte „${bundle.process.name}“ ersetzen die Werte von „${proc.name}“`);
-  if(doPrinter&&doProcess)wants.push(`Drucker „${bundle.printer.name}“: abweichende Druckerwerte kommen in den Prozess`);
-  for(const a of autos)wants.push(`Auto-Konfiguration ${a.catName||a.cat}: ${a.option.name}`);
-  for(const s of picks)wants.push(`Auto-Konfiguration ${s.catName}: ${s.name} wählen`);
-  if(offsets.length)wants.push(`${offsets.length} Auto-Konfig-Offset(s)`);
-  if((bundle.favorites||[]).length)wants.push(`${bundle.favorites.length} Favorit(en) zur Favoritenliste hinzufügen`);
-  if(bundle.color&&doProcess)wants.push(`Farbe „${bundle.color.name}“ mit ${Object.keys(bundle.color.offsets||{}).length} Farb-Offset(s)`);
-  if(!wants.length)return notify('Die Datei enthält nichts, was hier übernommen werden kann.',true);
-  if(!await confirmRemove(`Aus „${label}“ einlesen:\n\n• ${wants.join('\n• ')}\n\nDas Einlesen ändert nur den Entwurf dieses Prozesses. Vorhandene Auto-Konfigurationen (z. B. andere Schichthöhen) werden nicht verändert. Gespeichert wird erst mit „Prozess speichern“; mit „Abbrechen“ im Prozessfenster ist alles wieder weg.`,{title:'Konfiguration einlesen',ok:'Einlesen'}))return;
-  const report=[];
-  if(doProcess){
-    const data=clone(bundle.process.data||{});
-    // Genau die Werte der Datei; Verweise (Ids) auf Optionen der Quelle werden unten neu gesetzt.
-    proc.values=data.values||{};
-    proc.origins=Object.fromEntries(Object.keys(proc.values).map(k=>[k,`Import: ${label}`]));
-    if(data.tool!==undefined)proc.tool=data.tool;
-    delete proc.library_id;delete proc.pending;proc.color_id='';
-    report.push(`${Object.keys(proc.values).length} Prozesswerte`);
-  }
-  if(doPrinter&&doProcess)adoptPrinterValues(bundle.printer,proc,report);
-  for(const a of autos)adoptAuto(a,proc,report);
-  if(bundle.color&&doProcess)adoptColor(bundle.color,proc,report);
-  if((bundle.favorites||[]).length){const have=new Set(state.favorites||[]),add=bundle.favorites.filter(k=>PLACE.has(k)&&!have.has(k));if(add.length){(state.favorites??=[]).push(...add);report.push(`${add.length} Favorit(en) hinzugefügt`)}}
-  for(const s of picks){
-    const option=autoList(s.cat,proc).find(o=>o.name===s.name);
-    if(option){proc[autoField[s.cat]]=option.id;report.push(`${s.catName}: ${option.name} gewählt`)}
-    else report.push(`${s.catName}: „${s.name}“ gibt es hier nicht (Auswahl unverändert)`);
-  }
-  if(offsets.length){
-    const have=new Set(offsetsOf(proc).map(o=>JSON.stringify(o)));
-    const add=offsets.filter(o=>!have.has(JSON.stringify(o)));
-    if(add.length)((proc.pending??={}).offsets??=[]).push(...clone(add));
-    report.push(`${add.length} neue Offset(s) im Entwurf`);
-  }
-  update();
-  notify(`Eingelesen (noch nicht gespeichert):\n${report.join('\n')}\nMit „Prozess speichern“ sichern.`);
-}
 
-/** Simpliy-G-Code lesen. Nur G-Code, den Simpliy Slicing erzeugt hat. */
-async function importGcodeConfig(file){
-  try{
-    const head=await file.slice(0,3*1024*1024).text();
-    const r=P.readGcodeConfig(head);
-    if(!r)return notify('Das ist kein G-Code von Simpliy Slicing. Nur Dateien, die Simpliy erzeugt hat, enthalten die Konfiguration.',true);
-    if(r.kind==='exact')return await applyConfig(r.bundle,file.name);
-    // Ältere Datei: nur die Einstellungsübersicht (Text). Werte werden zurück in Engine-Werte gewandelt,
-    // die Auto-Konfigurationen werden über ihre Namen gewählt (nichts wird überschrieben).
-    if(!baseFlat){await loadBase();if(!baseFlat)return notify('Die Engine ist noch nicht bereit.',true)}
-    const proc=activeProcess();
-    const values={},skipped=[],names={};
-    for(const [key,text] of r.entries){
-      if(['processName','printerName'].includes(key)&&!names[key])names[key]=text;
-      if(key.startsWith('autoConfigure'))names[key]=text;
-      if(key.startsWith('simpliy.')){try{values[key]=JSON.parse(text)}catch{skipped.push(key)}continue}
-      const spec=catalogByKey.get(key);if(!spec)continue;
-      try{values[key]=convert(text,spec,proc?.values?.[key]??baseFlat[key])}catch{skipped.push(key)}
-    }
-    const printer=P.makePrinter({name:names.printerName||'Drucker aus G-Code',base:values,byKey:catalogByKey,taken:[]});
-    const picks=P.autoCategories(state).map(c=>({cat:c.id,catName:c.name,name:names[`autoConfigure${c.name.replace(/\s+/g,'')}`]})).filter(s=>s.name&&s.name!=='–');
-    const bundle={format:P.CONFIG_FORMAT,version:2,process:{name:names.processName||'Prozess aus G-Code',data:{values:P.pick(values,catalogByKey,['print'])}},printer,auto:[],auto_select:picks,auto_offsets:[]};
-    await applyConfig(bundle,`${file.name} (Zusammenfassung, Version ${r.info.app||'?'})`);
-    if(skipped.length)notify(`${skipped.length} Werte konnten nicht gelesen werden: ${skipped.slice(0,6).join(', ')}${skipped.length>6?' …':''}`,true);
-  }catch(e){notify(`G-Code lesen fehlgeschlagen: ${e.message||e}`,true)}
-}
 
-/** Eine Datei mit Konfiguration: Simpliy-G-Code, Simpliy-Konfiguration (.json) oder wie bisher Prusa-Dateien. */
-async function importConfigFile(file,{only=''}={}){
-  if(/\.(gcode|gco|g)$/i.test(file.name))return importGcodeConfig(file);
-  if(/\.bgcode$/i.test(file.name))return notify('Binärer G-Code (.bgcode) kann nicht gelesen werden. Bitte als normalen G-Code (.gcode) erzeugen.',true);
-  if(/\.json$/i.test(file.name)){
-    let parsed;try{parsed=JSON.parse(await file.text())}catch{parsed=null}
-    if(parsed?.format===P.CONFIG_FORMAT){try{return await applyConfig(P.readConfig(parsed),file.name,{only})}catch(e){return notify(e.message,true)}}
-    if(parsed?.format==='SimpliyMaterial')return importPrusa(file,'material');
-  }
-  return importPrusa(file,only==='printer'?'printer':'process');
-}
 
-/** Prusa-Datei lesend uebernehmen. Nichts wird als Prozess gespeichert; Drucker und Material nur nach Rueckfrage. */
-async function importPrusa(file,target){
-  try{
-    if(target==='material'&&/\.json$/i.test(file.name)){
-      const parsed=JSON.parse(await file.text());
-      if(parsed?.format==='SimpliyMaterial'){
-        const m={...parsed.material,id:P.makeMaterial({name:'x',values:{},byKey:catalogByKey,taken:state.filaments.map(x=>x.id)}).id};
-        if(state.filaments.some(x=>x.name===m.name))m.name=`${m.name} (Import)`;
-        state.filaments.push(m);libraryActions.view.filamentEdit=m.id;update();return notify(`Material „${m.name}“ importiert.`);
-      }
-    }
-    if(!await ensureEngine())return;
-    if(!baseFlat){await loadBase();if(!baseFlat)return notify('Die Engine ist noch nicht bereit.',true)}
-    setJobStatus('Prusa-Datei wird gelesen');
-    const answer=await invoke('prusa_import',{enginePath:state.engine_path,filename:file.name,dataBase64:await fileBase64(file),skeleton:enginePreset()||P.DEFAULT_SKELETON});
-    const r=P.translateImport(answer,catalogByKey,baseValues);
-    const notes=[...r.notes];
-    if(r.unknown.length)notes.push(`${r.unknown.length} Werte kennt PrusaSlicer 3.0 nicht; sie bleiben unter Fortgeschritten › Freie Parameter erhalten: ${r.unknown.slice(0,8).join(', ')}${r.unknown.length>8?' …':''}`);
-    let summary='';
-    if(target==='process'){
-      const proc=activeProcess();
-      if(!proc.values)return notify('Dieser Prozess wird gerade umgestellt. Bitte kurz warten.',true);
-      Object.assign(proc.values,clone(r.process));
-      proc.origins??={};for(const k of Object.keys(r.process))proc.origins[k]=`Import: ${file.name}`;
-      summary=`${Object.keys(r.process).length} Werte in „${proc.name}“ geladen (nicht gespeichert)`;
-      if(r.printer&&Object.keys(r.printer.settings).length&&await confirmRemove(`Die Datei enthält den Drucker „${r.printer.name}“ (${Object.keys(r.printer.settings).length} Werte). Als eigenen Drucker übernehmen und für diesen Prozess verwenden?`)){
-        const pr=await addImportedPrinter(r.printer);proc.printer_id=pr.id;summary+=`, Drucker „${pr.name}“`;
-      }
-      if(r.material&&await confirmRemove(`Material „${r.material.name}“ zusätzlich in die zentrale Materialbibliothek aufnehmen?`)){
-        const m=addImportedMaterial(r.material);proc.material_id=m.id;summary+=`, Material „${m.name}“ in der Bibliothek`;
-      }
-    }else if(target==='printer'){
-      if(!r.printer||!Object.keys(r.printer.settings).length)return notify('Die Datei enthält keine Druckereinstellungen.',true);
-      const pr=await addImportedPrinter(r.printer);libraryActions.view.printerEdit=pr.id;summary=`Drucker „${pr.name}“ mit ${Object.keys(r.printer.settings).length} Werten übernommen`;
-    }else{
-      if(!r.material||!Object.keys(r.material.values).length)return notify('Die Datei enthält keine Materialeinstellungen.',true);
-      const m=addImportedMaterial(r.material);libraryActions.view.filamentEdit=m.id;summary=`Material „${m.name}“ mit ${Object.keys(m.settings).length} Werten übernommen`;
-    }
-    setJobStatus('Bereit');update();
-    notify([summary,...notes].join('\n'),notes.length>0&&!summary);
-  }catch(e){setJobStatus('Bereit');notify(`Import fehlgeschlagen: ${e.message||e}`,true)}
-}
 function isDraft(bundle){
   // Auch eine Kopie aus einer Projektdatei bleibt gesperrt.
   return bundle.manifest.profile_id===DRAFT_ID||bundle.manifest.source?.kind==='s3d-fff-partial-port';
