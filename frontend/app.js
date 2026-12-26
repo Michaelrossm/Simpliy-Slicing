@@ -1,8 +1,7 @@
 import {sectionRange, clampSectionPosition} from './core/section.js';
 import {visibleProcesses} from './core/process-utils.js';
-import {processColour, modelColours, changesFor, assignProcess, processFor} from './core/process-colors.js';
 import {createProcessCompareActions} from './actions/process-compare.js';
-import {syncVariants, baseOf, ownKeys, createdProcessStep} from './core/process-variants.js';
+import {syncVariants,baseOf,ownKeys} from './core/process-variants.js';
 import {adaptiveRanges, layerLimits, LEVELS} from './core/adaptive-layers.js';
 import {Viewport, ROLE_COLOURS as PREVIEW_ROLE_COLOURS} from './ui/viewport.js';
 import {readPacket} from './core/native.js';
@@ -14,10 +13,9 @@ import {getLanguage,setLanguagePreference,watchTranslations} from './ui/i18n.js'
 import {createSerialPanel} from './ui/serial-panel.js'; // --simpliy-usb-monitor-alpha2
 import {createFirmwarePanel} from './ui/firmware-panel.js';
 import {createPluginPanel} from './ui/plugin-panel.js';
-import {marked,pick,withGroups} from './core/selection.js';
 import {prusaEntry} from './core/bed-match.js';
 import {createNozzleValues} from './actions/nozzle-values.js';
-import {showMenu,closeMenu,menuContains,menuOpen} from './ui/context-menu.js';
+import {closeMenu,menuContains,menuOpen} from './ui/context-menu.js';
 import {setThemePreference,applyTheme,watchSystemTheme,resolvedTheme} from './ui/themes.js';
 import {mountSimpliyTooltips} from './tooltips/integration.js';
 import {baseValues,compileConfig,display} from './core/engine-config.js';
@@ -73,6 +71,7 @@ import {createJobRun} from './actions/job-run.js';
 import {createMainView} from './ui/main-view.js';
 import {createScene} from './ui/scene.js';
 import {createSupportEditing} from './actions/support-editing.js';
+import {createSelectionMenus} from './actions/selection-menus.js';
 
 const $=(s,root=document)=>root.querySelector(s);
 const id=(p='id')=>`${p}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(10)),x=>x.toString(16).padStart(2,'0')).join('')}`;
@@ -329,7 +328,14 @@ const actionEnv={
   get layersOf(){return layersOf},
   get supportOptimizationRevision(){return supportOptimizationRevision},
   get supportTabs(){return supportTabs},
+  get assignProcessId(){return assignProcessId},set assignProcessId(v){assignProcessId=v},
+  get fileStamps(){return fileStamps},
+  get listFocus(){return listFocus},set listFocus(v){listFocus=v},
+  get modelClipboard(){return modelClipboard},set modelClipboard(v){modelClipboard=v},
+  openAppDialog:(...a)=>openAppDialog(...a),
+  get reloadMesh(){return reloadMesh},
 };
+const {assignByClick,copyMany,deleteProcesses,duplicateModels,duplicateProcesses,markedModels,markedProcesses,modelMenu,processLegend,processMenu,removeModels,selectModel,selectProcess,selectionKey,typing}=createSelectionMenus(actionEnv);
 const {changeSupportSetting,dockContext,onSupportPick,onSupportWipe,setSupportMode,supportAction,supportPreview,supports}=createSupportEditing(actionEnv);
 const {adoptBed,bedDecorButtons,bedHint,fileStamps,fileWatch,loadMesh,reloadMesh,showScene,watchOriginals,watchedPaths}=createScene(actionEnv);
 const {metricUnit,render,showMoves,stopPlayback,syncPrinterView,togglePlayback}=createMainView(actionEnv);
@@ -857,196 +863,9 @@ function loadBase(){
 
 
 
-// ---- Mehrfachauswahl, Zwischenablage und Rechtsklickmenü -----------------------------------------------------------
-const modelMarks=new Set(),processMarks=new Set();
 let listFocus='model',modelClipboard=[];
-const markedModels=()=>{const list=plateModels(state);return withGroups(marked(modelMarks,state.ui.selected_model_id,list.map(m=>m.id)),list)};
-const markedProcesses=()=>marked(processMarks,activeProcess()?.id,visibleProcesses(state.processes).map(p=>p.id));
-function selectModel(key,mods={}){
-  listFocus='model';
-  state.ui.selected_model_id=pick(modelMarks,state.ui.selected_model_id,plateModels(state).map(m=>m.id),key,mods);
-  toolOptions.cutHeight=null;update();
-}
 /** Legende der Prozessfarben: gewählter Prozess, den ein Klick auf ein Teil zuweist ('' = keiner). */
 let assignProcessId='';
-function assignByClick(key){
-  if(!state.ui.process_colors||!assignProcessId||!key)return false;
-  const processes=visibleProcesses(state.processes),models_=plateModels(state);
-  if(!processes.some(p=>p.id===assignProcessId)){assignProcessId='';return false}
-  const chosen=markedModels();
-  assignTo(chosen.includes(key)?chosen:[key],assignProcessId);
-  return true;
-}
-function assignTo(ids,processId){
-  const result=changesFor(plateModels(state),ids,processId,visibleProcesses(state.processes),printerOf);
-  if(result.error)notify(result.error,true);
-  else if(result.changed.length){models.remember();assignProcess(result.changed,processId);update()}
-}
-function assignMenu(x,y,ids){
-  const processes=visibleProcesses(state.processes),chosen=plateModels(state).filter(m=>ids.includes(m.id));
-  const current=new Set(chosen.map(m=>effectiveProcess(m,processes,activeProcess()?.id)?.id));
-  showMenu(x,y,processes.map(p=>({label:p.name,key:current.has(p.id)?'✓':'',run:()=>assignTo(ids,p.id)})));
-}
-/** Kopie des bisherigen Prozesses nur für die markierten Teile anlegen und zuweisen. */
-function ownProcess(ids){
-  const chosen=plateModels(state).filter(m=>ids.includes(m.id));
-  const source=chosen.length&&effectiveProcess(chosen[0],visibleProcesses(state.processes),activeProcess()?.id);
-  if(!source)return;
-  const made=processFor(source,chosen,state.processes,id('proc'));
-  // Der Hauptprozess wechselt; Zonenprozesse mit anderem Drucker bleiben ein Widerspruch.
-  const result=changesFor(chosen,ids,made.id,[...visibleProcesses(state.processes),made],printerOf);
-  if(result.error)return notify(result.error,true);
-  models.remember(createdProcessStep(()=>state,made.id,state.active_process_id));
-  state.processes.push(made);
-  assignProcess(result.changed,made.id);
-  state.active_process_id=made.id;processMarks.clear();update();
-  notify(`Variante „${made.name}“ angelegt und zugewiesen. Änderungen daran gelten nur für diese Auswahl.`);
-}
-function processLegend(){
-  if(!state.ui.process_colors||previewMode)return '';
-  const processes=visibleProcesses(state.processes),usage=modelColours(plateModels(state),processes,activeProcess()?.id);
-  const count=colour=>Object.values(usage).filter(c=>c===colour).length;
-  return `<div class="process-legend"><strong>Prozess wählen, dann Teile anklicken</strong>${processes.map(p=>{const colour=processColour(processes,p.id);return `<button data-action="legend-process" data-id="${esc(p.id)}" class="${assignProcessId===p.id?'active':''}" aria-pressed="${assignProcessId===p.id}"><i style="background:${colour}"></i><span class="truncate">${esc(p.name)}</span><span class="meta">${count(colour)||''}</span></button>`}).join('')}</div>`;
-}
-function selectProcess(key,mods={}){
-  listFocus='process';
-  state.active_process_id=pick(processMarks,activeProcess()?.id,visibleProcesses(state.processes).map(p=>p.id),key,mods);
-  update();
-}
-function selectAll(kind){
-  const ids=kind==='process'?visibleProcesses(state.processes).map(p=>p.id):plateModels(state).map(m=>m.id);
-  const set=kind==='process'?processMarks:modelMarks;
-  set.clear();ids.forEach(x=>set.add(x));
-  if(kind==='process'){if(!set.has(state.active_process_id))state.active_process_id=ids[0]}else if(!set.has(state.ui.selected_model_id))state.ui.selected_model_id=ids[0]||'';
-  update();
-}
-function removeModels(){if(models.removeMany(markedModels())){modelMarks.clear();update()}}
-function copyModels(){const ids=markedModels();modelClipboard=structuredClone(plateModels(state).filter(m=>ids.includes(m.id)));if(modelClipboard.length)setJobStatus(`${modelClipboard.length} Modell(e) kopiert`)}
-function markModels(ids){modelMarks.clear();ids.forEach(x=>modelMarks.add(x))}
-function pasteModels(){const made=models.insert(modelClipboard);if(made.length){markModels(made);update()}}
-function duplicateModels(){const ids=markedModels();const made=models.insert(plateModels(state).filter(m=>ids.includes(m.id)));if(made.length){markModels(made);update()}}
-async function copyMany(){
-  const ids=markedModels();if(!ids.length)return;
-  const answer=await askName('Wie viele Kopien?','5');if(!answer)return;
-  const count=Number(answer.trim());
-  if(!Number.isInteger(count)||count<1||count>200)return notify('Bitte eine ganze Zahl von 1 bis 200 eingeben.',true);
-  const {made,missing}=models.copies(ids,count);
-  if(made.length){markModels(made);update()}
-  if(missing)notify(`Nur ${count-missing} von ${count} Kopien passen aufs Druckbett.`,true);
-}
-function groupModels(on){const ids=markedModels();if(on?models.group(ids):models.ungroup(ids)){markModels(ids);update()}}
-async function renameModel(){
-  const model=selectedModel();if(!model)return;
-  const name=await askName('Modell umbenennen',model.name);
-  if(models.rename(model.id,name))update();
-}
-async function reloadSelectedModel(){
-  const model=selectedModel();if(!model?.path)return;
-  const [stamp]=await fileStamps([model.path]);
-  if(await reloadMesh(model.path))fileWatch.remember(model.path,stamp);
-}
-function meshProperties(){
-  const model=selectedModel(),mesh=model&&meshes.get(model.path);if(!mesh)return;
-  const size=placement(model,mesh,currentBed()).size.map(v=>v.toFixed(2)).join(' × ');
-  openAppDialog({kind:'confirm',title:'Netzeigenschaften',message:`${model.name}\nDatei: ${model.path}\nGröße auf dem Bett: ${size} mm\nDreiecke: ${mesh.indices.length/3}\nPunkte: ${mesh.vertices.length/3}`,ok:'Schließen',cancel:'Zurück'});
-}
-async function deleteProcesses(){
-  const ids=markedProcesses(),all=visibleProcesses(state.processes);
-  if(ids.length<2)return false;
-  if(ids.length>=all.length){notify('Mindestens ein Prozess muss bleiben.',true);return true}
-  const names=all.filter(p=>ids.includes(p.id)).map(p=>`„${p.name}“`).join(', ');
-  if(!await confirmRemove(`${ids.length} Prozesse löschen?\n${names}`))return true;
-  state.processes=state.processes.filter(p=>!ids.includes(p.id));
-  for(const m of state.models){
-    if(ids.includes(m.process))delete m.process;
-    if(m.zone_processes){m.zone_processes=m.zone_processes.filter(x=>!ids.includes(x));if(!m.zone_processes.length)delete m.zone_processes}
-  }
-  state.active_process_id=visibleProcesses(state.processes)[0].id;processMarks.clear();update();return true;
-}
-function duplicateProcesses(){
-  const ids=markedProcesses();if(ids.length<2)return false;
-  const made=state.processes.filter(p=>ids.includes(p.id)).map(p=>{const twin={...structuredClone(p),id:id('proc'),name:`${p.name} – Kopie`};delete twin.library_id;return twin});
-  state.processes.push(...made);processMarks.clear();made.forEach(p=>processMarks.add(p.id));state.active_process_id=made.at(-1).id;update();
-  notify(`${made.length} Kopien angelegt. Sie sind unabhängig von den Originalen.`);return true;
-}
-function modelMenu(key,x,y){
-  if(!state||previewMode||modal||appDialog)return;
-  listFocus='model';
-  if(key&&!markedModels().includes(key))selectModel(key);
-  const ids=key?markedModels():[],one=ids.length===1,some=ids.length>0,grouped=plateModels(state).some(m=>ids.includes(m.id)&&m.group);
-  const paste={label:'Einfügen',key:'Strg+V',disabled:!modelClipboard.length,run:pasteModels};
-  if(!some)return showMenu(x,y,[paste,{label:'Modell importieren …',run:()=>importModels()},null,{label:'Alle markieren',key:'Strg+A',disabled:!plateModels(state).length,run:()=>selectAll('model')},{label:'Alle anordnen',disabled:!plateModels(state).length,run:()=>handleAction('arrange-models',{dataset:{}})}]);
-  showMenu(x,y,[
-    {label:'Modell umbenennen …',disabled:!one,run:renameModel},
-    {label:'Kopieren',key:'Strg+C',run:copyModels},
-    paste,
-    {label:'Duplizieren',run:duplicateModels},
-    {label:'Mehrere Kopien …',run:()=>copyMany()},
-    {label:'Entfernen',key:'Entf',run:removeModels},
-    null,
-    {label:'Prozess zuweisen …',run:()=>assignMenu(x,y,ids)},
-    {label:one?'Neuer Prozess nur für dieses Teil':'Neuer Prozess nur für diese Teile',run:()=>ownProcess(ids)},
-    null,
-    {label:'Gruppieren',key:'Strg+G',disabled:ids.length<2,run:()=>groupModels(true)},
-    {label:'Gruppierung auflösen',key:'Strg+Umschalt+G',disabled:!grouped,run:()=>groupModels(false)},
-    null,
-    {label:'In Einzelteile trennen',disabled:!one||!meshes.has(selectedModel()?.path),run:()=>handleAction('split-parts',{dataset:{}})},
-    {label:'Modelltyp ändern …',disabled:!one||!typeTargets().length,run:()=>typeMenu(x,y)},
-    {label:'Datei neu laden',disabled:!one,run:reloadSelectedModel},
-    {label:'Netz prüfen und reparieren',disabled:!one,run:()=>{if(!(state.ui.dock_open&&state.ui.tool==='repair'))handleAction('select-tool',{dataset:{tool:'repair'}})}},
-    {label:'Netzeigenschaften …',disabled:!one||!meshes.has(selectedModel()?.path),run:meshProperties},
-  ]);
-}
-/** Andere Teile der Platte, überlappende zuerst. */
-function typeTargets(){
-  const model=selectedModel();
-  if(!model||!meshes.has(model.path))return [];
-  const bed=currentBed(),own=placement(model,meshes.get(model.path),bed);
-  const touches=m=>{const b=placement(m,meshes.get(m.path),bed);return [0,1,2].every(a=>b.min[a]<own.max[a]&&own.min[a]<b.max[a])};
-  return plateModels(state).filter(m=>m!==model&&meshes.has(m.path)).map(m=>({model:m,touches:touches(m)})).sort((a,b)=>b.touches-a.touches);
-}
-function typeMenu(x,y){
-  const model=selectedModel();
-  const apply=(kind,target)=>{if(models.changeType(model.id,target.id,kind)){modelMarks.clear();state.ui.dock_open=true;state.ui.tool='volumes';update()}};
-  showMenu(x,y,[['ParameterModifier','Parameter-Modifikator'],['NegativeVolume','Negativvolumen'],['SupportEnforcer','Stützen erzwingen'],['SupportBlocker','Stützen blockieren'],['ModelPart','Zusätzliches Teil']].map(([kind,label])=>({label,run:()=>{
-    const targets=typeTargets();
-    if(targets.length===1)return apply(kind,targets[0].model);
-    showMenu(x,y,targets.map(t=>({label:`${label} für „${t.model.name}“`,key:t.touches?'überlappt':'',run:()=>apply(kind,t.model)})));
-  }})));
-}
-function processMenu(key,x,y){
-  listFocus='process';
-  if(!markedProcesses().includes(key))selectProcess(key);
-  const many=markedProcesses().length>1;
-  showMenu(x,y,[
-    {label:'Prozesseinstellungen bearbeiten',disabled:many,run:()=>handleAction('open-process',{dataset:{}})},
-    {label:'Neuer Prozess',run:()=>handleAction('add-process',{dataset:{}})},
-    {label:'Neue Variante',disabled:many||!activeProcess()?.values,run:()=>handleAction('add-variant',{dataset:{}})},
-    ...(!many&&activeProcess()?.variant?[
-      {label:'Unterschiede zur Basis …',run:()=>handleAction('compare-base',{dataset:{}})},
-      {label:'Alle Werte wie Basis',run:()=>handleAction('variant-reset-all',{dataset:{}})},
-      {label:'Von Basis lösen',run:()=>handleAction('variant-detach',{dataset:{}})},
-    ]:[]),
-    {label:'Duplizieren',run:()=>handleAction('duplicate-process',{dataset:{}})},
-    {label:'Löschen',key:'Entf',run:()=>handleAction('delete-process',{dataset:{}})},
-    null,
-    {label:'Prozesse vergleichen …',disabled:visibleProcesses(state.processes).length<2,run:()=>handleAction('compare-processes',{dataset:{}})},
-  ]);
-}
-const typing=el=>el?.isContentEditable||el?.tagName==='TEXTAREA'||el?.tagName==='SELECT'||(el?.tagName==='INPUT'&&!['checkbox','radio','button','range'].includes(el.type));
-/** Tasten für Modell- und Prozessliste. true = verarbeitet. */
-function selectionKey(e){
-  if(!state||modal||appDialog||previewMode||printerView||typing(e.target))return false;
-  const key=e.key.toLowerCase(),ctrl=e.ctrlKey||e.metaKey;
-  if(!ctrl&&(e.key==='Delete'||e.key==='Backspace')){
-    if(listFocus==='process')handleAction('delete-process',{dataset:{}});else removeModels();
-  }else if(ctrl&&key==='a')selectAll(listFocus);
-  else if(ctrl&&key==='c'&&listFocus==='model'&&!String(globalThis.getSelection?.()||''))copyModels();
-  else if(ctrl&&key==='v'&&listFocus==='model')pasteModels();
-  else if(ctrl&&key==='g'&&listFocus==='model')groupModels(!e.shiftKey);
-  else return false;
-  e.preventDefault();return true;
-}
 
 
 const models=createModelActions({
