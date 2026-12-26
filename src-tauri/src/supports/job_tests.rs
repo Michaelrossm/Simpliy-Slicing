@@ -785,7 +785,8 @@ fn wall_corner_is_repaired_real_engine() {
     let info = &result["supportInfo"];
     assert_eq!(info["blocking"], serde_json::json!([]), "{}", info["warning"]);
     assert_eq!((info["floating"].as_u64(), info["fused"].as_u64()), (Some(0), Some(0)));
-    assert!(info["fallback"].as_array().is_some_and(|rounds| !rounds.is_empty() && rounds.len() <= 2), "{}", info["fallback"]);
+    // Seit Pfeiler auf dem Teil senkrecht bleiben (2026-12-26), entsteht die schwebende Bahn hier gar nicht erst: keine Runde nötig.
+    assert!(info["fallback"].as_array().is_none_or(|rounds| rounds.len() <= 2), "{}", info["fallback"]);
     for key in ["output", "preview"] { if let Some(path) = result[key].as_str() { let _ = std::fs::remove_file(path); } }
 }
 

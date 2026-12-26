@@ -51,6 +51,8 @@ struct Tip {
     head: Head,
     /// Neben dem Punkt: bekommt eine eigene gerade Saeule, keinen Strahl und keinen Wandanker.
     aside: bool,
+    /// Pfeiler auf dem Teil: nur senkrecht, nie abgeknickt.
+    column: bool,
     as_tree: bool,
     done: bool,
     floor: f64,
@@ -162,6 +164,7 @@ pub fn route_supports(ctx: &Context, contacts: &[Support], cache: &RouteCache) -
                 points,
                 head,
                 aside: moved || is_column(support),
+                column: is_column(support),
                 as_tree: false,
                 done: false,
                 floor: 0.0,
@@ -835,6 +838,8 @@ fn trees(ctx: &Context, tips: &mut [Tip], members: &[usize], out: &mut Output, c
     for (i, node) in nodes.iter().enumerate() {
         // Ohne vernuenftigen Weg druckt Prusa dort einen geraden Pfeiler.
         let Some(route) = &node.route else { continue };
+        // Ein Pfeiler knickt nicht ab: Ohne senkrechten Weg bleibt die Stelle offen und Prusas gerader Pfeiler übernimmt.
+        if node.tips.iter().any(|&t| tips[t].column) && route.points.iter().any(|p| flat(&route.points[0], p) > 0.05) { continue; }
         if gather && node.tips.len() < 2 { continue; }
         let from = (out.branches.len(), out.feet.len());
         let body = node.shape.body_width / 2.0;

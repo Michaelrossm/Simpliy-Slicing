@@ -228,6 +228,20 @@ fn a_pillar_on_the_part_becomes_a_straight_column() {
 
 
 #[test]
+fn a_column_never_bends_around_an_obstacle() {
+    // Pfeiler bleiben Pfeiler: Passt keine gerade Säule, übernimmt Prusas gerader Pfeiler.
+    for x in [44.0, 45.0, 45.5, 46.0, 46.5, 47.0, 48.0] {
+        let solid = [[8.0, 8.0, 10.0, x, 50.0, 15.0], [10.0, 10.0, 3.0, 50.0, 50.0, 51.5], [30.0, 30.0, 2.0, 50.0, 50.0, 1.0]];
+        let mut point = contact("pillar", 50.0);
+        point.bottom_z = 2.0;
+        let routed = route(&solid, &[point], false);
+        if routed.routes[0].ok {
+            straight(&routed);
+        }
+    }
+}
+
+#[test]
 fn foot_does_not_count_cells_blocked_by_xy_clearance() {
     use super::field::PostShape;
     let (vertices, indices) = box_mesh(&[[20.0, 20.0, 10.0, 50.0, 50.0, 5.0]]);
