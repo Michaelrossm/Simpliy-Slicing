@@ -1,7 +1,6 @@
 import {sectionRange, clampSectionPosition} from './core/section.js';
 import {visibleProcesses} from './core/process-utils.js';
 import {createProcessCompareActions} from './actions/process-compare.js';
-import {syncVariants} from './core/process-variants.js';
 import {Viewport, ROLE_COLOURS as PREVIEW_ROLE_COLOURS} from './ui/viewport.js';
 import {readPacket} from './core/native.js';
 import {readPreview} from './core/preview-data.js';
@@ -66,6 +65,7 @@ import {createModelImport} from './actions/model-import.js';
 import {createWorkbenchInput} from './ui/workbench-input.js';
 import {createEvents} from './ui/events.js';
 import {createProgressLanguage} from './ui/progress-language.js';
+import {createPersistence} from './actions/persistence.js';
 
 const $=(s,root=document)=>root.querySelector(s);
 const id=(p='id')=>`${p}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(10)),x=>x.toString(16).padStart(2,'0')).join('')}`;
@@ -420,7 +420,12 @@ const actionEnv={
   get progress(){return progress},
   get rawLanguageCatalog(){return rawLanguageCatalog},
   get schemaPath(){return schemaPath},set schemaPath(v){schemaPath=v},
+  set renderQueued(v){renderQueued=v},
+  get saveChain(){return saveChain},set saveChain(v){saveChain=v},
+  set saveTimer(v){saveTimer=v},
+  get toastTimer(){return toastTimer},set toastTimer(v){toastTimer=v},
 };
+const {closeRequested,markSave,notify,reportUnsaved,scheduleRender,sync,update}=createPersistence(actionEnv);
 const {beginProgress,endProgress,progressHtml,refreshLanguageCatalog,setProgress,syncEngineSchema}=createProgressLanguage(actionEnv);
 const {bindEvents,handleAction,renamePlate}=createEvents(actionEnv);
 const {bindViewport,workbenchAction,workbenchChange}=createWorkbenchInput(actionEnv);
@@ -526,77 +531,11 @@ let catalogEntriesSync=[];
 const catalogData=()=>catalogCache??=Promise.all([fetch('./printer-catalog.json').then(r=>r.json()).catch(()=>[]),fetch('./cr3d-materials.json').then(r=>r.json()).catch(()=>[])]);
 
 
-function notify(message,error=false){
-  let el=$('#toast');
-  if(!el){el=document.createElement('div');el.id='toast';document.body.append(el)}
-  el.className=`toast ${error?'error':''}`;
-  el.textContent=message;
-  el.hidden=false;
-  clearTimeout(toastTimer);
-  toastTimer=setTimeout(()=>{el.hidden=true},error?9000:4500);
-}
 
-function markSave(){
-  clearTimeout(saveTimer);
-  saveTimer=setTimeout(sync,430);
-  const status=$('#save-label');
-  if(status)status.textContent='Arbeitsbereich wird gespeichert ...';
-}
 
-// Speichervorgaenge laufen nacheinander, sonst ueberholt ein alter Stand den neuen.
-function sync(){
-  if(!state)return saveChain;
-  clearTimeout(saveTimer);
-  saveTimer=null;
-  saveChain=saveChain.then(async()=>{
-    const snapshot=JSON.stringify(state);
-    const status=$('#save-label');
-    if(snapshot!==lastSynced){
-      try{
-        const r=await fetch('/api/state',{method:'PUT',headers:{'Content-Type':'application/json'},body:snapshot});
-        const body=await r.json();
-        if(!r.ok)throw Error(body.error||'Speichern fehlgeschlagen');
-        lastSynced=snapshot;
-      }catch(e){
-        notify(`Speichern fehlgeschlagen: ${e.message}`,true);
-        if(status)status.textContent='Speicherfehler';
-        return;
-      }
-    }
-    if(status)status.textContent='Arbeitsbereich gespeichert';
-  });
-  return saveChain;
-}
 
-// Nicht zwischen Maustaste unten und oben zeichnen, sonst geht der Klick verloren.
-function scheduleRender(){
-  renderQueued=true;
-  setTimeout(()=>{
-    if(!renderQueued||pointerDown)return;
-    renderQueued=false;
-    render();
-  },0);
-}
 /** > 0, solange ein Auftrag Prozesse vorübergehend ändert: dann würde der Abgleich das als Änderung sehen. */
 let temporaryChange=0;
-function update(){if(state&&!jobRunning&&!temporaryChange)syncVariants(state.processes);markSave();scheduleRender();reportUnsaved()}
-// Rust haelt das Schliessen nur an, wenn hier ungespeicherte Prozesse gemeldet sind.
-let unsavedTimer=null,unsavedSent=null;
-function unsavedProcesses(){
-  const library=state?.process_library||[];
-  return (state?.processes||[]).filter(p=>p.values&&p.library_id&&P.unsaved(p,library));
-}
-function reportUnsaved(){
-  if(!window.__TAURI__)return;
-  clearTimeout(unsavedTimer);
-  unsavedTimer=setTimeout(()=>{const now=unsavedProcesses().length>0;if(now!==unsavedSent){unsavedSent=now;invoke('set_unsaved',{value:now}).catch(()=>{})}},300);
-}
-async function closeRequested(){
-  const open=unsavedProcesses();
-  if(open.length&&!await confirmRemove(`${open.length===1?`Der Prozess „${open[0].name}“ hat`:`${open.length} Prozesse haben`} ungespeicherte Änderungen gegenüber dem gespeicherten Prozess.\n\nTrotzdem schließen? (Abbrechen = offen lassen und mit „Prozess speichern“ sichern)`))return;
-  try{if(saveTimer)await sync()}catch{}
-  await invoke('close_app');
-}
 
 const currentBed=()=>effectiveBed(baseFlat,plateValues(),catalogByKey);
 
