@@ -14,7 +14,7 @@ Kurzüberblick für Entwickler. Stand: 0.0.2-alpha.1. Ergänzt `ARCHITEKTUR.md` 
 
 ```
 frontend/
-  app.js            Wurzel der Anwendung (wie GUI_App): Zustand, Verdrahtung, Ereignisse. Keine neue Fachlogik hier.
+  app.js            Wurzel der Anwendung (wie GUI_App): Nur Zustand, Verdrahtung (`actionEnv`), Zeichnen der Dialogwahl und Start. Keine neue Fachlogik hier.
   core/             Reine Logik ohne DOM/three.js/`state` – testbar mit `node --test` (wie libslic3r)
   actions/          Aktionen je Thema: createXActions(env) mit actions, change, render – Abhängigkeiten nur über `env`
   ui/               Darstellung: HTML-Zeichenketten, Dialoge, 3D-Ansicht, Stile (wie slic3r/GUI)
@@ -33,6 +33,24 @@ frontend/
 Einige Dateien in `ui/` mischen noch Logik und Darstellung (z. B. `printer-wizard.js`, `cr3d-materials.js`): Beim nächsten Anfassen die Logik nach `core/` ziehen.
 
 Regel: **Reine Logik gehört in Module ohne Zugriff auf `state`** (testbar mit `node --test`), `app.js` ruft sie nur auf.
+
+## Aus `app.js` ausgelagerte Module
+
+Alle folgen `createX(env)` und bekommen Zustand und Funktionen nur über `actionEnv`.
+
+| Modul | Inhalt |
+|---|---|
+| `actions/job-prepare.js`, `actions/job-run.js` | Auftrag vorbereiten; slicen, Vorschau, Export, G-Code öffnen |
+| `actions/setting-values.js`, `actions/process-values.js` | Einstellungen lesen/schreiben; Offsets, Temperaturen, Lüfter |
+| `actions/engine-base.js` | Drucker-/Werkzeugwahl, Basiswerte, Übernahme alter Arbeitsbereiche |
+| `actions/config-transfer.js`, `actions/model-import.js` | Konfigurationen und Prusa-Profile; Modellimport |
+| `actions/support-editing.js`, `actions/selection-menus.js` | Stützen setzen; Mehrfachauswahl und Rechtsklickmenüs |
+| `actions/persistence.js` | Meldungen, Speichern, Neuzeichnen anstoßen |
+| `ui/main-view.js`, `ui/scene.js`, `ui/app-dialogs.js` | Hauptansicht und Abspielen; 3D-Szene; Dialoge |
+| `ui/events.js`, `ui/workbench-input.js` | Klick, Tastatur, Eingaben |
+| `ui/progress-language.js` | Fortschritt und Parameterkatalog |
+
+In Rust liegen die Stützenformen unter `supports/shapes/` (`route`, `trunk`, `join`, `fan`, `gusset`), Hilfen der Engine-Anbindung unter `engine/`.
 
 ## Aktions-Module (`frontend/actions/`)
 
@@ -92,7 +110,9 @@ node --test tests/                 # JS (Oberfläche, Profile, Module)
 cd src-tauri && cargo test --lib   # Rust (inkl. zones, G-Code, Stützen)
 ```
 
-`tests/printer-ui.test.mjs` startet `app.js` in einer Sandbox (`vm`); neue Importe in `app.js` müssen dort in die Modulliste (`pure`, `Z`, `R`) eingetragen werden.
+`tests/printer-ui.test.mjs` startet `app.js` in einer Sandbox (`vm`); neue Importe in `app.js` müssen dort in die Modulliste (`pure`, `Z`, `R`) eingetragen werden. Funktionen, die die Tests durch Attrappen ersetzen (z. B. `renderRail`, `readPacket`, `Viewport`), bekommen die Module über `env`, nicht per Import.
+
+`tests/no-undef.test.mjs` (ESLint, auch `npm run lint`) findet unbekannte Namen und falsche Importe, `tests/action-env.test.mjs` jeden `env.`-Zugriff, der in `actionEnv` fehlt.
 
 ## Bauen und Prüfen in der echten App
 
