@@ -5,7 +5,7 @@ import {createProcessCompareActions} from './actions/process-compare.js';
 import {syncVariants, baseOf, ownKeys, createdProcessStep} from './core/process-variants.js';
 import {adaptiveRanges, layerLimits, LEVELS} from './core/adaptive-layers.js';
 import {Viewport, ROLE_COLOURS as PREVIEW_ROLE_COLOURS} from './ui/viewport.js';
-import {readPacket, readMesh} from './core/native.js';
+import {readPacket} from './core/native.js';
 import {readPreview} from './core/preview-data.js';
 import {PLACE,setEngineExtras} from './core/settings-layout.js';
 import {newSpecs} from './core/engine-schema.js';
@@ -15,10 +15,9 @@ import {createSerialPanel} from './ui/serial-panel.js'; // --simpliy-usb-monitor
 import {createFirmwarePanel} from './ui/firmware-panel.js';
 import {createPluginPanel} from './ui/plugin-panel.js';
 import {marked,pick,withGroups} from './core/selection.js';
-import {prusaEntry,bedDifference,applyBed} from './core/bed-match.js';
+import {prusaEntry} from './core/bed-match.js';
 import {createNozzleValues} from './actions/nozzle-values.js';
 import {showMenu,closeMenu,menuContains,menuOpen} from './ui/context-menu.js';
-import {createFileWatch} from './actions/file-watch.js';
 import {setThemePreference,applyTheme,watchSystemTheme,resolvedTheme} from './ui/themes.js';
 import {mountSimpliyTooltips} from './tooltips/integration.js';
 import {baseValues,compileConfig,display} from './core/engine-config.js';
@@ -32,11 +31,10 @@ import {placement} from './core/geometry.js';
 import {parseAreas,parsePlates} from './core/printer-extras.js';
 import {syncNozzle} from './core/printer-setup.js';
 import {SUPPORT_MODES} from './ui/support-panel.js';
-import {supportCount, quickSupports} from './core/support-plate.js';
+import {supportCount} from './core/support-plate.js';
 import {settingProblem} from './core/advice.js';
 let quickCache=null;
 import {createSupportClient} from './core/support-client.js';
-import {PaintMesh} from './core/paint-core.js';
 import {ensurePlates,plateModels,plateProcesses} from './core/plate-plan.js';
 import {createFeatures} from './ui/features.js';
 import {renderMaterials} from './ui/feature-panels.js';
@@ -76,6 +74,7 @@ import {createConfigTransfer} from './actions/config-transfer.js';
 import {createJobPrepare} from './actions/job-prepare.js';
 import {createJobRun} from './actions/job-run.js';
 import {createMainView} from './ui/main-view.js';
+import {createScene} from './ui/scene.js';
 
 const $=(s,root=document)=>root.querySelector(s);
 const id=(p='id')=>`${p}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(10)),x=>x.toString(16).padStart(2,'0')).join('')}`;
@@ -319,7 +318,17 @@ const actionEnv={
   selectedModel:(...a)=>selectedModel(...a),
   showScene:(...a)=>showScene(...a),
   get toolAsked(){return toolAsked},
+  get catalogEntriesSync(){return catalogEntriesSync},
+  get meshLoading(){return meshLoading},
+  get metricUnit(){return metricUnit},
+  get modelsKey(){return modelsKey},set modelsKey(v){modelsKey=v},
+  get pointerDown(){return pointerDown},
+  get quickCache(){return quickCache},set quickCache(v){quickCache=v},
+  scheduleRender:(...a)=>scheduleRender(...a),
+  get viewWarnings(){return viewWarnings},set viewWarnings(v){viewWarnings=v},
+  get zonesOfSelected(){return zonesOfSelected},
 };
+const {adoptBed,bedDecorButtons,bedHint,fileStamps,fileWatch,loadMesh,reloadMesh,showScene,watchOriginals,watchedPaths}=createScene(actionEnv);
 const {metricUnit,render,showMoves,stopPlayback,syncPrinterView,togglePlayback}=createMainView(actionEnv);
 const {exportGcode,exportMeshes,exportProject,loadPreview,openGcodeFile,orderNote,pathPicked,renderExportDialog,runEngine,showPathAtLine,sliceAllPlates,sliceNow}=createJobRun(actionEnv);
 const {addThumbnails,layersOf,plateValues,prepareJob,stampPlate,supportOptimizationRevision,zonesOfSelected}=createJobPrepare(actionEnv);
@@ -843,89 +852,7 @@ function loadBase(){
   return baseLoading;
 }
 
-async function loadMesh(path){
-  if(!path||meshes.has(path)||meshLoading.has(path)||!window.__TAURI__||!state.engine_path)return;
-  meshLoading.add(path);
-  try{
-    const [stamp]=await fileStamps([path]);
-    const data=await invoke('load_mesh',{enginePath:state.engine_path,path});
-    const mesh=readMesh(data,PaintMesh);
-    meshes.set(path,mesh);
-    meshErrors.delete(path);
-    fileWatch.remember(path,stamp);
-  }catch(e){
-    meshErrors.set(path,String(e));
-  }
-  meshLoading.delete(path);
-  scheduleRender();
-}
 
-const fileStamps=async paths=>{const found=await invoke('file_stamps',{paths}).catch(()=>null);return Array.isArray(found)?found:[]};
-const watchedPaths=list=>[...new Set(list.flatMap(m=>m.original_path?[m.path,m.original_path]:[m.path]))];
-/** Beim Start: Stand der Originaldateien reparierter Modelle, auch wenn sie bei geschlossenem Programm geändert wurden. */
-async function watchOriginals(){
-  const derived=state.models.filter(m=>m.original_path);
-  const now=await fileStamps(derived.map(m=>m.original_path));
-  derived.forEach((m,i)=>{m.original_stamp??=now[i]||undefined;fileWatch.baseline(m.original_path,m.original_stamp)});
-}
-/** Die Originaldatei eines reparierten Modells wurde geändert: neu lesen und die Reparatur wiederholen. */
-async function rederive(path,mesh){
-  const list=state.models.filter(m=>m.original_path===path);
-  if(!list.length)return false;
-  const [stamp]=await fileStamps([path]);
-  const next=new Map();
-  for(const model of list){
-    if(model.derived==='holes'){next.set(model,path);continue}
-    // Reparatur und Vereinfachung in derselben Reihenfolge wiederholen.
-    let target=path;
-    const steps=[];
-    if(model.derived!=='simplify')steps.push(['repair_mesh',model.repair_tolerance||0.001]);
-    if(model.simplify_tolerance)steps.push(['simplify_mesh',model.simplify_tolerance]);
-    for(const [command,tolerance] of steps){
-      const answer=await invoke(command,{enginePath:state.engine_path,path:target,tolerance,save:true});
-      if(!answer.changed)continue;
-      await loadMesh(answer.path);if(!meshes.has(answer.path))throw Error(meshErrors.get(answer.path)||'Repariertes Netz fehlt');
-      target=answer.path;
-    }
-    next.set(model,target);
-  }
-  let holes=false;
-  for(const [model,target] of next){
-    holes||=model.derived==='holes';
-    model.path=target;
-    if(target===path)for(const key of ['original_path','original_stamp','derived','repair_tolerance','simplify_tolerance'])delete model[key];
-    else model.original_stamp=stamp;
-    delete model.paint;
-    model.signature=meshes.get(target)?.signature??mesh.signature;
-    model.revision=(model.revision||0)+1;
-  }
-  if(holes)notify('Neu geladen ohne Bohrungsaufmaß. Es kann unter „Netz“ erneut angewendet werden.');
-  return true;
-}
-/** Geänderte Datei neu laden. Bei einem Fehler bleibt das bisherige Netz sichtbar. */
-async function reloadMesh(path){
-  try{
-    const mesh=readMesh(await invoke('load_mesh',{enginePath:state.engine_path,path}),PaintMesh);
-    meshes.set(path,mesh);meshErrors.delete(path);
-    let unpainted=false;
-    for(const model of state.models){
-      if(model.path!==path)continue;
-      // Die Bemalung hängt an den Dreiecken der alten Datei.
-      if(model.paint&&model.signature!==mesh.signature){unpainted||=Object.values(model.paint).some(l=>Object.keys(l).length);delete model.paint}
-      model.signature=mesh.signature;
-      model.revision=(model.revision||0)+1; // Vorschau und Ansicht gelten als veraltet
-    }
-    await rederive(path,mesh);
-    previewMode=false;modelsKey='';update();
-    setJobStatus(`Neu geladen: ${path.split(/[\\/]/).pop()}`);
-    if(unpainted)notify('Die Geometrie hat sich geändert: Die Bemalung dieses Modells wurde entfernt.');
-    return true;
-  }catch(e){
-    notify(`Neu laden fehlgeschlagen, das bisherige Modell bleibt: ${e}`,true);
-    return false;
-  }
-}
-const fileWatch=createFileWatch({stamps:fileStamps,confirm:(text,opts)=>confirmRemove(text,opts),reload:reloadMesh,busy:()=>jobRunning||!!appDialog||!!modal||pointerDown,notify:(...a)=>notify(...a)});
 
 // ---- Mehrfachauswahl, Zwischenablage und Rechtsklickmenü -----------------------------------------------------------
 const modelMarks=new Set(),processMarks=new Set();
@@ -1338,90 +1265,6 @@ globalThis.addEventListener?.('resize',()=>{if(printerView)syncPrinterView()});
 
 
 
-// Druckplattentextur und Bettmodell des Herstellers: nur Anzeige, die Dateien liest Rust aus der installierten Engine.
-const bedVisuals=new Map();
-function showBedDecor(values){
-  const printer=printerOf(mainProcess());
-  const pick=key=>String(values?.[key]??baseFlat?.[key]??'');
-  const request={enginePath:state.engine_path||'',names:[prusaEntry(printer,catalogEntriesSync)?.model,printer?.model,printer?.name,printer?.model&&printer?.manufacturer?`${printer.manufacturer} ${printer.model}`:''].filter(Boolean),customTexture:pick('bed_custom_texture'),customModel:pick('bed_custom_model')};
-  const key=JSON.stringify(request);
-  if(!bedVisuals.has(key)&&window.__TAURI__){
-    bedVisuals.set(key,null);
-    invoke('bed_visual',request).then(data=>{bedVisuals.set(key,data.texture||data.model?data:false);if(bedVisuals.get(key))render()}).catch(e=>{bedVisuals.set(key,false);console.warn('Bettgrafik',e)});
-  }
-  viewport.bedDecor.changed=()=>render();
-  viewport.bedDecor.set(bedVisuals.get(key)||null);
-  viewport.bedDecor.visible(state.ui.show_bed_texture!==false,state.ui.show_bed_model!==false);
-}
-/** Eigener Prusa-Drucker mit anderem Bett als beim Hersteller: Hinweis mit Übernahme, geändert wird nur auf Wunsch. */
-function bedMismatch(){
-  const printer=printerOf(mainProcess());
-  return printer?.settings?bedDifference(prusaEntry(printer,catalogEntriesSync),printer.settings):null;
-}
-async function adoptBed(){
-  const printer=printerOf(mainProcess()),size=bedMismatch();if(!size)return;
-  const now=size.now.filter(v=>v!==null).join(' × ');
-  if(!await confirmRemove(`Drucker „${printer.name}“: Bett von ${now} mm auf die Herstellermaße ${size.x} × ${size.y} × ${size.z} mm (${size.model}) ändern?\nDer bisherige Arbeitsbereich wird vorher gesichert.`,{title:'Druckbett übernehmen',ok:'Übernehmen'}))return;
-  if(window.__TAURI__)await invoke('backup_workspace').catch(()=>{});
-  applyBed(printer,size);modelsKey='';update();
-  setJobStatus(`Druckbett von „${printer.name}“: ${size.x} × ${size.y} × ${size.z} mm`);
-}
-function bedHint(){
-  const size=bedMismatch();
-  return size?`<button class="flat-btn bed-hint" data-action="adopt-bed" title="Das eingestellte Druckbett weicht vom Hersteller ab">Bett ${size.now[0]}×${size.now[1]} – Hersteller ${size.x}×${size.y} übernehmen</button>`:'';
-}
-function bedDecorButtons(){
-  const button=(shown,action,key,title,path)=>shown?`<button class="flat-btn icon-btn ${state.ui[key]!==false?'active':''}" data-action="${action}" title="${title}" aria-label="${title}" aria-pressed="${state.ui[key]!==false}"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="${path}" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>`:'';
-  return button(viewport?.bedDecor.parts.texture,'toggle-bed-texture','show_bed_texture','Druckplattentextur anzeigen','M3 5h18v14H3z M3 10h18 M9 5v14')+button(viewport?.bedDecor.parts.model,'toggle-bed-model','show_bed_model','Druckbettmodell anzeigen','M3 9l9-5 9 5-9 5z M3 9v5l9 5 9-5V9');
-}
-function showScene(values){
-  const host=$('#model-view');
-  if(!host?.prepend||!viewport)return;
-  viewport.mount(host);
-  const bed=effectiveBed(baseFlat,values,catalogByKey);
-  viewport.setBed(bed);
-  showBedDecor(values);
-  const onPlate=plateModels(state);
-  const zoneBoxes=zonesOfSelected(onPlate);
-  const chosen=markedModels();
-  const colours=state.ui.process_colors?modelColours(onPlate,visibleProcesses(state.processes),activeProcess()?.id):null;
-  const key=JSON.stringify([bed,state.ui.active_plate,state.ui.selected_model_id,chosen,onPlate,onPlate.map(m=>meshes.has(m.path)),zoneBoxes,colours]);
-  if(key!==modelsKey){
-    modelsKey=key;
-    viewWarnings=viewport.setModels(onPlate,meshes,state.ui.selected_model_id,zoneBoxes,chosen,colours);
-  }
-  const analysed=state.ui.dock_open&&!previewMode&&state.ui.tool==='supports'?selectedModel():null;
-  const shape=analysed?supports.settings(analysed):null;
-  if(!previewMode){
-    supports.refresh({models:onPlate,plate:state.ui.active_plate,bed,marks:shape?.detectMinima?analysed.id:null});
-    viewport.setSupports(supports.views());
-    // Bis die genaue Planung fertig ist: sofort die Stützen aus den gespeicherten Positionen zeigen.
-    if(supports.pending()){
-      const qkey=onPlate.map(m=>m.straightSupports);
-      if(!quickCache||quickCache.key.length!==qkey.length||quickCache.key.some((v,i)=>v!==qkey[i]))quickCache={key:qkey,list:quickSupports({models:onPlate,meshes,bed})};
-      viewport.setQuickSupports(quickCache.list);
-    }else viewport.setQuickSupports(null);
-  }
-  if(previewMode)viewport.setQuickSupports(null);
-  viewport.setAnalysis?.(analysed?.id,shape,analysed&&supports.views().get(analysed.id)?.minima);
-  viewport.setDetail(state.ui.detail_shadows!==false);
-  viewport.setTriangles(!!state.ui.show_triangles||(state.ui.dock_open&&state.ui.tool==='paint'&&!previewMode));
-  viewport.setTool({...toolOptions,name:state.ui.dock_open&&!previewMode?state.ui.tool:'select',mode:supportMode,moving:!!supportMoving,modelId:state.ui.selected_model_id});
-  const info=viewport.setToolpath(previewMode?preview:null,{...previewView});
-  sectionState.position=clampSectionPosition(sectionState.position,bed,sectionState.orientation);
-  viewport.setSection(sectionState);
-  const note=$('#stage-note');
-  if(info){
-    note.textContent=`${info.shown} Werkzeugwege${info.total>info.shown?' (gekürzt, einzelne Schicht wählen)':''}`;
-    const range=$('#preview-range');
-    if(range)range.textContent=info.min===null?'Keine Werte':`${info.min.toFixed(2)} - ${info.max.toFixed(2)} ${metricUnit()}`;
-    const ticks=$('#preview-scale-ticks');if(ticks)ticks.innerHTML=info.min===null?'':Array.from({length:6},(_,i)=>`<span>${(info.max-(info.max-info.min)*i/5).toFixed(2)}</span>`).join('');
-
-  }else{
-    note.textContent=viewWarnings.join(' · ');
-  }
-  note.classList.toggle('bad',!info&&viewWarnings.length>0);
-}
 
 
 // Wirksame Offsets des Prozesses je Parameter (Summe aller aktiven Regeln).
