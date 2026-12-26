@@ -30,7 +30,6 @@ import {settingProblem} from './core/advice.js';
 let quickCache=null;
 import {ensurePlates,plateModels,plateProcesses} from './core/plate-plan.js';
 import {createFeatures} from './ui/features.js';
-import {renderMaterials} from './ui/feature-panels.js';
 import * as P from './core/profiles.js';
 import {createColorActions} from './actions/colors.js';
 import {createOffsetActions} from './actions/offsets.js';
@@ -56,13 +55,11 @@ import {createPrinterScriptsActions} from './actions/printer-scripts.js';
 import {SCRIPT_KEY_LIST} from './core/printer-scripts.js';
 import * as ML from './core/material-list.js';
 import {shell} from './ui/dialog-shell.js';
-import {renderHelp, renderEngine, fmtMB} from './ui/help-dialog.js';
-import {renderPrusaPresetsDialog} from './ui/prusa-presets-dialog.js';
 import {createFieldChangeActions} from './actions/field-changes.js';
 import {createEngineUpdateActions} from './actions/engine-update.js';
 import * as Z from './core/zone-plan.js';
 const {zoneOf,zoneActive}=Z;
-import {renderPrinterManager,renderMaterialLibrary,renderAssign} from './ui/profile-ui.js';
+import {renderAssign} from './ui/profile-ui.js';
 import {createConfigTransfer} from './actions/config-transfer.js';
 import {createJobPrepare} from './actions/job-prepare.js';
 import {createJobRun} from './actions/job-run.js';
@@ -73,6 +70,7 @@ import {createSelectionMenus} from './actions/selection-menus.js';
 import {createSettingValues} from './actions/setting-values.js';
 import {createEngineBase} from './actions/engine-base.js';
 import {createProcessValues} from './actions/process-values.js';
+import {createAppDialogs} from './ui/app-dialogs.js';
 
 const $=(s,root=document)=>root.querySelector(s);
 const id=(p='id')=>`${p}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(10)),x=>x.toString(16).padStart(2,'0')).join('')}`;
@@ -351,7 +349,24 @@ const actionEnv={
   get offsets(){return offsets},
   get toolListsActions(){return toolListsActions},
   get writeSetting(){return writeSetting},
+  set appDialog(v){appDialog=v},
+  get busy(){return busy},set busy(v){busy=v},
+  get cr3d(){return cr3d},
+  currentProfile:(...a)=>currentProfile(...a),
+  get dialogSnapshot(){return dialogSnapshot},set dialogSnapshot(v){dialogSnapshot=v},
+  get engineList(){return engineList},set engineList(v){engineList=v},
+  get expertRules(){return expertRules},
+  get materialFilter(){return materialFilter},
+  get materialMaker(){return materialMaker},
+  get modalReturn(){return modalReturn},set modalReturn(v){modalReturn=v},
+  get printerFilter(){return printerFilter},
+  get printerMaterialFilter(){return printerMaterialFilter},
+  get printerMaterialSort(){return printerMaterialSort},
+  get profileEditorActions(){return profileEditorActions},
+  syncEngineSchema:(...a)=>syncEngineSchema(...a),
+  get updateInfo(){return updateInfo},set updateInfo(v){updateInfo=v},
 };
+const {applyBranding,askName,cancelAppDialog,closeModal,closeProcess,confirmRemove,focusAppDialog,helpAction,okAppDialog,openAppDialog,openModal,openProcess,renderAppDialog,renderEngineDialog,renderFilamentDialog,renderHelpDialog,renderPrinterDialog,renderProfileDialog,renderPrusaPresets}=createAppDialogs(actionEnv);
 const {changeToolCount,draftPresets,editFans,editTemps,nozzleSizeOf,processContext,ruleDefault,settingsSummary}=createProcessValues(actionEnv);
 const {autoPickPrusa,baseName,catalogDefaults,enginePreset,ensureEngine,fillTool,loadBase,onlyTool,presetReady,reconcileNozzles,syncPrusaPrinter}=createEngineBase(actionEnv);
 const {applyAuto,autoList,catName,commitPending,newAutoOption,parseValue,resolve,resolveLegacy,storeActiveAutos,storeAuto,switchAutoOption,vtext,writeSetting}=createSettingValues(actionEnv);
@@ -459,43 +474,6 @@ function mainProcess(plate=state.ui.active_plate){return plateProcesses(plateMod
 const QUALITY_KEYS=['layer_height','first_layer_height','perimeters','top_solid_layers','bottom_solid_layers','fill_density','fill_pattern','perimeter_speed','external_perimeter_speed','infill_speed','solid_infill_speed','top_solid_infill_speed','travel_speed','first_layer_speed','small_perimeter_speed','gap_fill_speed','bridge_speed'];
 // ---- Eigene Dialoge statt der Browser-Fenster (confirm/prompt) -------------------------------------------------
 let appDialog=null;
-function openAppDialog(spec){
-  return new Promise(resolve=>{
-    if(appDialog)appDialog.resolve(appDialog.kind==='prompt'?'':false);
-    appDialog={...spec,resolve};
-    render();
-  });
-}
-function closeAppDialog(result){
-  const d=appDialog;if(!d)return;
-  appDialog=null;render();d.resolve(result);
-}
-function okAppDialog(){if(appDialog)closeAppDialog(appDialog.kind==='prompt'?(appDialog.value||''):true)}
-function cancelAppDialog(){if(appDialog)closeAppDialog(appDialog.kind==='prompt'?'':false)}
-function renderAppDialog(){
-  const d=appDialog;
-  return `<div class="overlay app-dialog-layer"><section class="dialog app-dialog" role="alertdialog" aria-modal="true" aria-label="${esc(d.title)}">
-    <div class="dialog-head"><div><h2>${esc(d.title)}</h2></div></div>
-    <div class="dialog-body app-dialog-body">${d.message?`<div class="dlg-text">${esc(d.message)}</div>`:''}${d.kind==='prompt'?`<input id="dlg-input" class="dlg-input" type="text" value="${esc(d.value||'')}" autocomplete="off" spellcheck="false">`:''}</div>
-    <div class="dialog-foot"><span class="grow"></span><button data-action="dlg-cancel">${esc(d.cancel||'Abbrechen')}</button><button class="primary" data-action="dlg-ok">${esc(d.ok||'OK')}</button></div>
-  </section></div>`;
-}
-function focusAppDialog(){
-  if(!appDialog||appDialog.focused)return;
-  const el=document.getElementById('dlg-input')||app.querySelector?.('[data-action=dlg-ok]');
-  if(!el)return;
-  appDialog.focused=true;el.focus?.({preventScroll:true});el.select?.();
-}
-/** Ja/Nein-Frage. `opts`: title, ok, cancel (Beschriftung der Knoepfe). */
-function confirmRemove(message,opts={}){
-  if(window.__nativeDialogs)return window.confirm(message);
-  return openAppDialog({kind:'confirm',title:opts.title||'Bitte bestätigen',message,ok:opts.ok,cancel:opts.cancel});
-}
-/** Name abfragen; leer = abgebrochen. */
-function askName(question,proposal){
-  if(window.__nativeDialogs){const answer=window.prompt(question,proposal||'');return Promise.resolve(answer?answer.trim():'')}
-  return openAppDialog({kind:'prompt',title:question,message:'',value:proposal||''}).then(v=>String(v||'').trim());
-}
 
 // A single parameter editor: every field is edited in the normal settings tab.
 // Auto-Configure options are sparse patches, not independent parameter copies.
@@ -688,119 +666,11 @@ function renderModal(){
   }
 }
 
-function openModal(name){
-  if(modal==='process'&&name!=='process')modalReturn='process';
-  modal=name;
-}
-function closeModal(){
-  modal=modalReturn;
-  modalReturn='';
-  render();
-}
 
-function processAssignments(){return Object.fromEntries(state.models.map(m=>[m.id,m.process??null]))}
-function openProcess(){
-  if(modal!=='process'&&modalReturn!=='process'){
-    dialogSnapshot=JSON.stringify({profiles:state.profiles,processes:state.processes,active_profile_id:state.active_profile_id,active_process_id:state.active_process_id,model_assignments:processAssignments()});
-    settingEditTarget='smart';
-    settingSearch='';
-    highlightKey='';
-  }
-  modal='process';
-  modalReturn='';
-  render();
-}
 
-async function closeProcess(keep){
-  if(!keep&&dialogSnapshot){
-    const before=JSON.parse(dialogSnapshot);
-    const now={profiles:state.profiles,processes:state.processes,active_profile_id:state.active_profile_id,active_process_id:state.active_process_id,model_assignments:processAssignments()};
-    if(JSON.stringify(now)!==dialogSnapshot){
-      if(!await confirmRemove('Alle Änderungen an den Prozesseinstellungen seit dem Öffnen gehen verloren, auch eingelesene Konfigurationen, die noch nicht mit „Prozess speichern“ gesichert wurden.',{title:'Änderungen verwerfen?',ok:'Verwerfen',cancel:'Weiter bearbeiten'}))return;
-      const assignments=before.model_assignments;delete before.model_assignments;Object.assign(state,before);for(const model of state.models){if(assignments[model.id]==null)delete model.process;else model.process=assignments[model.id]}
-    }
-  }
-  dialogSnapshot=null;
-  settingEditTarget='smart';
-  modal=modalReturn='';
-  update();
-  if(keep)await reconcileNozzles();
-}
 
-function renderPrusaPresets(){return renderPrusaPresetsDialog({state,prusaPrinters,prusaProfiles,materialsHtml:(sel,print)=>renderMaterials({tools:toolCount(),preset:sel,filaments:print?.filament_profiles||[],bundle:layersOf(state.ui.active_plate)[0].bundle,assigned:state.tool_materials,library:state.filaments})})}
-function renderProfileDialog(){const bundle=currentProfile(),p=bundle.profile,cats=orderedCats(bundle),cat=cats.find(c=>c.id===profileEditorActions.view.editCat)||cats[0];profileEditorActions.view.editCat=cat?.id||'';const opt=cat?.options.find(o=>o.id===profileEditorActions.view.editOpt)||cat?.options[0];profileEditorActions.view.editOpt=opt?.id||'';
- const header=`<div class="row wrap"><div class="grow" style="min-width:250px"><label>Aktives Simpliy-Profil</label><select data-field="active-profile">${state.profiles.map(p=>`<option value="${esc(p.manifest.profile_id)}" ${p.manifest.profile_id===bundle.manifest.profile_id?'selected':''}>${esc(p.profile.name)}</option>`).join('')}</select></div><button data-action="open-prusa-presets">Prusa Standardprofile</button><button data-action="select-mk3s-builtin">MK3S-Teilprofil</button><button data-action="new-profile">+ Neues Profil</button><button data-action="clone-profile">Duplizieren</button><button data-action="remove-profile" class="danger">Löschen</button><button data-action="import-profile">Prusa-/Simpliy-Profil importieren</button><button class="primary" data-action="export-profile">.simpliyprofile speichern</button></div><div class="row" style="margin:10px 0 14px"><div class="grow"><label>Profilname</label><input data-field="profile-name" value="${esc(p.name)}"></div><span class="pill">Engine-Ziel: ${esc(bundle.manifest.engine_target||'3.0.x')}</span></div>
- <div class="tab-row">${[['auto','Auto-Configure'],['basis','Basisparameter'],['effektiv','Effektive Werte'],['vergleich','Profilvergleich']].map(([id,label])=>`<button class="${profileEditorActions.view.profilePanel===id?'active':''}" data-action="profile-panel" data-panel="${id}">${label}</button>`).join('')}</div>`;
- let body='';if(profileEditorActions.view.profilePanel==='auto')body=renderAutoEditor(cats,cat,opt);if(profileEditorActions.view.profilePanel==='basis')body=renderBaseEditor(p);if(profileEditorActions.view.profilePanel==='effektiv')body=renderEffective();if(profileEditorActions.view.profilePanel==='vergleich')body=renderComparison();
- return shell('Profile und Auto-Konfiguration',`Beliebig viele Kategorien, Optionen und Mehrfachzuweisungen · eigenes Simpliy-Format`,`${header}<div style="margin-top:13px">${body}</div>`,`<button data-action="open-process">Prozessdialog</button>`)}
-function renderAutoEditor(cats,cat,opt){const assigns=opt?.assignments||{};const shownCatalog=catalog;return `<div class="editor-grid">
- <div class="editor-col"><h3>Kategorien (${cats.length})</h3><div class="muted tiny">Von oben nach unten steigt die Priorität.</div><div class="edit-list">${cats.map(c=>`<button class="edit-entry ${c.id===profileEditorActions.view.editCat?'active':''}" data-action="choose-cat" data-id="${esc(c.id)}"><b>${esc(c.name)}</b><div class="meta">${c.options.length} Optionen</div></button>`).join('')}</div><div class="editor-tools"><button data-action="add-category">+ Hinzufügen</button><button data-action="duplicate-category">Kopieren</button><button data-action="delete-category" class="danger">Löschen</button><button data-action="move-category" data-dir="-1">↑</button><button data-action="move-category" data-dir="1">↓</button></div>${cat?`<div class="form-field"><label>Kategorie umbenennen</label><input data-field="category-name" value="${esc(cat.name)}"></div>`:''}</div>
- <div class="editor-col"><h3>Optionen (${cat?.options.length||0})</h3><div class="edit-list">${(cat?.options||[]).map(o=>`<button class="edit-entry ${o.id===profileEditorActions.view.editOpt?'active':''}" data-action="choose-opt" data-id="${esc(o.id)}">${esc(o.name)}<div class="meta">${Object.keys(o.assignments||{}).length} Parameter</div></button>`).join('')}</div><div class="editor-tools"><button data-action="add-option" ${!cat?'disabled':''}>+ Option</button><button data-action="duplicate-option" ${!opt?'disabled':''}>Kopieren</button><button data-action="delete-option" class="danger" ${!opt?'disabled':''}>Löschen</button><button data-action="move-option" data-dir="-1" ${!opt?'disabled':''}>↑</button><button data-action="move-option" data-dir="1" ${!opt?'disabled':''}>↓</button></div>${opt?`<div class="form-field"><label>Optionsname</label><input data-field="option-name" value="${esc(opt.name)}"></div><button class="small" data-action="select-default-option">Als Standard auswählen</button>`:''}</div>
- <div class="editor-col"><h3>${esc(cat?.name||'Kategorie auswählen')} ${opt?`→ ${esc(opt.name)}`:''}</h3><div class="hint" style="margin-bottom:13px">Auto-Configure ist eine Sammlung von Parameter-Abweichungen. <b>Alle Werte bearbeitest du auch direkt in den normalen Prozess-Registern</b>: oben „Änderungen speichern in“ auf diese Kategorie stellen. Bereits zugewiesene Werte können hier zusätzlich geprüft oder entfernt werden.</div>${opt?`<button class="primary" data-action="edit-option-in-tabs" style="margin-bottom:12px">Diese Option in den Einstellungs-Registern bearbeiten</button>`:''}
- ${opt?`<table class="assign-table"><thead><tr><th>Parameter</th><th>Wert</th><th></th></tr></thead><tbody>${Object.entries(assigns).map(([key,value])=>`<tr><td title="${esc(key)}">${esc(catalogByKey.get(key)?.label||key)}<div class="muted tiny">${esc(key)}</div></td><td><input data-assignment-key="${esc(key)}" value="${esc(vtext(value))}"></td><td><button class="danger" data-action="delete-assignment" data-key="${esc(key)}">×</button></td></tr>`).join('')}</tbody></table><div class="divider"></div><label>Parameter hinzufügen</label><div class="row"><input id="new-param-key" list="keys-list" placeholder="Schlüssel: z. B. layer_height"><datalist id="keys-list">${shownCatalog.map(c=>`<option value="${esc(c.key)}">${esc(c.label)}</option>`).join('')}</datalist><input id="new-param-value" placeholder="Wert" style="max-width:100px"><button class="primary" data-action="add-assignment">+</button></div>`:`<div class="hint">Bitte eine Kategorie und eine Option anlegen oder auswählen.</div>`}
- <div class="divider"></div><div class="helper">Eigene Schlüssel unter <code>simpliy.*</code> werden nicht an die Engine übergeben. Alle anderen Werte prüft Simpliy vor dem Slicen.</div></div>
- </div>`}
-function renderBaseEditor(profile){const base=profile.base_parameters;return `<div class="row space"><div><h3 class="section-title">Basiswerte (${Object.keys(base).length})</h3><p class="muted tiny">Importierte Prusa-Werte bleiben als Rohwerte erhalten. Hier lassen sie sich ändern.</p></div><button data-action="show-effective">Wirksame Werte prüfen</button></div><div style="max-height:430px;overflow:auto">${Object.entries(base).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>`<div class="base-row"><div class="truncate" title="${esc(k)}">${esc(catalogByKey.get(k)?.label||k)}<div class="muted tiny">${esc(k)}</div></div><input data-base-key="${esc(k)}" value="${esc(vtext(v))}"><button class="small danger" data-action="delete-base" data-key="${esc(k)}">×</button></div>`).join('')}</div><div class="divider"></div><label>Basisparameter hinzufügen</label><div class="row"><input id="new-base-key" list="base-keys" placeholder="Prusa-Schlüssel"><datalist id="base-keys">${catalog.map(c=>`<option value="${esc(c.key)}">${esc(c.label)}</option>`).join('')}</datalist><input id="new-base-value" placeholder="Wert"><button data-action="add-base" class="primary">Hinzufügen</button></div>`}
-function renderEffective(){const eff=resolve();const rows=Object.entries(eff.values).sort(([a],[b])=>a.localeCompare(b));return `<h3 class="section-title">Wirksame Werte für ${esc(activeProcess().name)} (${rows.length})</h3><p class="muted small-text">Bei mehrfacher Zuweisung gewinnt die letzte Kategorie, danach der manuelle Prozess-Override.</p><div style="max-height:470px;overflow:auto"><table class="effective-table"><thead><tr><th>Prusa-Schlüssel</th><th>Wert</th><th>Quelle / Konflikte</th></tr></thead><tbody>${rows.map(([k,v])=>`<tr><td>${esc(k)}</td><td>${esc(vtext(v))}</td><td>${esc(eff.sources[k]||'')} ${eff.history[k].length>1?`<span class="warn-inline">(${eff.history[k].length} Zuweisungen)</span>`:''}<div class="muted tiny">${eff.history[k].length>1?esc(eff.history[k].map(x=>`${x.origin}: ${vtext(x.value)}`).join(' · ')):''}</div></td></tr>`).join('')}</tbody></table></div>`}
-function renderComparison(){const current=currentProfile(),other=state.profiles.find(p=>p.manifest.profile_id!==current.manifest.profile_id);if(!other)return `<div class="hint">Lege ein weiteres Profil an, um Unterschiede zu vergleichen.</div>`;const a=current.profile.base_parameters,b=other.profile.base_parameters,keys=[...new Set([...Object.keys(a),...Object.keys(b)])].sort();return `<h3 class="section-title">Basisparameter-Vergleich: ${esc(current.profile.name)} ↔ ${esc(other.profile.name)}</h3><div style="max-height:450px;overflow:auto"><table class="effective-table"><thead><tr><th>Parameter</th><th>Aktiv</th><th>Vergleichsprofil</th></tr></thead><tbody>${keys.filter(k=>vtext(a[k])!==vtext(b[k])).map(k=>`<tr><td>${esc(k)}</td><td>${esc(vtext(a[k]??'–'))}</td><td>${esc(vtext(b[k]??'–'))}</td></tr>`).join('')}</tbody></table></div>`}
-function renderPrinterDialog(){
- const p=state.printers.find(x=>x.id===(libraryActions.view.printerEdit||state.active_printer_id))||state.printers[0];libraryActions.view.printerEdit=p?.id||'';
- if(p&&!p.settings)return shell('Drucker verwalten','Wird vorbereitet','<p>Die Druckerwerte werden angelegt, sobald die Engine bereit ist.</p>');
- const e=p?.engine||{};
- return shell('Drucker verwalten','Eigene Drucker mit allen Druckereinstellungen, Qualitäten und Materialfreigaben',
-  renderPrinterManager({printers:state.printers,printer:p,materials:[...state.filaments.filter(m=>!(p?.material_profiles||[]).some(x=>x.id===m.id)),...(p?.material_profiles||[])],byKey:catalogByKey,filter:printerFilter,matFilter:printerMaterialFilter,matSort:printerMaterialSort,tools:P.toolsOf(e)}),
-  `<button data-action="set-default-printer">Als aktiven Drucker verwenden</button><button data-action="save-printers">Speichern</button>`);
-}
-function renderFilamentDialog(){
- const db=[...cr3d.model.materials,...cr3d.model.prusa].map(m=>({...m,manufacturer:m.manufacturer||ML.manufacturerFromName(m.name)}));
- const own=state.filaments.filter(m=>m.source_kind!=='manufacturer'&&!(!m.source_kind&&/^(cr3d-|prusa-)/.test(m.id)&&db.some(d=>d.name.toLowerCase()===m.name.toLowerCase())));
- const f=own.find(x=>x.id===(libraryActions.view.filamentEdit||state.active_filament_id))||own[0];libraryActions.view.filamentEdit=f?.id||'';
- return shell('Materialbibliothek','Zentrale Materialien mit allen Filamentparametern, für jeden Drucker und Prozess',
-  renderMaterialLibrary({materials:own,database:db,material:f?.settings?f:null,byKey:catalogByKey,filter:materialFilter,maker:materialMaker}));
-}
-function renderEngineDialog(){return renderEngine({state})}
 // ---- Hilfe: Ueber Simpliy, Lizenzen, Aktualisierungen, Slicing-Engine, Programmsymbol ----
 let legal=null,updateInfo=null,engineList=null,helpTab='usage',busy='';
-function renderHelpDialog(){return renderHelp({state,legal,updateInfo,engineList,helpTab,busy,expertHtml:helpTab==='expert'?expertRules.render():''})}
-function applyBranding(){
-  document.documentElement.style.setProperty('--brand-icon',`url("${state.ui.app_icon?`data:image/png;base64,${state.ui.app_icon}`:'assets/icon-64.png'}")`);
-  if(window.__TAURI__&&state.ui.app_icon)invoke('set_app_icon',{pngBase64:state.ui.app_icon}).catch(e=>notify(String(e),true));
-}
-async function pollDownload(){
-  while(busy){
-    const [done,total]=await invoke('download_progress').catch(()=>[0,0]);
-    const el=document.getElementById('download-state');
-    if(el)el.textContent=total?`Download: ${fmtMB(done)} von ${fmtMB(total)} (${Math.round(100*done/total)} %)`:`Download: ${fmtMB(done)}`;
-    await new Promise(r=>setTimeout(r,400));
-  }
-}
-async function helpAction(action,el){
-  switch(action){
-    case'help-tab':helpTab=el.dataset.tab;render();if(helpTab==='licenses'&&!legal)legal=await invoke('legal_texts');render();return true;
-    case'legal-tab':state.ui.legal_tab=el.dataset.tab;render();return true;
-    case'check-update':busy='check';render();try{updateInfo=await invoke('check_app_update',{repo:state.ui.update_repo||'',channel:state.ui.update_channel||'alpha'})}catch(e){updateInfo={error:String(e)}}busy='';render();return true;
-    case'download-update':{const a=updateInfo?.asset;if(!a)return true;busy='app';render();pollDownload();
-      try{const path=await invoke('download_app_update',{url:a.url,name:a.name});notify(`Update gespeichert: ${path}`)}catch(e){notify(String(e),true)}busy='';render();return true}
-    case'list-engines':busy='list';render();try{engineList=await invoke('engine_releases')}catch(e){engineList={error:String(e)}}busy='';render();return true;
-    case'install-engine':{
-      const v=el.dataset.version,tested=el.dataset.tested==='1';
-      if(!tested&&!await confirmRemove(`PrusaSlicer ${v} ist mit Simpliy NICHT geprüft.\n\nEs können Probleme auftreten: abweichende Einstellungen, Fehler beim Slicen, falscher G-Code oder Abstürze. Bitte jeden G-Code vor dem Druck in der Vorschau prüfen.\n\nTrotzdem installieren und verwenden?`))return true;
-      busy='engine';render();pollDownload();
-      try{const path=await invoke('install_engine',{version:v,url:el.dataset.url,confirmed:!tested});state.engine_path=path;baseKey='';prusaPrinters=[];prusaProfiles=[];syncEngineSchema();update();notify(`PrusaSlicer ${v} installiert und aktiv.`);engineList=await invoke('engine_releases').catch(()=>engineList)}
-      catch(e){notify(String(e),true)}busy='';render();return true}
-    case'remove-engine':{
-      const v=el.dataset.version;
-      if(!await confirmRemove(`PrusaSlicer ${v} aus Simpliys Engine-Ordner löschen?\n\nDie Version lässt sich später wieder installieren.`))return true;
-      busy='list';render();
-      try{await invoke('remove_engine',{version:v,active:state.engine_path||''});notify(`PrusaSlicer ${v} gelöscht.`);engineList=await invoke('engine_releases').catch(()=>engineList)}
-      catch(e){notify(String(e),true)}busy='';render();return true}
-    case'use-engine':state.engine_path=el.dataset.path;baseKey='';prusaPrinters=[];prusaProfiles=[];syncEngineSchema();update();notify('Slicing-Engine gewechselt.');return true;
-    case'choose-app-icon':pickFile('.png,.ico',async f=>{if(f.size>1048576)return notify('Symbol größer als 1 MB.',true);state.ui.app_icon=await fileBase64(f);applyBranding();update()});return true;
-    case'choose-app-logo':pickFile('.png,.jpg,.jpeg,.webp',async f=>{if(f.size>2097152)return notify('Logo größer als 2 MB.',true);state.ui.app_logo=`data:${f.type||'image/png'};base64,${await fileBase64(f)}`;update()});return true;
-    case'reset-branding':delete state.ui.app_icon;delete state.ui.app_logo;applyBranding();if(window.__TAURI__)invoke('set_app_icon',{pngBase64:''}).catch(()=>{});update();return true;
-  }
-  return false;
-}
 function category(){return currentProfile().profile.categories.find(c=>c.id===profileEditorActions.view.editCat)}
 function option(){return category()?.options.find(o=>o.id===profileEditorActions.view.editOpt)}
 function makeProfile(){return {manifest:{format:'SimpliyProfile',schema_version:1,profile_id:id('profile'),engine_family:'PrusaSlicer',engine_target:'3.0.x',source:{kind:'created-in-simpliy'}},profile:{name:'Neues Profil',base_parameters:{},category_order:[],categories:[],processes:[]}}}
