@@ -5,9 +5,7 @@ import {syncVariants} from './core/process-variants.js';
 import {Viewport, ROLE_COLOURS as PREVIEW_ROLE_COLOURS} from './ui/viewport.js';
 import {readPacket} from './core/native.js';
 import {readPreview} from './core/preview-data.js';
-import {PLACE,setEngineExtras} from './core/settings-layout.js';
-import {newSpecs} from './core/engine-schema.js';
-import {applyEngineTexts} from './core/option-labels.js';
+import {PLACE} from './core/settings-layout.js';
 import {getLanguage,setLanguagePreference,watchTranslations} from './ui/i18n.js';
 import {createSerialPanel} from './ui/serial-panel.js'; // --simpliy-usb-monitor-alpha2
 import {createFirmwarePanel} from './ui/firmware-panel.js';
@@ -67,6 +65,7 @@ import {createAppDialogs} from './ui/app-dialogs.js';
 import {createModelImport} from './actions/model-import.js';
 import {createWorkbenchInput} from './ui/workbench-input.js';
 import {createEvents} from './ui/events.js';
+import {createProgressLanguage} from './ui/progress-language.js';
 
 const $=(s,root=document)=>root.querySelector(s);
 const id=(p='id')=>`${p}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(10)),x=>x.toString(16).padStart(2,'0')).join('')}`;
@@ -415,7 +414,14 @@ const actionEnv={
   get wizard(){return wizard},
   get workbenchAction(){return workbenchAction},
   get workbenchChange(){return workbenchChange},
+  set catalog(v){catalog=v},
+  set catalogByKey(v){catalogByKey=v},
+  get engineSchema(){return engineSchema},set engineSchema(v){engineSchema=v},
+  get progress(){return progress},
+  get rawLanguageCatalog(){return rawLanguageCatalog},
+  get schemaPath(){return schemaPath},set schemaPath(v){schemaPath=v},
 };
+const {beginProgress,endProgress,progressHtml,refreshLanguageCatalog,setProgress,syncEngineSchema}=createProgressLanguage(actionEnv);
 const {bindEvents,handleAction,renamePlate}=createEvents(actionEnv);
 const {bindViewport,workbenchAction,workbenchChange}=createWorkbenchInput(actionEnv);
 const {absorbOverrides,addCategory,category,download,droppedModels,duplicateProfile,exportCurrent,fileBase64,importFile,importModels,isDraft,makeProfile,needsReview,option,pickFile,selectDefaultOption}=createModelImport(actionEnv);
@@ -489,23 +495,6 @@ const supportTabs={place:'surfaces',shape:'body',fold:'closed',view:'auto'};
 let jobPolling=false,cancelAll=false;
 // Gesamtfortschritt: Engine 0-84, Pruefung 84-90, Vorschau 90-100. Bei mehreren Platten anteilig.
 const progress={value:0,shown:false,from:0,span:100};
-function progressHtml(){
-  return `<div class="job-progress" id="job-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(progress.value)}" ${progress.shown?'':'hidden'}><i style="width:${progress.value}%"></i><b>${Math.round(progress.value)} %</b></div>`;
-}
-function beginProgress(index=0,count=1){
-  if(!index)progress.value=0;
-  Object.assign(progress,{shown:true,from:100*index/count,span:100/count});
-  setProgress(0);
-}
-function setProgress(percent){
-  progress.value=Math.max(progress.value,progress.from+progress.span*Math.max(0,Math.min(100,percent))/100);
-  const bar=$('#job-progress');if(!bar||!bar.querySelector)return;
-  bar.hidden=!progress.shown;
-  bar.setAttribute('aria-valuenow',String(Math.round(progress.value)));
-  bar.querySelector('i').style.width=`${progress.value}%`;
-  bar.querySelector('b').textContent=`${Math.round(progress.value)} %`;
-}
-function endProgress(){progress.shown=false;const bar=$('#job-progress');if(bar)bar.hidden=true}
 // Zeichnen
 let renderQueued=false,pointerDown=false,searchTimer=null;
 
@@ -767,34 +756,6 @@ if(window.__TAURI__?.event?.listen)window.__TAURI__.event.listen('tauri://drag-d
 bindEvents();
 // Anwendungsweite Sprache; bewusst NICHT im Arbeitsbereich oder Projekt gespeichert.
 let rawLanguageCatalog=null,schemaPath=null,engineSchema=null;
-async function refreshLanguageCatalog() {
-  if (!rawLanguageCatalog) return;
-  const lang=getLanguage();
-  const texts=window.__TAURI__&&state.engine_path
-    ? await invoke('engine_texts',{enginePath:state.engine_path,language:lang}).catch(()=>({})) : {};
-  const original=rawLanguageCatalog.map(c=>({...c,options:(c.options||[]).map(o=>({...o}))}));
-  catalog=applyEngineTexts(original,texts,lang)
-    .map(c=>({...c,label:lang==='de'?(PLACE.get(c.key)?.label||c.label):c.label}));
-  for(const spec of [...P.AUTO_WIDTH_SPECS,...P.COASTING_SPECS])if(!catalog.some(c=>c.key===spec.key))catalog.push({...spec,tab:'Extruder',group:'',options:[]});
-  applyEngineSchema();
-}
-function applyEngineSchema(){
-  catalog=catalog.filter(c=>!c.fromSchema);
-  const extra=newSpecs(engineSchema,catalog).map(c=>({...c,fromSchema:true}));
-  catalog.push(...extra);setEngineExtras(extra);
-  catalogByKey=new Map(catalog.map(c=>[c.key,c]));
-}
-/** Schema der aktiven Engine laden, sobald sich die Engine ändert. */
-function syncEngineSchema(){
-  if(!window.__TAURI__||!rawLanguageCatalog)return;
-  const path=state.engine_path||'';
-  if(path===schemaPath)return;
-  schemaPath=path;
-  (path?invoke('engine_schema',{enginePath:path}):Promise.resolve(null)).catch(error=>{console.error('Engine-Schema:',error);return null}).then(schema=>{
-    if(path!==schemaPath)return;
-    engineSchema=schema;applyEngineSchema();render();
-  });
-}
 document.addEventListener('change',async event=>{
   if (event.target?.id!=='simpliy-language') return;
   event.stopImmediatePropagation(); // Sonstige Prozess-Events duerfen die Sprachwahl nicht als Druckwert speichern.
