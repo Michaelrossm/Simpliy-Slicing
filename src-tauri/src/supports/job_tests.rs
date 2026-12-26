@@ -47,27 +47,28 @@ fn expand(plate: Vec<Value>) -> (project::Job, job::Prepared) {
 }
 
 #[test]
-fn pruning_one_fan_contact_keeps_the_shared_stem_and_remaining_arm() {
+fn pruning_one_fan_contact_keeps_the_shared_stem_and_remaining_arms() {
     let mesh = table();
     let bed = super::Bed { min_x: 0., max_x: 220., min_y: 0., max_y: 220. };
     let make = |supports| {
         let input = serde_json::from_value(model("local-fan-delete", 100., supports, json!({}))).unwrap();
         Item::new(input, mesh.clone(), bed).unwrap()
     };
-    let a = support(106., "bed", "fan");
-    let b = support(108., "bed", "fan");
-    let before = super::plan::plate(&[make(vec![a.clone(), b.clone()])]).unwrap();
+    let [a, b, c] = [106., 108., 110.].map(|x| support(x, "bed", "fan"));
+    let before = super::plan::plate(&[make(vec![a, b.clone(), c.clone()])]).unwrap();
     assert_eq!(before[0].groups.len(), 1);
-    assert_eq!(before[0].groups[0].contacts.len(), 2);
-    assert!(before[0].segment_contacts.iter().any(|ids| ids.len() == 2));
+    assert_eq!(before[0].groups[0].contacts.len(), 3);
+    assert!(before[0].segment_contacts.iter().any(|ids| ids.len() == 3), "gemeinsamer Stamm");
+    assert!(before[0].segment_contacts.iter().all(|ids| ids.len() != 2), "keine Untergabeln");
+    // Wird ein Arm gelöscht, bleiben Stamm und übrige Arme unverändert stehen (kein Neubau unter der Hand).
+    let rest = [b["id"].as_str().unwrap(), c["id"].as_str().unwrap()];
     let keep = before[0].branches.iter().zip(&before[0].segment_contacts)
-        .filter(|(_, ids)| ids.iter().any(|id| Some(id.as_str()) == b["id"].as_str()))
+        .filter(|(_, ids)| ids.iter().any(|id| rest.contains(&id.as_str())))
         .map(|(branch, _)| branch.clone()).collect::<Vec<_>>();
     assert!(keep.len() < before[0].branches.len());
-    let edited = super::plan::plate(&[make(vec![b])]).unwrap();
+    let edited = super::plan::plate(&[make(vec![b.clone(), c.clone()])]).unwrap();
     assert_eq!(edited[0].branches, keep);
-    assert_eq!(edited[0].routes.len(), 1);
-    assert_eq!(edited[0].groups[0].contacts.len(), 1);
+    assert_eq!(edited[0].routes.len(), 2);
 }
 
 #[test]
@@ -87,8 +88,7 @@ fn pruned_shared_fan_real_engine() {
     let mesh = crate::engine::Engine::open(&engine).unwrap().cached_mesh(&path).unwrap();
     let bed = super::Bed { min_x: 0., max_x: 250., min_y: 0., max_y: 210. };
     let mut input: super::ModelInput = serde_json::from_value(model("pruned-fan-engine", 100.,
-        vec![support(104., "bed", "fan"), support(108., "bed", "fan"),
-            support(126., "bed", "fan"), support(130., "bed", "fan")], json!({}))).unwrap();
+        [104., 106., 108., 126., 128., 130.].map(|x| support(x, "bed", "fan")).to_vec(), json!({}))).unwrap();
     input.path = path.clone();
     input.resolved.insert("layer_height".into(), json!(0.2));
     input.resolved.insert("first_layer_height".into(), job.config["configuration"]["print_settings"]["first_layer_height"].clone());
@@ -96,11 +96,11 @@ fn pruned_shared_fan_real_engine() {
     job.config["configuration"]["print_settings"]["layer_height"] = json!(0.2);
     let before = super::plan::plate(&[Item::new(input.clone(), mesh.clone(), bed).unwrap()]).unwrap();
     assert_eq!(before[0].groups.len(), 2);
-    assert_eq!(before[0].groups[0].contacts.len(), 2);
+    assert_eq!(before[0].groups[0].contacts.len(), 3);
     let start = std::time::Instant::now();
     input.stored["automatic"].as_array_mut().unwrap().remove(0);
     let after = super::plan::plate(&[Item::new(input.clone(), mesh.clone(), bed).unwrap()]).unwrap();
-    assert_eq!(after[0].routes.len(), 3);
+    assert_eq!(after[0].routes.len(), 5);
     assert_eq!(after[0].groups.len(), 2);
     let old_far = before[0].group_index.by_contact("p130").unwrap();
     let new_far = after[0].group_index.by_contact("p130").unwrap();
@@ -115,13 +115,13 @@ fn pruned_shared_fan_real_engine() {
         input.stored["manual"].as_array_mut().unwrap().push(support(70., "bed", style));
         let added = super::plan::plate(&[Item::new(input.clone(), mesh.clone(), bed).unwrap()]).unwrap();
         assert!(added[0].branches.starts_with(&after[0].branches));
-        assert_eq!(added[0].routes.len() + added[0].native.len(), 4);
+        assert_eq!(added[0].routes.len() + added[0].native.len(), 6);
         println!("Lokales Hinzufügen: {:.3} ms", start.elapsed().as_secs_f64() * 1000.0);
         let start = std::time::Instant::now();
         input.stored["manual"][0] = support(76., "bed", style);
         let moved = super::plan::plate(&[Item::new(input.clone(), mesh, bed).unwrap()]).unwrap();
         assert!(moved[0].branches.starts_with(&after[0].branches));
-        assert_eq!(moved[0].routes.len() + moved[0].native.len(), 4);
+        assert_eq!(moved[0].routes.len() + moved[0].native.len(), 6);
         println!("Lokales Verschieben: {:.3} ms", start.elapsed().as_secs_f64() * 1000.0);
     }
     job.models.truncate(1);
@@ -141,20 +141,19 @@ fn pruned_shared_fan_real_engine() {
 }
 
 #[test]
-fn a_new_fan_contact_near_an_existing_arm_uses_the_group_planner() {
+fn a_third_fan_contact_turns_two_straight_supports_into_one_fan() {
     let mesh = table_width(80.);
     let bed = super::Bed { min_x: 0., max_x: 220., min_y: 0., max_y: 220. };
     let make = |supports| {
         let input = serde_json::from_value(model("local-fan-neighbour", 100., supports, json!({}))).unwrap();
         Item::new(input, mesh.clone(), bed).unwrap()
     };
-    let first = support(108., "bed", "fan");
-    let start = super::plan::plate(&[make(vec![first.clone()])]).unwrap();
-    assert_eq!(start[0].groups.len(), 1);
-    let joined = super::plan::plate(&[make(vec![first, support(106., "bed", "fan")])]).unwrap();
+    let [a, b, c] = [106., 108., 110.].map(|x| support(x, "bed", "fan"));
+    let two = super::plan::plate(&[make(vec![a.clone(), b.clone()])]).unwrap();
+    assert!(two[0].segment_contacts.iter().all(|ids| ids.len() == 1));
+    let joined = super::plan::plate(&[make(vec![a, b, c])]).unwrap();
     assert_eq!(joined[0].groups.len(), 1);
-    assert_eq!(joined[0].groups[0].contacts.len(), 2);
-    assert!(joined[0].segment_contacts.iter().any(|ids| ids.len() == 2));
+    assert_eq!(joined[0].groups[0].contacts.len(), 3);
 }
 
 #[test]

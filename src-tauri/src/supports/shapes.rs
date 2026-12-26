@@ -204,7 +204,7 @@ pub fn route_supports(ctx: &Context, contacts: &[Support], cache: &RouteCache) -
         tips[index].as_tree = !free && !matches!(tips[index].style.as_str(), "tree" | "pillar" | "mini");
     }
     crate::supports::plan::profile(&format!("  vor Baeumen {} ms", clock.elapsed().as_millis()));
-    trees(ctx, &mut tips, &tree_tips, &mut out, cache, false);
+    trees(ctx, &mut tips, &tree_tips, &mut out, cache, None);
     crate::supports::plan::profile(&format!("  Baeume {} ms", clock.elapsed().as_millis()));
 
     // Auch der Fuss ist Kontaktlage: Duenne Streifen an Schraegen verschluckt eine Wand.
@@ -753,20 +753,12 @@ fn par_map_with<T: Sync, R: Send>(items: &[T], per_worker: usize, work: impl Fn(
     parts.into_iter().flat_map(|(_, part)| part).collect()
 }
 
-/// Wie ein Faecher seine Aeste sammelt.
-#[derive(Clone, Copy)]
-struct Gather {
-    middle: [f64; 2],
-    /// Immer die erste Stelle zur Mitte hin statt der sparsamsten.
-    inward: bool,
-}
-
 /// Runde fuer Runde die besten Paare vereinigen, bis nichts mehr lohnt.
-fn joined_up(ctx: &Context, mut nodes: Vec<Node>, tips: &[Tip], gather: Option<Gather>) -> Vec<Node> {
+fn joined_up(ctx: &Context, mut nodes: Vec<Node>, tips: &[Tip]) -> Vec<Node> {
     for level in 0..MERGE_LEVELS {
         if crate::supports::plan::cancelled() { break; }
         let stage = std::time::Instant::now();
-        let merges = join_candidates(ctx, &nodes, tips, level >= MERGE_NEAR_LEVELS, gather);
+        let merges = join_candidates(ctx, &nodes, tips, level >= MERGE_NEAR_LEVELS);
         crate::supports::plan::profile(&format!("    Baum Vereinigung {level}: {} Kandidaten, {} ms", merges.len(), stage.elapsed().as_millis()));
         if merges.is_empty() {
             if level < MERGE_NEAR_LEVELS { continue; }
@@ -789,32 +781,24 @@ fn joined_up(ctx: &Context, mut nodes: Vec<Node>, tips: &[Tip], gather: Option<G
     nodes
 }
 
-/// `gather`: Faecher. Die Spitzen sollen zusammenfinden, auch wenn der gemeinsame Stamm kaum Weg spart; Einzelne bleiben uebrig.
-fn trees(ctx: &Context, tips: &mut [Tip], members: &[usize], out: &mut Output, cache: &RouteCache, gather: bool) {
+/// `fan`: ein schon gebauter Faecher; dann wird nicht gesucht und vereinigt, nur hingestellt.
+fn trees(ctx: &Context, tips: &mut [Tip], members: &[usize], out: &mut Output, cache: &RouteCache, fan: Option<Node>) {
     let timing = std::time::Instant::now();
-    let mut nodes: Vec<Node> = par_map_heavy(members, |_, &index| {
+    let search = || -> Vec<Node> {
+        let nodes: Vec<Node> = par_map_heavy(members, |_, &index| {
             let tip = &tips[index];
             let at = tip.points[tip.points.len() - 1];
             let tan = (tip.shape.branch_angle * PI / 180.0).tan();
             let route = cache.initial(ctx, at, tan);
             Node { thick: at[3], at, tan, shape: tip.shape, tips: vec![index], parts: vec![(tip.points.clone(), Arc::from([index]))], incoming: Vec::new(), route }
         });
-    crate::supports::plan::profile(&format!("    Baum Startwege: {} Knoten, {} ms", nodes.len(), timing.elapsed().as_millis()));
-
-    // Faecher sammeln sich zur Mitte ihrer Spitzen hin. Bleibt mit den sparsamsten Ansaetzen mehr als ein Stamm uebrig, laufen alle
-    // Aeste von Anfang an zur Mitte: etwas mehr Weg, dafuer reicht die Hoehe oefter fuer einen gemeinsamen Stamm.
-    let count = members.len().max(1) as f64;
-    let middle = members.iter().fold([0.0, 0.0], |sum, &t| [sum[0] + tips[t].x / count, sum[1] + tips[t].y / count]);
-    if gather {
-        let stems = |nodes: &[Node]| nodes.iter().filter(|node| node.route.is_some()).count();
-        let thrifty = joined_up(ctx, nodes.clone(), tips, Some(Gather { middle, inward: false }));
-        nodes = if stems(&thrifty) <= 1 { thrifty } else {
-            let inward = joined_up(ctx, nodes, tips, Some(Gather { middle, inward: true }));
-            if stems(&inward) < stems(&thrifty) { inward } else { thrifty }
-        };
-    } else {
-        nodes = joined_up(ctx, nodes, tips, None);
-    }
+        crate::supports::plan::profile(&format!("    Baum Startwege: {} Knoten, {} ms", nodes.len(), timing.elapsed().as_millis()));
+        joined_up(ctx, nodes, tips)
+    };
+    let nodes = match fan {
+        Some(node) => vec![node],
+        None => search(),
+    };
     if crate::supports::plan::cancelled() { return; }
 
     let mut standing: Vec<(usize, Point)> = nodes
@@ -838,9 +822,11 @@ fn trees(ctx: &Context, tips: &mut [Tip], members: &[usize], out: &mut Output, c
     for (i, node) in nodes.iter().enumerate() {
         // Ohne vernuenftigen Weg druckt Prusa dort einen geraden Pfeiler.
         let Some(route) = &node.route else { continue };
-        // Ein Pfeiler knickt nicht ab: Ohne senkrechten Weg bleibt die Stelle offen und Prusas gerader Pfeiler übernimmt.
-        if node.tips.iter().any(|&t| tips[t].column) && route.points.iter().any(|p| flat(&route.points[0], p) > 0.05) { continue; }
-        if gather && node.tips.len() < 2 { continue; }
+        // Pfeiler knicken nie ab. Ersatzstützen für Fächer und Knotenblech bis zum Bett auch nicht: Dort übernimmt Prusas gerader
+        // Pfeiler. Enden sie auf dem Teil, dürfen sie einmal abknicken, denn Prusas Pfeiler hinge auf Schrägen teils in der
+        // Luft (am G-Code nachgewiesen 2026-12-26, Stützenteil, Fächer).
+        if node.tips.iter().any(|&t| tips[t].column || (tips[t].as_tree && route.pad.is_none()))
+            && route.points.iter().any(|p| flat(&route.points[0], p) > 0.05) { continue; }
         let from = (out.branches.len(), out.feet.len());
         let body = node.shape.body_width / 2.0;
         let mut wanted = plain[i];
@@ -1033,7 +1019,7 @@ fn keep_nearest_five(near: &mut Vec<(f64, usize)>, candidate: (f64, usize)) {
 
 /// Nachbarn, die mit zwei geraden Aesten und einem Stamm deutlich kuerzer werden, beste zuerst.
 /// `far`: auch weiter entfernte Staemme, je hoeher desto weiter. So laufen hohe Stuetzen auch weiter unten zusammen.
-fn join_candidates(ctx: &Context, nodes: &[Node], tips: &[Tip], far: bool, gather: Option<Gather>) -> Vec<Merge> {
+fn join_candidates(ctx: &Context, nodes: &[Node], tips: &[Tip], far: bool) -> Vec<Merge> {
     let widest = if far { MERGE_FAR } else { MERGE_DISTANCE };
     let reach = |z: f64| if far { (MERGE_FAR_SHARE * z).clamp(MERGE_DISTANCE, MERGE_FAR) } else { MERGE_DISTANCE };
     // Nur echte Baeume wachsen zusammen. Ersatz fuer Faecher und Knotenblech bleibt einzeln und gerade.
@@ -1064,7 +1050,7 @@ fn join_candidates(ctx: &Context, nodes: &[Node], tips: &[Tip], far: bool, gathe
         }
         for &(_, b) in near.iter().take(5) {
             if crate::supports::plan::cancelled() { break; }
-            if let Some((saving, node)) = junction(ctx, &nodes[a], &nodes[b], gather) {
+            if let Some((saving, node)) = junction(ctx, &nodes[a], &nodes[b]) {
                 found.push(Merge { a, b, saving, node });
             }
         }
@@ -1075,31 +1061,20 @@ fn join_candidates(ctx: &Context, nodes: &[Node], tips: &[Tip], far: bool, gathe
     found
 }
 
-fn junction(ctx: &Context, a: &Node, b: &Node, gather: Option<Gather>) -> Option<(f64, Node)> {
-    let (least, least_share) = if gather.is_some() { (0.5, 0.0) } else { (MERGE_SAVING, 0.2) };
+fn junction(ctx: &Context, a: &Node, b: &Node) -> Option<(f64, Node)> {
+    let (least, least_share) = (MERGE_SAVING, 0.2);
     let (route_a, route_b) = (a.route.as_ref()?, b.route.as_ref()?);
     let tan = a.tan.min(b.tan);
     let (wa, wb) = (a.tips.len() as f64, b.tips.len() as f64);
     let (end_of_a, end_of_b) = (route_a.points[route_a.points.len() - 1], route_b.points[route_b.points.len() - 1]);
-    let mut spots = vec![
+    let spots = [
         [(a.at[0] * wa + b.at[0] * wb) / (wa + wb), (a.at[1] * wa + b.at[1] * wb) / (wa + wb)],
         [end_of_a[0], end_of_a[1]], // auf den geraden Weg des einen, der andere stoesst dazu
         [end_of_b[0], end_of_b[1]],
     ];
-    if let Some(Gather { middle: centre, .. }) = gather {
-        // Auf gewoelbtem Boden (Bohrung) traegt nur eine schmale Linie: auch rund um die Mitte suchen.
-        let middle = spots[0];
-        // Zuerst zur Mitte des ganzen Faechers hin, damit am Ende ein Stamm uebrig bleibt.
-        spots.splice(0..0, [0.5, 0.25].map(|share| [middle[0] + (centre[0] - middle[0]) * share, middle[1] + (centre[1] - middle[1]) * share]));
-        for d in [2.0, 4.0, 6.0] {
-            spots.extend(ctx.around16.iter().map(|[ux, uy]| [middle[0] + ux * d, middle[1] + uy * d]));
-        }
-    }
     let apart = route_a.cost + route_b.cost;
     let mut best: Option<(f64, Node)> = None;
-    for (index, [x, y]) in spots.into_iter().enumerate() {
-        // Beim Faecher gilt die erste passende Stelle: Laufen alle Aeste frueh zur Mitte, reicht die Hoehe fuer einen Stamm.
-        if best.is_some() && gather.is_some_and(|g| index >= if g.inward { 2 } else { 5 }) { break; }
+    for [x, y] in spots {
         if crate::supports::plan::cancelled() { return None; }
         let (da, db) = ((x - a.at[0]).hypot(y - a.at[1]), (x - b.at[0]).hypot(y - b.at[1]));
         let z = (a.at[2] - da / tan).min(b.at[2] - db / tan);
@@ -1216,13 +1191,59 @@ fn neighbours(tips: &[Tip], mut left: Vec<usize>) -> Vec<Vec<usize>> {
     groups
 }
 
-/// Faecher: dicht beieinander liegende Spitzen auf moeglichst einem gemeinsamen Stamm. Der Anschluss ist wie beim Baum gestuft:
-/// Strahlen laufen paarweise zu dickeren Aesten zusammen, diese zum Stamm. Treffen alle Strahlen an einer Stelle auf einen Stamm,
-/// schliessen sie kleine Hohlraeume ein, deren Waende in der Luft beginnen (am G-Code nachgewiesen 2026-12-24, Stuetzenteil).
-/// Gibt die Spitzen zurueck, die der Baum uebernehmen soll.
+/// Faecher: ein gerader Stamm, alle Arme gehen von genau einem Punkt aus, keine Untergabeln. Erst ab `FAN_LEAST` Spitzen.
+/// Gibt die uebrigen Spitzen zurueck; sie werden gerade Einzelstuetzen.
 fn fan(ctx: &Context, tips: &mut [Tip], group: Vec<usize>, out: &mut Output, cache: &RouteCache) -> Vec<usize> {
-    if group.len() > 1 { trees(ctx, tips, &group, out, cache, true); }
+    let mut open = group.clone();
+    while open.len() >= FAN_LEAST && !crate::supports::plan::cancelled() {
+        let Some(node) = star(ctx, tips, &open) else { break };
+        let used = node.tips.clone();
+        trees(ctx, tips, &used, out, cache, Some(node));
+        open.retain(|t| !used.contains(t));
+    }
     group.into_iter().filter(|&t| !tips[t].done).collect()
+}
+
+/// Sterne mit weniger Armen sind kein Faecher.
+const FAN_LEAST: usize = 3;
+
+/// Bester Verzweigungspunkt: moeglichst viele Arme im erlaubten Astwinkel, dann moeglichst hoch, darunter ein senkrechter Stamm.
+fn star(ctx: &Context, tips: &[Tip], members: &[usize]) -> Option<Node> {
+    let neck = |t: usize| tips[t].points[tips[t].points.len() - 1];
+    let shape = tips[members[0]].shape;
+    let tan = (shape.branch_angle * PI / 180.0).tan();
+    let count = members.len() as f64;
+    let centre = members.iter().fold([0.0, 0.0], |sum, &t| [sum[0] + neck(t)[0] / count, sum[1] + neck(t)[1] / count]);
+    let mut spots = vec![centre];
+    for d in [2.0, 4.0, 6.0, 9.0] {
+        spots.extend(ctx.around16.iter().map(|[ux, uy]| [centre[0] + ux * d, centre[1] + uy * d]));
+    }
+    let mut best: Option<(usize, f64, Node)> = None;
+    for [x, y] in spots {
+        // Hoehe, ab der ein Arm im Astwinkel bleibt; die tiefste aller Spitzen bestimmt den Punkt.
+        let reach = |t: usize| neck(t)[2] - (x - neck(t)[0]).hypot(y - neck(t)[1]) / tan;
+        let mut heights: Vec<f64> = members.iter().map(|&t| reach(t)).filter(|z| *z >= 1.0).collect();
+        heights.sort_by(|a, b| b.total_cmp(a));
+        // Von „alle Arme“ abwaerts: ein tiefer Ausreisser soll den Faecher der anderen nicht herunterziehen.
+        for &z in heights.iter().skip(FAN_LEAST - 1).rev() {
+            let arms: Vec<usize> = members.iter().copied()
+                .filter(|&t| reach(t) >= z - 1e-9 && ctx.clear(neck(t), [x, y, z, neck(t)[3]]))
+                .collect();
+            if arms.len() < FAN_LEAST || best.as_ref().is_some_and(|(n, high, _)| (arms.len(), z) <= (*n, *high)) { continue; }
+            let thick = arms.iter().map(|&t| neck(t)[3]).fold(0.0, f64::max);
+            let at = [x, y, z, thick];
+            let Some(route) = straight_route(ctx, at, tan, &[], Search { limit: f64::INFINITY, bend: false }) else { continue };
+            if route.points.len() < 2 || route.points.iter().any(|p| flat(&at, p) > 0.05) { continue; }
+            let parts = arms.iter().map(|&t| {
+                let mut points = tips[t].points.clone();
+                points.push([x, y, z, neck(t)[3]]);
+                (points, Arc::from([t]))
+            }).collect();
+            best = Some((arms.len(), z, Node { thick, at, tan, shape, tips: arms, parts, incoming: Vec::new(), route: Some(route) }));
+        }
+        if best.as_ref().is_some_and(|(n, _, _)| *n == members.len()) { break; }
+    }
+    best.map(|(_, _, node)| node)
 }
 
 // Knotenblech: schraeg von der naechsten Wand, ohne Material bis zum Bett
