@@ -38,7 +38,7 @@ test('app.js: jede in renderModal aufgerufene Funktion ist definiert oder import
   const body = source.slice(start, source.indexOf('\nfunction ', start + 20));
   const called = [...new Set([...body.matchAll(/return\s*([A-Za-z][A-Za-z0-9_.]*)\(/g)].map(m => m[1]))].filter(n => !n.includes('.'));
   const word = name => `(?<![A-Za-z0-9_$])${name}(?![A-Za-z0-9_$])`;
-  const defined = name => new RegExp(`function\\s+${word(name)}|const\\s+${word(name)}|import\\s*\\{[^}]*${word(name)}[^}]*\\}\\s*from`).test(source);
+  const defined = name => new RegExp(`function\\s+${word(name)}|const\\s+${word(name)}|const\\s*\\{[^}]*${word(name)}|import\\s*\\{[^}]*${word(name)}[^}]*\\}\\s*from`).test(source);
   assert.ok(called.length >= 6, `zu wenige Dialoge gefunden: ${called}`);
   assert.deepEqual(called.filter(name => !defined(name)), []);
 });

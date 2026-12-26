@@ -24,7 +24,7 @@ import {setAppearance} from './core/filament-appearance.js';
 import {esc, renderProcessDialog, renderSearchResults, settingState} from './ui/process-dialog.js';
 import {renderDock, renderRail, renderQuickbar, renderSidebar, renderPreviewControls, paintStates, PREVIEW_METRICS, ROLE_NAMES} from './ui/workbench.js';
 import {createModelActions} from './core/model-actions.js';
-import {libraryValues,effectiveBed} from './core/print-job.js';
+import {effectiveBed} from './core/print-job.js';
 import {placement} from './core/geometry.js';
 import {parseAreas,parsePlates} from './core/printer-extras.js';
 import {syncNozzle} from './core/printer-setup.js';
@@ -72,6 +72,7 @@ import {createMainView} from './ui/main-view.js';
 import {createScene} from './ui/scene.js';
 import {createSupportEditing} from './actions/support-editing.js';
 import {createSelectionMenus} from './actions/selection-menus.js';
+import {createSettingValues} from './actions/setting-values.js';
 
 const $=(s,root=document)=>root.querySelector(s);
 const id=(p='id')=>`${p}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(10)),x=>x.toString(16).padStart(2,'0')).join('')}`;
@@ -334,7 +335,11 @@ const actionEnv={
   get modelClipboard(){return modelClipboard},set modelClipboard(v){modelClipboard=v},
   openAppDialog:(...a)=>openAppDialog(...a),
   get reloadMesh(){return reloadMesh},
+  orderedCats:(...a)=>orderedCats(...a),
+  pendingOf:(...a)=>pendingOf(...a),
+  selectedOption:(...a)=>selectedOption(...a),
 };
+const {applyAuto,autoList,catName,commitPending,newAutoOption,parseValue,resolve,resolveLegacy,storeActiveAutos,storeAuto,switchAutoOption,vtext,writeSetting}=createSettingValues(actionEnv);
 const {assignByClick,copyMany,deleteProcesses,duplicateModels,duplicateProcesses,markedModels,markedProcesses,modelMenu,processLegend,processMenu,removeModels,selectModel,selectProcess,selectionKey,typing}=createSelectionMenus(actionEnv);
 const {changeSupportSetting,dockContext,onSupportPick,onSupportWipe,setSupportMode,supportAction,supportPreview,supports}=createSupportEditing(actionEnv);
 const {adoptBed,bedDecorButtons,bedHint,fileStamps,fileWatch,loadMesh,reloadMesh,showScene,watchOriginals,watchedPaths}=createScene(actionEnv);
@@ -383,66 +388,7 @@ const fieldTable={...fieldChanges.actions,...engineUpdate.fields};
 /** Aenderungs-Ereignisse der Module (liefern true, wenn sie das Ereignis behandelt haben). */
 const earlyChange=[assignment.change,processCompare.change];
 const lateChange=[colors.change,zones.change,sliceSelect.change,offsets.change];
-function autoList(cat,proc){
-  if(cat==='material')return [...(printerOf(proc)?.material_profiles||[]),...state.filaments,...pendingOf(proc,'material')].filter((m,i,a)=>a.findIndex(x=>x.id===m.id)===i);
-  if(cat==='quality')return [...(printerOf(proc)?.qualities||[]),...pendingOf(proc,'quality')];
-  return [...(state.presets??=[]).filter(p=>p.kind===cat),...pendingOf(proc,cat)];
-}
-/** Beim Speichern des Prozesses: eingelesene Optionen und Offsets wirklich anlegen. */
-function commitPending(proc){
-  const pend=proc.pending;if(!pend)return [];
-  const made=[],printer=printerOf(proc);
-  for(const [cat,list] of Object.entries(pend)){
-    if(cat==='colors')continue;
-    if(cat==='offsetRules')continue;
-    if(cat==='offsets'){state.auto_offsets=[...(state.auto_offsets||[]),...list];made.push(`${list.length} Offset(s)`);continue}
-    const target=cat==='material'?(printer.material_profiles??=[]):cat==='quality'?(printer.qualities??=[]):(state.presets??=[]);
-    for(const o of list){if(!target.some(x=>x.id===o.id)){target.push(cat==='material'?{...o,source_kind:'printer'}:o);made.push(`${catName(cat)} „${o.name}“`)}}
-    if(cat==='material'&&printer){printer.materials_explicit=true;printer.materials??=[];for(const o of list)if(!printer.materials.includes(o.id))printer.materials.push(o.id)}
-  }
-  if(pend.offsetRules){state.auto_offsets=pend.offsetRules;made.push('Auto-Konfig-Offsets')}
-  for(const [id,list] of Object.entries(pend.colors||{})){const m=(printer?.material_profiles||[]).find(x=>x.id===id)||state.filaments.find(x=>x.id===id);if(m){m.colors=list;made.push(`Farben von „${m.name}“`)}}
-  delete proc.pending;
-  return made;
-}
 const autoField=new Proxy({},{get:(_,cat)=>`${String(cat)}_id`});
-const catName=cat=>P.autoCategories(state).find(c=>c.id===cat)?.name||P.AUTO[cat]||cat;
-const autoValues=(cat,option)=>cat==='material'?(option.settings??={}):(option.values??={});
-function applyAuto(proc,cat,option){
-  // Material: die Werte des Materials, darüber die Werte, die der Drucker dafür abweichend gespeichert hat
-  const values=cat==='material'?{...autoValues(cat,option),...P.printerMaterialValues(printerOf(proc),option.id)}:autoValues(cat,option);
-  const keys=P.applyControlled(proc,values,controls(cat),`${catName(cat)}: ${option.name}`);
-  proc[autoField[cat]]=option.id;
-  if(cat==='material'&&proc.color_id&&!(option.colors||[]).some(x=>x.id===proc.color_id))proc.color_id='';
-  return keys;
-}
-function storeAuto(proc,cat,option){
-  const printer=printerOf(proc);
-  // Material: Änderungen gehören nur diesem Drucker (eigene Fassung); der Katalogeintrag bleibt unverändert, bis man ihn bewusst überschreibt
-  if(cat==='material'&&printer){(printer.material_values??={})[option.id]=P.valuesFrom(proc,controls(cat));return controls(cat).size}
-  Object.assign(autoValues(cat,option),P.valuesFrom(proc,controls(cat)));
-  if(cat==='material'){const meta=ML.materialExtra(proc.values);for(const k of Object.keys(meta))if(meta[k])option[k]=meta[k]}
-  return controls(cat).size;
-}
-/** Beim Speichern des Prozesses: jede aktive Auto-Konfiguration (Material, Schichthöhe, Ergänzungen …) bekommt die zugewiesenen Werte des Prozesses. */
-function storeActiveAutos(proc){
-  const done=[];
-  for(const {id} of P.autoCategories(state)){
-    const option=autoList(id,proc).find(x=>x.id===proc[autoField[id]]);
-    if(option){storeAuto(proc,id,option);done.push(`${catName(id)} „${option.name}“`)}
-  }
-  return done;
-}
-function newAutoOption(proc,cat,name){
-  const own=P.valuesFrom(proc,controls(cat));
-  let option;
-  if(cat==='material'){const pr=printerOf(proc);if(!pr)throw Error('Bitte zuerst einen Drucker auswählen.');option=P.makeMaterial({name,values:proc.values,byKey:catalogByKey,taken:[...state.filaments,...(pr.material_profiles||[])].map(x=>x.id),extra:ML.materialExtra(proc.values)});Object.assign(option.settings,own);option.source_kind='printer';(pr.material_profiles??=[]).push(option);pr.materials_explicit=true;(pr.materials??=[]).push(option.id)}
-  else if(cat==='quality'){const pr=printerOf(proc);option={id:`quality-${Date.now().toString(36)}`,name,values:own};pr.qualities.push(option)}
-  else{option={id:`preset-${Date.now().toString(36)}`,kind:cat,name,values:own};state.presets.push(option)}
-  proc[autoField[cat]]=option.id;
-  if(cat==='material')proc.color_id='';
-  return option;
-}
 
 // Engine
 let jobStatus='Bereit',jobRunning=false,prusaPrinters=[],prusaProfiles=[];
@@ -535,26 +481,6 @@ function askName(question,proposal){
   if(window.__nativeDialogs){const answer=window.prompt(question,proposal||'');return Promise.resolve(answer?answer.trim():'')}
   return openAppDialog({kind:'prompt',title:question,message:'',value:proposal||''}).then(v=>String(v||'').trim());
 }
-function resolve(bundle=processProfile(),proc=activeProcess()){
-  if(proc?.values)return {...P.effective(proc,printerOf(proc)),history:{}};
-  return resolveLegacy(bundle,proc);
-}
-function resolveLegacy(bundle,proc){
-  const values={},sources={},history={};
-  const put=(key,value,origin)=>{(history[key]??=[]).push({origin,value});values[key]=value;sources[key]=origin};
-  const library=libraryValues(
-    state.printers.find(x=>x.id===state.active_printer_id),
-    state.filaments.find(x=>x.id===state.active_filament_id),
-  );
-  for(const [key,value] of Object.entries(library.values))put(key,value,library.sources[key]);
-  for(const [key,value] of Object.entries(bundle.profile.base_parameters||{}))put(key,value,'Basisprofil');
-  for(const cat of orderedCats(bundle)){
-    const opt=selectedOption(cat,proc);
-    for(const [key,value] of Object.entries(opt?.assignments||{}))put(key,value,`${cat.name} → ${opt.name}`);
-  }
-  for(const [key,value] of Object.entries(proc?.overrides||{}))put(key,value,'Manuell (Prozess)');
-  return {values,sources,history};
-}
 
 // A single parameter editor: every field is edited in the normal settings tab.
 // Auto-Configure options are sparse patches, not independent parameter copies.
@@ -586,61 +512,7 @@ async function reconcileNozzles(){
     notify(`Düse ${result.from} → ${result.to} mm: ${result.updated.length} Herstellerwerte aktualisiert${result.kept.length?`, ${result.kept.length} von Hand geänderte bleiben (${result.kept.slice(0,3).join(', ')}${result.kept.length>3?' …':''})`:''}.`);
   }
 }
-function selectedTargetForKey(bundle,proc,key){
- if(settingEditTarget!=='smart')return settingEditTarget;
- if(Object.hasOwn(proc?.overrides||{},key))return 'process';
- for(const cat of orderedCats(bundle).slice().reverse()){
-   if(Object.hasOwn(selectedOption(cat,proc)?.assignments||{},key))return `cat:${cat.id}`;
- }
- return 'base';
-}
-function writeSetting(key,value,proc=activeProcess(),bundle=processProfile(proc)){
- // Skripte (Start-, End-, Schicht-G-Code …) gehören zum Drucker: im Prozessdialog bearbeitet, im Druckerprofil gespeichert (nicht im Prozess, damit sie nicht für jeden Drucker gelten)
- if(proc?.values&&(SCRIPT_KEY_LIST.includes(key)||catalogByKey.get(key)?.box==='printer')){const pr=printerOf(proc);if(pr){(pr.settings??={})[key]=value;delete proc.values[key];if(proc.origins)delete proc.origins[key];update();return}}
- if(proc?.values){P.setValue(proc,key,value);update();return}
- const target=selectedTargetForKey(bundle,proc,key);
- if(target==='process'){
-   proc.overrides[key]=value;
- }else if(target==='base'){
-   bundle.profile.base_parameters[key]=value;
-   delete proc.overrides[key];
-   // Explicitly moving a parameter to Base detaches it from active option patches.
-   if(settingEditTarget==='base')for(const cat of orderedCats(bundle)){
-     const opt=selectedOption(cat,proc);if(opt)delete opt.assignments[key];
-   }
- }else if(target.startsWith('cat:')){
-   const cat=orderedCats(bundle).find(c=>c.id===target.slice(4));
-   const opt=cat&&selectedOption(cat,proc);
-   if(!opt)return notify('Diese Auto-Konfiguration enthält noch keine Option.',true);
-   opt.assignments[key]=value;
-   delete proc.overrides[key];
- }else return notify('Ungültiges Bearbeitungsziel.',true);
- update();
-}
-function switchAutoOption(proc,bundle,catId,optId){
- const cat=orderedCats(bundle).find(c=>c.id===catId);
- if(!cat||!cat.options.some(o=>o.id===optId))return;
- const old=selectedOption(cat,proc);
- const next=cat.options.find(o=>o.id===optId);
- const controlled=new Set([...Object.keys(old?.assignments||{}),...Object.keys(next.assignments||{})]);
- const removed=Object.keys(proc.overrides||{}).filter(key=>controlled.has(key));
- // Manual overrides must not make an Auto-Configure selection seem ineffective.
- for(const key of removed)delete proc.overrides[key];
- proc.selections[catId]=optId;
- settingEditTarget='smart';
- update();
- if(removed.length)notify(`${cat.name} → ${next.name}: ${removed.length} manuelle Prozess-Überschreibung(en) freigegeben; Automatik ist wieder sichtbar.`);
-}
-function vtext(value){return value!==null&&typeof value==='object'?display(value):String(value??'')}
 
-function parseValue(value,expected){
-  if(expected==='bool')return value==='true'||value===true;
-  if(expected==='script'||typeof value!=='string')return value;
-  const text=value.trim();
-  if(text==='true')return true;
-  if(text==='false')return false;
-  return /^[-+]?\d+(?:[.,]\d+)?$/.test(text)?Number(text.replace(',','.')):value;
-}
 
 function notify(message,error=false){
   let el=$('#toast');
