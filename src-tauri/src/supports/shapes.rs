@@ -139,8 +139,8 @@ pub fn route_supports(ctx: &Context, contacts: &[Support], cache: &RouteCache) -
         // Dicht an einer Wand passt keine Spitze senkrecht unter den Punkt oder kein Weg darunter.
         // Ein Pfeiler auf dem Teil waere dort ein Streifen mit schwebenden Schichten, daneben ist meist Platz.
         // Vom Bett aus druckt Prusa auch schmale Pfeiler sauber.
-        if support.slim && support.bottom_z > 1e-6 && !made.as_ref().is_some_and(|made| has_way(ctx, &shape, &made.2)) {
-            if let Some(aside) = head_aside(ctx, support, &shape) {
+        if support.slim && support.bottom_z > 1e-6 && !made.as_ref().is_some_and(|made| has_way(ctx, &shape, &made.2, true)) {
+            if let Some(aside) = head_aside(ctx, support, &shape, true) {
                 made = Some(aside);
                 moved = true;
             }
@@ -188,10 +188,11 @@ pub fn route_supports(ctx: &Context, contacts: &[Support], cache: &RouteCache) -
         tree_tips.extend(left);
     }
     let mut towards = None;
+    let mut placed: Vec<Placed> = Vec::new();
     let gussets = of_style(&tips, "gusset");
     for index in along_rows(&tips, gussets) {
         let from = (out.branches.len(), out.feet.len());
-        match gusset(ctx, &mut tips[index], towards, &mut out) {
+        match gusset(ctx, &mut tips[index], towards, &mut placed, &mut out) {
             Some(direction) => {
                 towards = Some(direction);
                 out.group(std::iter::once(&tips[index].id), from);
@@ -202,6 +203,14 @@ pub fn route_supports(ctx: &Context, contacts: &[Support], cache: &RouteCache) -
     for &index in &tree_tips {
         let free = contacts[tips[index].support].mixed == Some(true);
         tips[index].as_tree = !free && !matches!(tips[index].style.as_str(), "tree" | "pillar" | "mini");
+        // Ersatzstuetze, die auf dem Teil nur mit Knick steht: Sitzt der Kopf wenig daneben, geht es oft senkrecht.
+        let tip = &tips[index];
+        if tip.as_tree && !has_way(ctx, &tip.shape, &tip.points, false) {
+            if let Some(([x, y], start, points, head)) = head_aside(ctx, &contacts[tip.support], &tip.shape, false) {
+                let tip = &mut tips[index];
+                (tip.x, tip.y, tip.top, tip.points, tip.head) = (x, y, start.top, points, head);
+            }
+        }
     }
     crate::supports::plan::profile(&format!("  vor Baeumen {} ms", clock.elapsed().as_millis()));
     trees(ctx, &mut tips, &tree_tips, &mut out, cache, None);
@@ -288,13 +297,15 @@ fn head_at(ctx: &Context, support: &Support, shape: &Shape, moved: Option<[f64; 
     Some(([x, y], start, points, head))
 }
 
-fn has_way(ctx: &Context, shape: &Shape, neck: &[Point]) -> bool {
+fn has_way(ctx: &Context, shape: &Shape, neck: &[Point], bend: bool) -> bool {
     let tan = (shape.branch_angle * PI / 180.0).tan();
-    straight_route(ctx, neck[neck.len() - 1], tan, &[], Search { limit: f64::INFINITY, bend: true }).is_some()
+    let at = neck[neck.len() - 1];
+    straight_route(ctx, at, tan, &[], Search { limit: f64::INFINITY, bend })
+        .is_some_and(|route| bend || route.points.iter().all(|p| flat(&at, p) <= 0.05))
 }
 
 /// Naechste Stelle neben dem Punkt, von der aus Kontakt und Weg gehen.
-fn head_aside(ctx: &Context, support: &Support, shape: &Shape) -> Option<Made> {
+fn head_aside(ctx: &Context, support: &Support, shape: &Shape, bend: bool) -> Option<Made> {
     let mut best: Option<(f64, Made)> = None;
     for away in ASIDE {
         for [ux, uy] in ctx.around16 {
@@ -314,7 +325,7 @@ fn head_aside(ctx: &Context, support: &Support, shape: &Shape) -> Option<Made> {
             let Some(made) = head_at(ctx, support, shape, Some([x, y, surface])) else { continue };
             // Mehr Kontakt zaehlt, weiter weg und eine andere Hoehe kosten.
             let score = made.3.reached - 0.05 * away - 0.2 * (surface - support.surface_z).abs();
-            if best.as_ref().is_some_and(|(most, _)| score <= *most) || !has_way(ctx, shape, &made.2) {
+            if best.as_ref().is_some_and(|(most, _)| score <= *most) || !has_way(ctx, shape, &made.2, bend) {
                 continue;
             }
             best = Some((score, made));
@@ -1266,10 +1277,50 @@ struct Anchor {
     floor: f64,
 }
 
-fn gusset(ctx: &Context, tip: &mut Tip, towards: Option<[f64; 2]>, out: &mut Output) -> Option<[f64; 2]> {
+/// Gesetzter Wandschuh mit dem letzten Aststueck davor.
+struct Placed {
+    shoe: super::anchor::Shoe,
+    tail: [Point; 2],
+}
+
+/// Zwei versetzte Wandschuhe fast an derselben Stelle schliessen beim Slicen winzige Zwickel ein
+/// (am G-Code nachgewiesen 2026-12-26, Stuetzenteil: verschmolzene Bahnen).
+fn crowded(placed: &[Placed], new: &super::anchor::Shoe, line_width: f64) -> bool {
+    placed.iter().any(|Placed { shoe: old, .. }| {
+        (old.wall[2] - new.wall[2]).abs() < old.height + line_width
+            && (old.wall[0] - new.wall[0]).hypot(old.wall[1] - new.wall[1]) < 0.5
+    })
+}
+
+/// Gibt es knapp neben der eigenen Bahn schon einen Wandschuh, laeuft die Strebe in genau diesen: ein Schuh fuer mehrere.
+fn shared(ctx: &Context, placed: &[Placed], end: Point, tan: f64) -> Option<usize> {
+    let away = |i: usize| flat(&end, &placed[i].tail[0]);
+    (0..placed.len())
+        .filter(|&i| {
+            let (join, [ux, uy]) = (placed[i].tail[0], placed[i].shoe.into);
+            let (drop, dx, dy) = (end[2] - join[2], join[0] - end[0], join[1] - end[1]);
+            let aside = (dx * uy - dy * ux).abs();
+            // Vor der Spitze und kaum daneben, im Astwinkel (kleine Toleranz) oder so dicht, dass sich die Koerper ohnehin ueberlappen.
+            let reachable = dx * ux + dy * uy >= 0.0 && aside <= 1.0 && drop >= 0.0 && away(i) <= drop * tan + 0.3;
+            (reachable || (away(i) <= end[3] && drop.abs() <= end[3])) && ctx.clear_by(end, join, 0.0)
+        })
+        .min_by(|&a, &b| away(a).total_cmp(&away(b)))
+}
+
+fn gusset(ctx: &Context, tip: &mut Tip, towards: Option<[f64; 2]>, placed: &mut Vec<Placed>, out: &mut Output) -> Option<[f64; 2]> {
     let tan = (tip.shape.branch_angle.min(45.0) * PI / 180.0).tan();
     let end = tip.points[tip.points.len() - 1];
     let [x, y, z, r] = end;
+    if let Some(i) = shared(ctx, placed, end, tan) {
+        let [join, last] = placed[i].tail;
+        let mut points = tip.points.clone();
+        points.extend([join, last]);
+        let shoe = &placed[i].shoe;
+        out.push(points, std::iter::once(tip.id.clone()));
+        tip.done = true;
+        tip.floor = shoe.wall[2];
+        return Some(shoe.into);
+    }
     let mut best: Option<Anchor> = None;
     for [ux, uy] in ctx.around24 {
         // Nachbarn sollen parallel laufen.
@@ -1324,7 +1375,7 @@ fn gusset(ctx: &Context, tip: &mut Tip, towards: Option<[f64; 2]>, out: &mut Out
                 break;
             }
             points.push(along(wall - foot, foot));
-            if !super::anchor::Shoe::of(&points, ctx.env).is_some_and(|shoe| shoe.fits(ctx.field, ctx.env)) {
+            if !super::anchor::Shoe::of(&points, ctx.env).is_some_and(|shoe| !crowded(placed, &shoe, ctx.env.line_width) && shoe.fits(ctx.field, ctx.env)) {
                 break;
             }
             best = Some(Anchor { score: wall + penalty, points, direction: [ux, uy], floor: z - wall / tan });
@@ -1332,6 +1383,8 @@ fn gusset(ctx: &Context, tip: &mut Tip, towards: Option<[f64; 2]>, out: &mut Out
         }
     }
     let best = best?;
+    let n = best.points.len();
+    placed.extend(super::anchor::Shoe::of(&best.points, ctx.env).map(|shoe| Placed { shoe, tail: [best.points[n - 2], best.points[n - 1]] }));
     out.push(best.points, std::iter::once(tip.id.clone()));
     tip.done = true;
     tip.floor = best.floor;

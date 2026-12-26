@@ -505,3 +505,18 @@ fn trunks_start_exactly_as_wide_as_the_widest_arm_above() {
         assert!(joints > 3, "Höhe {z}: {joints}");
     }
 }
+
+#[test]
+fn gussets_close_together_share_one_wall_shoe() {
+    let ledge = [[4.0, 30.0, 40.0, 40.0, 50.0, 20.0], [8.0, 30.0, 2.0, 46.0, 50.0, 31.0]];
+    let mut first = contact("gusset", 30.0);
+    first.x = 48.0;
+    let mut second = first.clone();
+    second.id = "zweite".into();
+    second.y += 0.4;
+    let routed = route(&ledge, &[first, second], false);
+    assert!(routed.routes.iter().all(|r| r.ok && !r.as_tree));
+    let shoes: Vec<_> = routed.branches.iter().map(|b| super::anchor::Shoe::of(b, env()).unwrap().wall).collect();
+    assert_eq!(shoes.len(), 2);
+    assert_eq!(shoes[0], shoes[1], "kein zweiter Schuh dicht daneben");
+}
