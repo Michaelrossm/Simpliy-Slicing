@@ -71,6 +71,7 @@ import {createSettingValues} from './actions/setting-values.js';
 import {createEngineBase} from './actions/engine-base.js';
 import {createProcessValues} from './actions/process-values.js';
 import {createAppDialogs} from './ui/app-dialogs.js';
+import {createModelImport} from './actions/model-import.js';
 
 const $=(s,root=document)=>root.querySelector(s);
 const id=(p='id')=>`${p}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(10)),x=>x.toString(16).padStart(2,'0')).join('')}`;
@@ -365,7 +366,10 @@ const actionEnv={
   get profileEditorActions(){return profileEditorActions},
   syncEngineSchema:(...a)=>syncEngineSchema(...a),
   get updateInfo(){return updateInfo},set updateInfo(v){updateInfo=v},
+  get lastSynced(){return lastSynced},set lastSynced(v){lastSynced=v},
+  set state(v){state=v},
 };
+const {absorbOverrides,addCategory,category,download,droppedModels,duplicateProfile,exportCurrent,fileBase64,importFile,importModels,isDraft,makeProfile,needsReview,option,pickFile,selectDefaultOption}=createModelImport(actionEnv);
 const {applyBranding,askName,cancelAppDialog,closeModal,closeProcess,confirmRemove,focusAppDialog,helpAction,okAppDialog,openAppDialog,openModal,openProcess,renderAppDialog,renderEngineDialog,renderFilamentDialog,renderHelpDialog,renderPrinterDialog,renderProfileDialog,renderPrusaPresets}=createAppDialogs(actionEnv);
 const {changeToolCount,draftPresets,editFans,editTemps,nozzleSizeOf,processContext,ruleDefault,settingsSummary}=createProcessValues(actionEnv);
 const {autoPickPrusa,baseName,catalogDefaults,enginePreset,ensureEngine,fillTool,loadBase,onlyTool,presetReady,reconcileNozzles,syncPrusaPrinter}=createEngineBase(actionEnv);
@@ -671,24 +675,6 @@ function renderModal(){
 
 // ---- Hilfe: Ueber Simpliy, Lizenzen, Aktualisierungen, Slicing-Engine, Programmsymbol ----
 let legal=null,updateInfo=null,engineList=null,helpTab='usage',busy='';
-function category(){return currentProfile().profile.categories.find(c=>c.id===profileEditorActions.view.editCat)}
-function option(){return category()?.options.find(o=>o.id===profileEditorActions.view.editOpt)}
-function makeProfile(){return {manifest:{format:'SimpliyProfile',schema_version:1,profile_id:id('profile'),engine_family:'PrusaSlicer',engine_target:'3.0.x',source:{kind:'created-in-simpliy'}},profile:{name:'Neues Profil',base_parameters:{},category_order:[],categories:[],processes:[]}}}
-function addCategory(){const b=currentProfile().profile,c={id:id('cat'),name:`Kategorie ${b.categories.length+1}`,selection_mode:'single',selected:'',options:[]};b.categories.push(c);b.category_order.push(c.id);profileEditorActions.view.editCat=c.id;profileEditorActions.view.editOpt='';profileEditorActions.view.profilePanel='auto';if(modal!=='profile')openModal('profile');update()}
-function selectDefaultOption(){const c=category(),o=option();if(c&&o)c.selected=o.id;update()}
-function download(blob,name){const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),3000)}
-async function importFile(file){if(!file)return;try{await sync();const r=await fetch('/api/import',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Filename':encodeURIComponent(file.name)},body:await file.arrayBuffer()});const obj=await r.json();if(!r.ok)throw Error(obj.error);state=obj.state;lastSynced=JSON.stringify(state);profileEditorActions.view.editCat='';profileEditorActions.view.editOpt='';modal='profile';profileEditorActions.view.profilePanel='auto';render();notify(`Profil importiert: ${currentProfile().profile.name}`)}catch(e){notify(`Import fehlgeschlagen: ${e.message}`,true)}}
-async function exportCurrent(){try{await sync();const p=currentProfile();const r=await fetch(`/api/export/${encodeURIComponent(p.manifest.profile_id)}`);if(!r.ok){const j=await r.json();throw Error(j.error)}const blob=await r.blob();download(blob,`${p.profile.name.replace(/[\\/:*?"<>|]/g,'_')}.simpliyprofile`);notify('Simpliy-Profil als ZIP-Container exportiert.')}catch(e){notify(e.message,true)}}
-function pickFile(accept,then){
-  const input=document.createElement('input');input.type='file';input.accept=accept;input.hidden=true;
-  input.addEventListener('change',()=>{const f=input.files[0];input.remove();if(f)then(f)});
-  document.body.append(input);input.click();
-}
-async function fileBase64(file){
-  const bytes=new Uint8Array(await file.arrayBuffer());let text='';
-  for(let i=0;i<bytes.length;i+=0x8000)text+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
-  return btoa(text);
-}
 
 
 
@@ -701,73 +687,11 @@ async function fileBase64(file){
 
 
 
-function isDraft(bundle){
-  // Auch eine Kopie aus einer Projektdatei bleibt gesperrt.
-  return bundle.manifest.profile_id===DRAFT_ID||bundle.manifest.source?.kind==='s3d-fff-partial-port';
-}
-function needsReview(bundle){
-  const source=bundle.manifest.source||{};
-  return !!(source.kind==='s3d-fff-partial-port'||source.from_draft||source.requires_review)&&!source.reviewed;
-}
-
-/** Manuelle Aenderungen dorthin schreiben, woher der Wert sonst kommt. */
-function absorbOverrides(bundle,proc){
-  for(const [key,value] of Object.entries(proc.overrides||{})){
-    const owner=orderedCats(bundle).reverse().map(c=>selectedOption(c,proc)).find(o=>Object.hasOwn(o?.assignments||{},key));
-    if(owner)owner.assignments[key]=value;
-    else bundle.profile.base_parameters[key]=value;
-  }
-  proc.overrides={};
-}
-
-function duplicateProfile(source){
-  const copy=clone(source);
-  copy.manifest.profile_id=id('profile');
-  copy.manifest.source={kind:'duplicated-in-simpliy',...(needsReview(source)?{from_draft:true}:{})};
-  copy.profile.name+=' – Kopie';
-  return copy;
-}
 
 
-const MODEL_EXT=['stl','3mf','obj','step','stp','amf'];
-async function importModels(dropped){
-  try{
-    if(!await ensureEngine())return;
-    const chosen=Array.isArray(dropped)?dropped:await invoke('choose_models');
-    if(!chosen.length)return;
-    models.remember();
-    setJobStatus('Modelle werden geladen');
-    const failed=[];
-    for(const file of chosen){
-      meshes.delete(file.path);
-      meshErrors.delete(file.path);
-      await loadMesh(file.path);
-      const mesh=meshes.get(file.path);
-      if(!mesh){failed.push(`${file.name}: ${meshErrors.get(file.path)}`);continue}
-      const model={...file,id:id('model'),plate:state.ui.active_plate};
-      models.placeFree(model);
-      state.models.push(model);
-      state.ui.selected_model_id=model.id;
-    }
-    setJobStatus('Bereit');
-    previewMode=false;
-    update();
-    if(failed.length)notify(failed.join('\n'),true);
-  }catch(e){
-    setJobStatus('Import fehlgeschlagen');
-    notify(String(e),true);
-  }
-}
 
-// Dateien aus dem Explorer auf das Fenster ziehen (Tauri meldet sie als Ereignis, nicht als HTML5-Drop).
-function droppedModels(paths){
-  const files=[],skipped=[];
-  for(const path of paths||[]){
-    const name=String(path).split(/[\\/]/).pop();
-    if(MODEL_EXT.includes(name.split('.').pop().toLowerCase()))files.push({path,name});else skipped.push(name);
-  }
-  return {files,skipped};
-}
+
+
 if(window.__TAURI__?.event?.listen)window.__TAURI__.event.listen('tauri://drag-drop',e=>{
   const {files,skipped}=droppedModels(e.payload?.paths);
   if(skipped.length)notify(`Kein unterstütztes Modellformat: ${skipped.join(', ')}`,true);
