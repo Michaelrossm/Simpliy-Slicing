@@ -34,7 +34,7 @@ import {parseAreas,parsePlates} from './core/printer-extras.js';
 import {syncNozzle} from './core/printer-setup.js';
 import {SUPPORT_MODES} from './ui/support-panel.js';
 import {supportCount, quickSupports} from './core/support-plate.js';
-import {settingProblem,BLOCK_ADVICE} from './core/advice.js';
+import {settingProblem} from './core/advice.js';
 let quickCache=null;
 import {createSupportClient} from './core/support-client.js';
 import {PaintMesh} from './core/paint-core.js';
@@ -75,6 +75,7 @@ const {zoneOf,zoneActive}=Z;
 import {renderPrinterManager,renderMaterialLibrary,renderAssign} from './ui/profile-ui.js';
 import {createConfigTransfer} from './actions/config-transfer.js';
 import {createJobPrepare} from './actions/job-prepare.js';
+import {createJobRun} from './actions/job-run.js';
 
 const $=(s,root=document)=>root.querySelector(s);
 const id=(p='id')=>`${p}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(10)),x=>x.toString(16).padStart(2,'0')).join('')}`;
@@ -272,7 +273,28 @@ const actionEnv={
   get zoneActive(){return zoneActive},
   get zoneOf(){return zoneOf},
   get zones(){return zones},
+  get addThumbnails(){return addThumbnails},
+  beginProgress:(...a)=>beginProgress(...a),
+  get cancelAll(){return cancelAll},set cancelAll(v){cancelAll=v},
+  endProgress:(...a)=>endProgress(...a),
+  get externalGcodePath(){return externalGcodePath},set externalGcodePath(v){externalGcodePath=v},
+  get gcodeEditor(){return gcodeEditor},
+  get jobPolling(){return jobPolling},set jobPolling(v){jobPolling=v},
+  get jobRunning(){return jobRunning},set jobRunning(v){jobRunning=v},
+  get pickedGcodeLine(){return pickedGcodeLine},set pickedGcodeLine(v){pickedGcodeLine=v},
+  get prepareJob(){return prepareJob},
+  set preview(v){preview=v},
+  get previewExternal(){return previewExternal},set previewExternal(v){previewExternal=v},
+  get previewPath(){return previewPath},set previewPath(v){previewPath=v},
+  get previewStamp(){return previewStamp},set previewStamp(v){previewStamp=v},
+  get previewView(){return previewView},
+  get previews(){return previews},
+  get readPacket(){return readPacket},
+  setProgress:(...a)=>setProgress(...a),
+  get stampPlate(){return stampPlate},
+  stopPlayback:(...a)=>stopPlayback(...a),
 };
+const {exportGcode,exportMeshes,exportProject,loadPreview,openGcodeFile,orderNote,pathPicked,renderExportDialog,runEngine,showPathAtLine,sliceAllPlates,sliceNow}=createJobRun(actionEnv);
 const {addThumbnails,layersOf,plateValues,prepareJob,stampPlate,supportOptimizationRevision,zonesOfSelected}=createJobPrepare(actionEnv);
 const {exportConfig,importConfigFile,importPrusa,loadEnginePrinters,processBundle}=createConfigTransfer(actionEnv);
 const colors=createColorActions(actionEnv);
@@ -1915,179 +1937,10 @@ if(window.__TAURI__?.event?.listen)window.__TAURI__.event.listen('tauri://drag-d
 
 
 
-const safeName=text=>text.replace(/[\\/:*?"<>|]/g,'_').trim()||'Druck';
-function timeStamp(){
-  const now=new Date(),two=n=>String(n).padStart(2,'0');
-  return `${now.getFullYear()}${two(now.getMonth()+1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
-}
-async function outputPath(extension,plate){
-  const first=plateModels(state,plate).find(m=>m.enabled!==false);
-  return invoke('choose_output',{name:`${safeName(first.name.replace(/\.[^.]+$/,''))}_${timeStamp()}`,extension});
-}
 
-function skippedNote(ignored){
-  const keys=ignored.filter(x=>!x.key.startsWith('simpliy.')).map(x=>x.key);
-  return keys.length?` · nicht übergeben: ${keys.join(', ')}`:'';
-}
 
-async function runEngine(prepared,plate,label=''){
-  const poll=setInterval(async()=>{try{const [text,percent]=await Promise.all([invoke('slicing_status'),invoke('slicing_progress')]);if(!jobPolling||!engineBusy)return;if(text)setJobStatus(label+text);setProgress(Number(percent)*.84||0)}catch{}},120);
-  let engineBusy=false,engineDone=false;
-  jobPolling=true;
-  try{
-    // Rust slict und prüft als Text und wandelt für binäre Ausgabe genau diesen Stand um.
-    const job=structuredClone(prepared.job),binary=job.config.configuration.printer_settings.binary_gcode===true;
-    setProgress(1);const started=invoke('slice_preview',{enginePath:state.engine_path,job});
-    setTimeout(()=>{engineBusy=jobPolling&&!engineDone},150);
-    const result=await started;const ascii={...result,output:result.preview||result.output};engineDone=true;engineBusy=false;setProgress(84);
-    await addThumbnails(ascii.output,plate);
-    const supportInfo=ascii.supportInfo||null;
-    if(cancelAll)throw Error('Slicing abgebrochen.');
-    if(binary)await addThumbnails(result.output,plate);
-    const first=plateModels(state,plate).find(m=>m.enabled!==false);
-    const name=`${safeName(first?.name?.replace(/\.[^.]+$/,'')||'Druck')}_${timeStamp()}.${binary?'bgcode':'gcode'}`;
-    setProgress(90);
-    features.outputs.set(plate,{path:result.output,previewPath:ascii.output,stamp:prepared.stamp,name,supportInfo,partBottom:Number(ascii.partBottom)||0,printOrder:ascii.printOrder||[],notes:ascii.notes||[],gapNote:(ascii.notes||[]).some(n=>n.startsWith('Hinweis: Die Engine hat etwa'))});
-    if(ascii.notes?.length)notify(ascii.notes.join('\n'));
-    if(ascii.printOrder?.length>1)notify(`Druckreihenfolge (sequentiell): ${ascii.printOrder.join(' → ')}`);
-    keepOutputFiles();
 
-    previews.delete(plate);
-    if(state.ui.active_plate===plate){preview=null;previewMode=false;previewPath='';previewStamp=''}
-    return result;
-  }finally{clearInterval(poll);jobPolling=false}
-}
-// Dateien aller gesliceten Platten vor dem Aufraeumen alter Vorschauen schuetzen (sonst fehlt der G-Code beim Senden/Anzeigen)
-/** Sequentieller Druck: tatsächliche Druckreihenfolge aus dem G-Code der Engine (Anzeige neben dem Dateinamen). */
-function orderNote(out){return (out?.printOrder?.length>1?' · Druckreihenfolge: '+out.printOrder.join(' → '):'')+(out?.gapNote?' · Hinweis: Schichten ohne druckbaren Inhalt ausgelassen (Wände zu dünn?)':'')}
-function keepOutputFiles(){const paths=[...features.outputs.values()].flatMap(o=>[o.path,o.previewPath]).filter(Boolean);return invoke('keep_previews',{paths}).catch(()=>{})}
-async function loadPreview(plate){
-  const out=features.outputs.get(plate);if(!out)return false;
-  let cached=previews.get(plate);
-  const displayPath=out.previewPath||out.path;
-  if(!cached||cached.path!==displayPath){
-    // Rust meldet das Einlesen als 95 bis 100.
-    const poll=jobRunning?setInterval(async()=>{
-      try{const percent=Number(await invoke('slicing_progress'));if(jobRunning&&percent>=95)setProgress(90+(percent-95)*1.8)}catch{}
-    },120):null;
-    try{
-      const data=readPreview(readPacket(await invoke('read_preview',{path:displayPath})));
-      cached={data,path:displayPath,stamp:out.stamp};
-    }finally{clearInterval(poll)}
-    previews.set(plate,cached);
-    if(previews.size>3)previews.delete(previews.keys().next().value);
-  }
-  if(state.ui.active_plate!==plate)return false;
-  previewExternal=false;preview=cached.data;previewPath=out.savedPath?'Export: '+out.savedPath:(out.name||'Druck')+' - nur Vorschau, noch nicht exportiert'+orderNote(out);previewStamp=cached.stamp;
-  stopPlayback();Object.assign(previewView,{layer:preview.layers.length-1,minLayer:0,role:'all',move:null});previewMode=true;return true;
-}
-/**
- * G-Code öffnen: nur ansehen und analysieren. Die Datei wird gelesen (.gcode, unkomprimiertes .bgcode) und in der G-Code-Ansicht gezeigt;
- * sie wird nicht verändert, nicht als Ergebnis der Platte geführt und nicht exportiert oder gesendet.
- */
-/** Editor → 3D: die Bahn, die zu einer Zeile des G-Codes gehört, in der Vorschau zeigen (Schicht und Weg innerhalb der Schicht). */
-function showPathAtLine(line){
-  const lines=preview?.data?.line;
-  if(!lines?.length){notify('Die Vorschau enthält keine Zeilenzuordnung. Bitte den G-Code neu analysieren.',true);return}
-  let lo=0,hi=lines.length;while(lo<hi){const mid=(lo+hi)>>1;if(lines[mid]<line-1)lo=mid+1;else hi=mid}
-  if(lo>=lines.length){notify(`Ab Zeile ${line} gibt es keine druckende Bahn.`,true);return}
-  let layer=0;while(layer<preview.layers.length-1&&preview.layers[layer].end<=lo)layer++;
-  const first=layer?preview.layers[layer-1].end:0;
-  stopPlayback();Object.assign(previewView,{layer,minLayer:layer,role:'all',move:lo-first+1});previewMode=true;
-  setJobStatus(`Zeile ${lines[lo]+1}: Schicht ${layer+1}, Weg ${lo-first+1} (die Anzeige reicht bis zu diesem Weg)`);render();
-}
-/** 3D → Editor: Bahn angeklickt (Strg+Klick: Editor an dieser Zeile öffnen). */
-function pathPicked(index,edit){
-  const lines=preview?.data?.line;if(!lines||index==null||lines[index]===undefined)return;
-  pickedGcodeLine=lines[index]+1;
-  let layer=0;while(layer<preview.layers.length-1&&preview.layers[layer].end<=index)layer++;
-  setJobStatus(`Bahn: G-Code-Zeile ${pickedGcodeLine}, Schicht ${layer+1}, ${preview.roles?.[preview.data.role[index]]||'Weg'} (Strg+Klick öffnet den Editor an dieser Zeile)`);
-  if(edit){gcodeEditor.openAtLine(pickedGcodeLine);pickedGcodeLine=0}
-  render();
-}
-async function openGcodeFile(){
-  if(jobRunning)return notify('Während des Slicens kann keine Datei geöffnet werden.',true);
-  try{
-    const path=await invoke('choose_gcode',{title:'G-Code öffnen'});if(!path)return;
-    setJobStatus('G-Code wird gelesen');
-    const data=readPreview(readPacket(await invoke('read_preview',{path})));
-    preview=data;previewExternal=true;previewPath='Geöffnet (nur lesen): '+path.split(/[\\/]/).pop();previewStamp='';externalGcodePath=path;
-    stopPlayback();Object.assign(previewView,{layer:preview.layers.length-1,minLayer:0,role:'all',move:null});previewMode=true;
-    setJobStatus('G-Code geöffnet: '+preview.layers.length+' Schichten');render();
-  }catch(e){setJobStatus('G-Code konnte nicht geöffnet werden');notify(String(e),true)}
-}
-async function sliceNow(){
-  if(jobRunning)return;jobRunning=true;cancelAll=false;
-  try{const plate=state.ui.active_plate,prepared=await prepareJob(plate);if(!prepared)return;
-    beginProgress();setJobStatus('Slicing wird vorbereitet');render();await runEngine(prepared,plate);
-    setJobStatus('Vorschau wird geladen');const shown=await loadPreview(plate);setProgress(100);
-    const supports=features.outputs.get(plate)?.supportInfo;
-    // Die Hinweise der Vorschau stehen vorn, damit diese Meldung sie nicht verdrängt.
-    const messages=[...(features.outputs.get(plate)?.notes||[]),...(prepared.supportNotes||[]),...(supports?.warning?[supports.warning]:[])];
-    if(messages.length)notify(messages.join('\n'),!!supports?.warning||prepared.warned);
-    setJobStatus(`${shown?'Vorschau bereit: '+preview.layers.length+' Schichten':'Platte vorbereitet'}${supports?' · '+supports.text:''}${skippedNote(prepared.ignored)}`);
-  }catch(e){setJobStatus(String(e).split('\n').slice(0,2).join(' '));notify(String(e),true)}finally{jobRunning=false;endProgress();render()}
-}
-async function sliceAllPlates(){
-  if(jobRunning)return;const plates=state.plates.filter(p=>plateModels(state,p.id).some(m=>m.enabled!==false));
-  if(!plates.length)return notify('Auf keiner Platte liegt ein Modell zum Drucken.',true);
-  jobRunning=true;cancelAll=false;let done=0;
-  try{const jobs=[];for(const plate of plates){const prepared=await prepareJob(plate.id);if(!prepared){setJobStatus(`Nicht gestartet: ${plate.name}`);return}jobs.push({plate,prepared})}
-    beginProgress(0,jobs.length);render();for(const [i,{plate,prepared}] of jobs.entries()){if(cancelAll)break;beginProgress(i,jobs.length);await runEngine(prepared,plate.id,`Platte ${i+1}/${jobs.length}: `);done++}
-    if(features.outputs.has(state.ui.active_plate))await loadPreview(state.ui.active_plate);
-    const warnings=jobs.flatMap(({plate})=>{
-      const warning=features.outputs.get(plate.id)?.supportInfo?.warning;
-      return warning?[`${plate.name}: ${warning}`]:[];
-    });
-    const messages=[...(features.outputs.get(state.ui.active_plate)?.notes||[]),...jobs.flatMap(j=>j.prepared.supportNotes||[]),...warnings];
-    if(messages.length)notify(messages.join('\n'),warnings.length>0||jobs.some(j=>j.prepared.warned));
-    setJobStatus(cancelAll?`Abgebrochen, ${done} von ${jobs.length} Platten vorbereitet`:`${done} Platten vorbereitet; noch nicht exportiert`);
-  }catch(e){setJobStatus(`${done} von ${plates.length} Platten fertig. ${String(e).split('\n')[0]}`);notify(String(e),true)}finally{jobRunning=false;endProgress();render()}
-}
-async function exportGcode(){
-  const plate=state.ui.active_plate,out=features.outputs.get(plate);
-  if(!out)return notify('Bitte zuerst diese Platte slicen.',true);
-  if(out.stamp!==stampPlate(plate))return notify('Die Vorschau ist veraltet. Bitte vor dem Export neu slicen.',true);
-  const info=out.supportInfo;
-  if(info?.blocking?.length)return notify(`Export gesperrt: ${info.blocking.join(', ')}.\n${info.warning}\n${BLOCK_ADVICE}`,true);
-  if(info?.warning&&!await confirmRemove(`${info.warning}\n\nG-Code trotzdem speichern?`))return;
-  try{const extension=out.name?.toLowerCase().endsWith('.bgcode')?'bgcode':'gcode';const name=(out.name||'Druck.gcode').replace(/\.(?:bgcode|gcode)$/i,'');const path=await invoke('choose_output',{name,extension});if(!path)return;
-    await invoke('export_preview',{source:out.path,output:path});out.savedPath=path;if(previewMode)previewPath='Export: '+path;setJobStatus(`G-Code gespeichert: ${path}`);render();
-  }catch(e){notify(String(e),true)}
-}
 
-function renderExportDialog(){
-  const row=(format,title,text)=>`<button class="full export-choice" data-action="export-as" data-format="${format}"><strong>${title}</strong><span>${text}</span></button>`;
-  return `<div class="export-dialog">${row('3mf','3MF','Projekt mit Einstellungen, Bemalung und Stützen')}${row('stl','STL','Nur die Geometrie der Modelle in Bettlage')}${row('obj','OBJ','Nur die Geometrie, je Modell ein benanntes Objekt')}</div>`;
-}
-async function exportMeshes(format){
-  try{
-    const plate=state.ui.active_plate;
-    const prepared=await prepareJob(plate,{quiet:true});
-    if(!prepared)return;
-    const output=await outputPath(format,plate);
-    if(!output)return;
-    const notes=await invoke('export_mesh',{enginePath:state.engine_path,job:prepared.job,output});
-    if(notes.length)notify(notes.join('\n'));
-    setJobStatus(`${format.toUpperCase()} gespeichert: ${output}`);
-  }catch(e){
-    notify(String(e),true);
-  }
-}
-
-async function exportProject(){
-  try{
-    const plate=state.ui.active_plate;
-    const prepared=await prepareJob(plate);
-    if(!prepared)return;
-    const output=await outputPath('3mf',plate);
-    if(!output)return;
-    await invoke('export_project',{enginePath:state.engine_path,job:prepared.job,output});
-    setJobStatus(`3MF gespeichert: ${output}`);
-  }catch(e){
-    notify(String(e),true);
-  }
-}
 
 function layerFor(model,mesh){
   const painted=Object.values(model.paint||{}).some(layer=>Object.keys(layer).length);
