@@ -30,11 +30,8 @@ import {libraryValues,effectiveBed} from './core/print-job.js';
 import {placement} from './core/geometry.js';
 import {parseAreas,parsePlates} from './core/printer-extras.js';
 import {syncNozzle} from './core/printer-setup.js';
-import {SUPPORT_MODES} from './ui/support-panel.js';
-import {supportCount} from './core/support-plate.js';
 import {settingProblem} from './core/advice.js';
 let quickCache=null;
-import {createSupportClient} from './core/support-client.js';
 import {ensurePlates,plateModels,plateProcesses} from './core/plate-plan.js';
 import {createFeatures} from './ui/features.js';
 import {renderMaterials} from './ui/feature-panels.js';
@@ -75,6 +72,7 @@ import {createJobPrepare} from './actions/job-prepare.js';
 import {createJobRun} from './actions/job-run.js';
 import {createMainView} from './ui/main-view.js';
 import {createScene} from './ui/scene.js';
+import {createSupportEditing} from './actions/support-editing.js';
 
 const $=(s,root=document)=>root.querySelector(s);
 const id=(p='id')=>`${p}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(10)),x=>x.toString(16).padStart(2,'0')).join('')}`;
@@ -327,7 +325,12 @@ const actionEnv={
   scheduleRender:(...a)=>scheduleRender(...a),
   get viewWarnings(){return viewWarnings},set viewWarnings(v){viewWarnings=v},
   get zonesOfSelected(){return zonesOfSelected},
+  currentBed:(...a)=>currentBed(...a),
+  get layersOf(){return layersOf},
+  get supportOptimizationRevision(){return supportOptimizationRevision},
+  get supportTabs(){return supportTabs},
 };
+const {changeSupportSetting,dockContext,onSupportPick,onSupportWipe,setSupportMode,supportAction,supportPreview,supports}=createSupportEditing(actionEnv);
 const {adoptBed,bedDecorButtons,bedHint,fileStamps,fileWatch,loadMesh,reloadMesh,showScene,watchOriginals,watchedPaths}=createScene(actionEnv);
 const {metricUnit,render,showMoves,stopPlayback,syncPrinterView,togglePlayback}=createMainView(actionEnv);
 const {exportGcode,exportMeshes,exportProject,loadPreview,openGcodeFile,orderNote,pathPicked,renderExportDialog,runEngine,showPathAtLine,sliceAllPlates,sliceNow}=createJobRun(actionEnv);
@@ -1091,173 +1094,8 @@ function sectionCenter(orientation){
  return clampSectionPosition((range[0]+range[1])/2,bed,orientation);
 }
 
-const supports=createSupportClient({
-  invoke,
-  meshes:()=>meshes,
-  resolve(plate){
-    const layers=layersOf(plate),fallback=activeProcess();
-    return model=>{
-      const id=model.process||fallback?.id,layer=layers.find(l=>l.process.id===id)||layers[0];
-      return {...baseFlat,...layer?.values,...model.settings};
-    };
-  },
-  changed:()=>scheduleRender(),
-  failed:text=>notify(text,true),
-});
 
-function supportContext(model){
-  if(!model)return {model:null,mode:supportMode};
-  const view=supports.views().get(model.id),stored=model.straightSupports;
-  return {
-    model,settings:supports.settings(model),schema:supports.schema(),mode:supportMode,tabs:supportTabs,
-    automatic:stored?.automatic||[],manual:stored?.manual||[],count:supportCount(model),
-    ready:meshes.has(model.path)&&model.enabled!==false,
-    stale:!!view?.stale,cut:(model.volumes||[]).some(v=>v.cut),fallback:view?.fallback||0,substituted:view?.substituted||0,skipped:view?.skipped||0,
-  };
-}
-function supportSource({allowCut=false}={}){
-  const model=selectedModel(),mesh=model&&meshes.get(model.path);
-  if(!model||!mesh||model.enabled===false){notify('Zuerst ein geladenes, aktives Modell auswählen.',true);return null;}
-  if(!allowCut&&(model.volumes||[]).some(v=>v.cut)){
-    notify('Bei geschnittenen Modellen ist die eigene Stützenerzeugung noch nicht verfügbar.',true);return null;
-  }
-  return {model,mesh,bed:currentBed()};
-}
-function setSupportMode(mode){
-  if(mode!=='none'&&!SUPPORT_MODES[mode])return;
-  supportMode=supportMode===mode?'none':mode;
-  supportMoving=null;
-  state.ui.tool='supports';
-  state.ui.dock_open=true;
-  update();
-}
-function supportScope(model){
-  const plate=state.ui.active_plate;
-  return {model,plate,models:()=>plateModels(state,plate),bed:currentBed};
-}
-async function supportPreview(point){
-  const model=selectedModel();
-  if(!model||!meshes.has(model.path)||model.id!==point.modelId||(model.volumes||[]).some(v=>v.cut))return null;
-  try{return await supports.hover(supportScope(model),supportMode,!!supportMoving,{kind:point.kind,xyz:point.xyz})}
-  catch{return null}
-}
-/** @returns Antwort aus Rust oder null */
-async function editSupports(model,op,failure='Stützen'){
-  try{
-    return await supports.edit(supportScope(model),op,answer=>{
-      if(answer.data){models.remember();model.straightSupports=answer.data;update()}
-      if(answer.notice)notify(answer.notice,!!answer.error);
-    });
-  }catch(error){
-    notify(`${failure}: ${error.message||error}`,true);
-    scheduleRender();
-    return null;
-  }
-}
-const editStamp=()=>Date.now().toString(36);
-async function onSupportPick(point){
-  if(!SUPPORT_MODES[supportMode])return;
-  const source=supportSource();if(!source)return;
-  const {model}=source,mode=supportMode,moving=supportMoving;
-  if(point.modelId!==model.id){notify('Bitte zuerst das zugehörige Modell auswählen.',true);return;}
-  const at={kind:point.kind,xyz:point.xyz},stamp=editStamp(),area=mode.endsWith('area');
-  const op=mode==='add'?{op:'add',point:at,id:`manual-${id('pillar')}`}
-    :mode==='fill'?{op:'fill',point:at,id:`manual-${id('area')}`}
-    :mode==='move'?(moving?{op:'move',support:moving.id,point:at,stamp}:{op:'select',point:at})
-    :mode==='take'?{op:'take',point:at}
-    :mode==='lock'?{op:'lock',point:at,stamp}
-    :mode.startsWith('remove')?{op:'remove',point:at,area}
-    :{op:'edit',point:at,area,stamp};
-  const answer=await editSupports(model,op);
-  if(!answer||answer.error||supportMode!==mode||selectedModel()!==model)return;
-  if(mode==='move')supportMoving=answer.selected||null;
-  else if(mode==='take')supportMode='none';
-  else return;
-  update();
-}
-async function onSupportWipe(points){
-  const source=supportSource();if(!source||supportMode!=='wipe')return;
-  const {model}=source;
-  const own=points.filter(p=>p.modelId===model.id).map(p=>({kind:p.kind,xyz:p.xyz}));
-  if(!own.length){notify('Bitte zuerst das zugehörige Modell auswählen.',true);return;}
-  await editSupports(model,{op:'wipe',points:own});
-}
-async function changeSupportSetting(key,value){
-  const source=supportSource();if(!source)return;
-  await editSupports(source.model,{op:'setting',key,value,stamp:editStamp(),keep:supportTabs.view==='manual'},'Ungültige Stützeneinstellung');
-}
-/** @returns true, wenn die Aktion hierher gehoert */
-function supportAction(action){
-  if(action==='support-add'){setSupportMode('add');return true;}
-  if(action==='support-remove'){setSupportMode('remove');return true;}
-  if(action==='support-edit-all'||action==='support-generate'){
-    const source=supportSource();
-    if(source)editSupports(source.model,{op:action.slice('support-'.length),stamp:editStamp()});
-    return true;
-  }
-  // Alte/geblockte Stützen lassen sich auch ohne geladenes Netz entfernen.
-  if(action==='support-clear-auto'||action==='support-clear-all'){
-    const model=selectedModel(),stored=model?.straightSupports,all=action==='support-clear-all';
-    if(!stored||!(all?supportCount(model):stored.automatic?.length))return true;
-    models.remember();
-    model.straightSupports={...stored,automatic:[],manual:all?[]:stored.manual||[],erased:[],incomplete:false};
-    if(all)supportMode='none';
-    update();return true;
-  }
-  if(action==='support-export'){exportSupports();return true;}
-  if(action==='support-optimize'){
-    if(jobRunning)return true;
-    const source=supportSource();
-    if(source){
-      const scope=supportScope(source.model);
-      supportOptimizationRevision.set(scope.plate,(supportOptimizationRevision.get(scope.plate)||0)+1);
-      supports.optimize({models:scope.models(),plate:scope.plate,bed:source.bed,
-        marks:supports.settings(source.model).detectMinima?source.model.id:null});
-      scheduleRender();
-    }
-    return true;
-  }
-  return false;
-}
-async function exportSupports(){
-  const source=supportSource({allowCut:true});if(!source)return;
-  const {model,bed}=source,plate=state.ui.active_plate;
-  try{
-    await supports.settled();
-    const data=await invoke('support_stl',{plate:supports.request(plateModels(state,plate),plate,bed),id:model.id});
-    download(new Blob([data instanceof ArrayBuffer?data:new Uint8Array(data)],{type:'model/stl'}),`${model.name.replace(/\.[^.]+$/,'')}-stuetzen.stl`);
-    notify(`${supportCount(model)} Stützen als STL exportiert.`);
-  }catch(error){notify(`Stützen: ${error.message||error}`,true)}
-}
 
-function dockContext(values){
-  const model=selectedModel();
-  const bed=effectiveBed(baseFlat,values,catalogByKey);
-  const ctx={
-    model,
-    byKey:catalogByKey,
-    paint:toolOptions,
-    support:supportContext(model),
-    section:sectionState,sectionRange:sectionRange(bed,sectionState.orientation),
-    tools:toolCount(),
-    featurePanel:['text','measure','repair'].includes(state.ui.tool)?features.panel(state.ui.tool):undefined,
-    uniform:toolOptions.uniform,
-    meshError:model&&(meshErrors.get(model.path)||(!model.path?'Datei bitte neu importieren.':!state.engine_path?'Prusa-Pfad fehlt.':'')),
-    printer:state.ui.prusa_preset?.printer||state.printers.find(x=>x.id===state.active_printer_id)?.name||'Keiner',
-    bedText:`${bed.maxX-bed.minX} × ${bed.maxY-bed.minY} × ${bed.height} mm`,
-  };
-  const mesh=model&&meshes.get(model.path);
-  if(mesh){
-    const box=placement(model,mesh,bed);
-    const axis=toolOptions.cutAxis,lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
-    for(let i=0;i<mesh.vertices.length;i++){lo[i%3]=Math.min(lo[i%3],mesh.vertices[i]);hi[i%3]=Math.max(hi[i%3],mesh.vertices[i])}
-    let height=0;
-    for(let i=2;i<mesh.vertices.length;i+=3)height=Math.max(height,mesh.vertices[i]);
-    const extent=axis===2?height:hi[axis]-lo[axis];
-    Object.assign(ctx,{size:box.size,position:[box.offset[0],box.offset[1],Number.isFinite(Number(model.bedZ))?Number(model.bedZ):-(Number(model.sink)||0)],meshHeight:extent,cutHeight:Math.min(toolOptions.cutHeight??extent/2,extent),cutAxis:axis,cutTilt:toolOptions.cutTilt});
-  }
-  return ctx;
-}
 
 // Druckeransicht: Weboberflaeche als eigene Webansicht ueber der Ansichtsflaeche (kein zweites Fenster).
 let printerView=false,printerShown=false;
