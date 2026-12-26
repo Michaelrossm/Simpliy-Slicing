@@ -8,10 +8,13 @@
     "dev": "tauri dev",
     "build": "tauri build",
     "check:js": "node tools/check-js.mjs",
+    "lint": "eslint frontend",
     "test": "node --test tests/*.test.mjs tests/*.test.js"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.0.0"
+    "@tauri-apps/cli": "^2.0.0",
+    "eslint": "^9.39.5",
+    "globals": "^17.15.1"
   },
   "dependencies": {
     "three": "^0.187.0"

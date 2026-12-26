@@ -599,7 +599,7 @@ export function createFeatures(env) {
         text[d.text] = ['height', 'depth', 'angle', 'tool'].includes(d.text) ? Number(el.value) : el.value;
         guarded(changeText);
       } else if (d.repair === 'simplify') {
-        simplifyTolerance = target.value;
+        simplifyTolerance = el.value;
       } else if (d.repair === 'undersize') {
         const value = Number(String(el.value).replace(',', '.'));
         if (value >= 0 && value <= 2) undersize = value;
