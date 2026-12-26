@@ -27,7 +27,6 @@ import {createModelActions} from './core/model-actions.js';
 import {effectiveBed} from './core/print-job.js';
 import {placement} from './core/geometry.js';
 import {parseAreas,parsePlates} from './core/printer-extras.js';
-import {syncNozzle} from './core/printer-setup.js';
 import {settingProblem} from './core/advice.js';
 let quickCache=null;
 import {ensurePlates,plateModels,plateProcesses} from './core/plate-plan.js';
@@ -73,6 +72,7 @@ import {createScene} from './ui/scene.js';
 import {createSupportEditing} from './actions/support-editing.js';
 import {createSelectionMenus} from './actions/selection-menus.js';
 import {createSettingValues} from './actions/setting-values.js';
+import {createEngineBase} from './actions/engine-base.js';
 
 const $=(s,root=document)=>root.querySelector(s);
 const id=(p='id')=>`${p}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(10)),x=>x.toString(16).padStart(2,'0')).join('')}`;
@@ -338,7 +338,16 @@ const actionEnv={
   orderedCats:(...a)=>orderedCats(...a),
   pendingOf:(...a)=>pendingOf(...a),
   selectedOption:(...a)=>selectedOption(...a),
+  set baseConfig(v){baseConfig=v},
+  set baseError(v){baseError=v},
+  set baseFlat(v){baseFlat=v},
+  set baseLoading(v){baseLoading=v},
+  catalogData:(...a)=>catalogData(...a),
+  get migrating(){return migrating},set migrating(v){migrating=v},
+  get resolveLegacy(){return resolveLegacy},
+  set toolAsked(v){toolAsked=v},
 };
+const {autoPickPrusa,baseName,catalogDefaults,enginePreset,ensureEngine,fillTool,loadBase,onlyTool,presetReady,reconcileNozzles,syncPrusaPrinter}=createEngineBase(actionEnv);
 const {applyAuto,autoList,catName,commitPending,newAutoOption,parseValue,resolve,resolveLegacy,storeActiveAutos,storeAuto,switchAutoOption,vtext,writeSetting}=createSettingValues(actionEnv);
 const {assignByClick,copyMany,deleteProcesses,duplicateModels,duplicateProcesses,markedModels,markedProcesses,modelMenu,processLegend,processMenu,removeModels,selectModel,selectProcess,selectionKey,typing}=createSelectionMenus(actionEnv);
 const {changeSupportSetting,dockContext,onSupportPick,onSupportWipe,setSupportMode,supportAction,supportPreview,supports}=createSupportEditing(actionEnv);
@@ -489,29 +498,6 @@ function firstLayerFields(printer){return printer&&printer.first_layer_emulation
 let catalogCache=null;
 let catalogEntriesSync=[];
 const catalogData=()=>catalogCache??=Promise.all([fetch('./printer-catalog.json').then(r=>r.json()).catch(()=>[]),fetch('./cr3d-materials.json').then(r=>r.json()).catch(()=>[])]);
-/** Drucker, die vor dieser Funktion angelegt wurden: Katalogvorgaben für die erste Schicht und die Düse nachtragen (nur wenn noch nicht gesetzt). */
-async function catalogDefaults(printer){
-  if(!printer?.catalog_id||printer.first_layer_scripts!==undefined)return;
-  const [catalog]=await catalogData();const entry=catalog.find(e=>e.id===printer.catalog_id);
-  if(entry?.firstLayerScripts?.length){printer.first_layer_scripts=[...entry.firstLayerScripts];printer.first_layer_emulation??=true}else printer.first_layer_scripts=[];
-}
-/**
- * Nachträglicher Düsenwechsel: Hat ein Prozess eine andere Düse als die, deren Herstellerwerte im Druckerprofil stehen, werden Skripte, Maschinenwerte,
- * Rückzug und Materialwerte auf die neue Düse gebracht; Handänderungen bleiben. Läuft nach OK im Prozessdialog und vor jedem Slicen
- * (der Dialog arbeitet auf einem Schnappschuss, „Abbrechen“ stellt Prozesse zurück: Drucker werden erst bei bestätigter Änderung angepasst).
- */
-async function reconcileNozzles(){
-  const done=new Set();
-  for(const proc of state.processes||[]){
-    const printer=proc.values&&printerOf(proc);const size=Number(proc.values?.nozzle_diameter);
-    if(!printer?.catalog_id||!(size>0)||done.has(printer.id))continue;
-    const [catalog,database]=await catalogData();const entry=catalog.find(e=>e.id===printer.catalog_id);if(!entry)continue;
-    const result=syncNozzle(printer,entry,size,{processes:(state.processes||[]).filter(p=>printerOf(p)?.id===printer.id),database});
-    if(!result)continue;
-    done.add(printer.id);update();
-    notify(`Düse ${result.from} → ${result.to} mm: ${result.updated.length} Herstellerwerte aktualisiert${result.kept.length?`, ${result.kept.length} von Hand geänderte bleiben (${result.kept.slice(0,3).join(', ')}${result.kept.length>3?' …':''})`:''}.`);
-  }
-}
 
 
 function notify(message,error=false){
@@ -588,150 +574,14 @@ async function closeRequested(){
 
 const currentBed=()=>effectiveBed(baseFlat,plateValues(),catalogByKey);
 
-// Engine-Geruest: nur Struktur (Werkzeuge, Hardware). Alle Werte kommen aus Drucker und Prozess.
-function enginePreset(){
-  const complete=p=>p?.printer&&p.print&&p.tool&&p.filament;
-  // Simpliy besitzt den Drucker: die Engine bekommt nur die neutrale Grundlage mit der Werkzeuganzahl des Druckers.
-  if(state.profile_schema>=P.SCHEMA)return P.neutralSkeleton(P.toolsOf(printerOf(mainProcess())?.engine));
-  if(complete(state.ui.prusa_preset))return state.ui.prusa_preset;
-  // Erststart ohne gewaehlte Grundlage: neutrale Simpliy-Grundlage verwenden, dann ist alles sofort einsatzbereit.
-  if(!state.ui.prusa_preset?.printer)return {...P.neutralSkeleton(1),technology:'FFF',extruders:1};
-  return null;
-}
-function presetReady(){return !!enginePreset()}
-function syncPrusaPrinter(){
-  if(!(state.profile_schema>=P.SCHEMA))return;
-  const p=state.ui.prusa_preset;
-  if(!(p?.printer&&p.print&&p.tool&&p.filament))return;
-  let pr=state.printers.find(x=>x.prusa_profile===p.printer&&x.settings);
-  if(!pr){
-    pr={...P.makePrinter({name:p.printer,base:{},byKey:catalogByKey,skeleton:p,taken:state.printers.map(x=>x.id)}),manufacturer:'Prusa-Profil (übernommen)',prusa_profile:p.printer,needs_settings:true};
-    state.printers.push(pr);
-  }
-  pr.engine=clone(p);
-  // Eine Platte, ein Drucker: alle Prozesse der Platte wechseln mit.
-  for(const l of layersOf(state.ui.active_plate))if(l.process.values)l.process.printer_id=pr.id;
-  const proc=activeProcess();if(proc.values)proc.printer_id=pr.id;
-}
 
-// Hat das Druckprofil nur ein Werkzeugprofil (bei Einzelwerkzeug-Druckern „no tool“), gibt es nichts zu waehlen.
-// Gibt es nur eine Möglichkeit (z. B. beim neutralen Simpliy-Drucker), wird sie gleich gewählt.
-function onlyFilament(print){
-  const list=[...new Set(prusaProfiles.find(p=>p.name===print)?.filament_profiles||[])];
-  return list.length===1?list[0]:'';
-}
-function autoPickPrusa(){
-  const sel=state.ui.prusa_preset;if(!sel)return;
-  if(!sel.print&&prusaProfiles.length===1)sel.print=prusaProfiles[0].name;
-  if(sel.print&&!sel.tool)sel.tool=onlyTool(sel.print);
-  if(sel.print&&!sel.filament)sel.filament=onlyFilament(sel.print);
-  if(sel.tool&&sel.filament)syncPrusaPrinter();
-}
-function onlyTool(print){
-  const tools=prusaProfiles.find(p=>p.name===print)?.tool_print_profiles||[];
-  return tools.length===1?tools[0]:'';
-}
 
 let toolAsked='';
-async function fillTool(){
-  const p=state.ui.prusa_preset;
-  if(!p?.printer||!p.print||p.tool||!window.__TAURI__||!state.engine_path)return;
-  toolAsked=JSON.stringify([p.printer,p.print]);
-  try{
-    if(!prusaProfiles.some(x=>x.name===p.print)){
-      const answer=await invoke('query_prusa_profiles',{enginePath:state.engine_path,printer:p.printer});
-      if(state.ui.prusa_preset!==p)return;
-      prusaProfiles=answer.print_profiles||[];
-    }
-    const tool=onlyTool(p.print);
-    if(tool&&!p.tool){p.tool=tool;update()}
-  }catch{}
-}
 
-function baseName(){
-  const p=enginePreset();
-  if(!presetReady())return 'Nicht gewählt. Zum Slicen wird ein Drucker- und Materialprofil benötigt.';
-  if(baseError)return `Fehler: ${baseError}`;
-  if(!baseConfig)return 'Wird geladen …';
-  return `${p.printer}  /  ${p.print}  /  ${p.filament}`;
-}
 
 let migrating=false;
-async function maybeMigrate(){
-  if(migrating||!state||state.profile_schema>=P.SCHEMA||!baseFlat)return;
-  migrating=true;
-  try{
-    // Vorher sichern: Die Umstellung ergaenzt den Arbeitsbereich, alte Felder bleiben.
-    if(window.__TAURI__)await invoke('backup_workspace').catch(()=>{});
-    const notes=P.migrate(state,{byKey:catalogByKey,base:baseFlat,skeleton:enginePreset(),
-      resolveOld:proc=>{const b=state.profiles.find(x=>x.manifest.profile_id===proc.profile_id);return b?resolveLegacy(b,proc).values:{}}});
-    if(notes.length){update();notify(`Profilverwaltung umgestellt (Sicherung angelegt): ${notes.length} Einträge übernommen.`)}
-  }finally{migrating=false}
-}
 
-// Einmalig: Auto-Konfiguration Qualitaet heisst Schichthoehe, die frueher erzeugten Standard-Qualitaeten werden durch
-// eigene Schichthoehen-Optionen ersetzt. Importierte Qualitaeten bleiben. Prozesswerte bleiben unveraendert.
-async function upgradeLayerHeights(){
-  if(!(state.profile_schema>=P.SCHEMA)||state.layer_scheme>=1)return;
-  if(window.__TAURI__)await invoke('backup_workspace').catch(()=>{});
-  const map={Entwurf:'layer-30',Schnell:'layer-25',Standard:'layer-20',Fein:'layer-15','Hochpräzision':'layer-10'};
-  let replaced=0;
-  for(const pr of state.printers||[]){
-    const old=(pr.qualities||[]).filter(q=>/^quality-\d$/.test(q.id)&&q.name in map);
-    const fresh=P.defaultQualities({...baseFlat,...(pr.settings||{})});
-    const moved=Object.fromEntries(old.map(q=>[q.id,fresh.some(f=>f.id===map[q.name])?map[q.name]:'layer-20']));
-    // Bereits erzeugte Schichthoehen (z. B. aus der Migration) nicht doppelt anlegen.
-    pr.qualities=[...fresh,...(pr.qualities||[]).filter(q=>!old.includes(q)&&!q.generated&&!/^layer-\d+$/.test(q.id))];
-    if(!pr.qualities.some(q=>q.id===pr.default_quality))pr.default_quality=moved[pr.default_quality]||'layer-20';
-    for(const proc of state.processes||[]){
-      if(proc.printer_id!==pr.id)continue;
-      if(moved[proc.quality_id])proc.quality_id=moved[proc.quality_id];
-      // Zeigt der Prozess auf eine Qualitaet, die dieser Drucker nicht hat: die Schichthoehe, die seinem Wert entspricht.
-      if(!pr.qualities.some(q=>q.id===proc.quality_id)){
-        const layer=Number(proc.values?.layer_height);
-        const match=pr.qualities.find(q=>q.generated&&Math.abs(Number(q.values.layer_height)-layer)<1e-6);
-        if(match)proc.quality_id=match.id;
-      }
-    }
-    replaced+=old.length;
-  }
-  for(const c of state.auto_categories||[])if(c.id==='quality'&&(!c.name||c.name==='Qualität'))c.name='Schichthöhe';
-  if(state.auto_labels?.quality==='Qualität')state.auto_labels.quality='Schichthöhe';
-  state.layer_scheme=1;
-  update();
-  notify(`Auto-Konfiguration „Schichthöhe“ eingerichtet (Sicherung angelegt): ${replaced} alte Standard-Qualitäten ersetzt, eingestellte Prozesswerte unverändert.`);
-}
 
-function loadBase(){
-  const preset=enginePreset();
-  const key=state.engine_path&&preset?JSON.stringify([state.engine_path,preset]):'';
-  if(key===baseKey)return baseLoading;
-  baseKey=key;
-  baseConfig=baseFlat=null;
-  baseError='';
-  if(!key||!window.__TAURI__)return (baseLoading=null);
-  baseLoading=(async()=>{
-    try{
-      const config=await invoke('engine_base_config',{enginePath:state.engine_path,preset});
-      if(key!==baseKey)return;
-      baseConfig=config;
-      baseFlat=baseValues(config);
-      await maybeMigrate();
-      await upgradeLayerHeights();
-      if(!(state.nozzle_scheme>=1)){if(window.__TAURI__)await invoke('backup_workspace').catch(()=>{});}
-      if(P.ensureNozzleAuto(state)){update();notify('Auto-Konfiguration „Düsendurchmesser“ eingerichtet (0,25 bis 1 mm). Sie steuert nur den Düsendurchmesser; Prozesswerte bleiben unverändert.')}
-      // Neu uebernommener Prusa-Drucker: alle Druckerwerte jetzt aus dem Geruest, danach gehoeren sie Simpliy.
-      const fresh=state.profile_schema>=P.SCHEMA&&printerOf(mainProcess());
-      if(fresh?.needs_settings){fresh.settings=P.pick(baseFlat,catalogByKey,['printer']);fresh.qualities=P.defaultQualities(baseFlat);delete fresh.needs_settings;update()}
-    }catch(e){
-      if(key!==baseKey)return;
-      baseError=String(e);
-      notify(baseError,true);
-    }
-    scheduleRender();
-  })();
-  return baseLoading;
-}
 
 
 
@@ -1085,19 +935,6 @@ function duplicateProfile(source){
   return copy;
 }
 
-async function ensureEngine(){
-  if(state.engine_path)return true;
-  const found=await fetch('/api/engine').then(r=>r.json()).catch(()=>({}));
-  if(found.detected?.length){
-    state.engine_path=found.detected[0];
-    markSave();
-    return true;
-  }
-  openModal('engine');
-  render();
-  notify('Bitte zuerst den PrusaSlicer-Pfad wählen.',true);
-  return false;
-}
 
 const MODEL_EXT=['stl','3mf','obj','step','stp','amf'];
 async function importModels(dropped){
