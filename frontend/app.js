@@ -1,7 +1,7 @@
 import {sectionRange, clampSectionPosition} from './core/section.js';
 import {visibleProcesses} from './core/process-utils.js';
 import {createProcessCompareActions} from './actions/process-compare.js';
-import {syncVariants,baseOf,ownKeys} from './core/process-variants.js';
+import {syncVariants} from './core/process-variants.js';
 import {adaptiveRanges, layerLimits, LEVELS} from './core/adaptive-layers.js';
 import {Viewport, ROLE_COLOURS as PREVIEW_ROLE_COLOURS} from './ui/viewport.js';
 import {readPacket} from './core/native.js';
@@ -13,12 +13,11 @@ import {getLanguage,setLanguagePreference,watchTranslations} from './ui/i18n.js'
 import {createSerialPanel} from './ui/serial-panel.js'; // --simpliy-usb-monitor-alpha2
 import {createFirmwarePanel} from './ui/firmware-panel.js';
 import {createPluginPanel} from './ui/plugin-panel.js';
-import {prusaEntry} from './core/bed-match.js';
 import {createNozzleValues} from './actions/nozzle-values.js';
 import {closeMenu,menuContains,menuOpen} from './ui/context-menu.js';
 import {setThemePreference,applyTheme,watchSystemTheme,resolvedTheme} from './ui/themes.js';
 import {mountSimpliyTooltips} from './tooltips/integration.js';
-import {baseValues,compileConfig,display} from './core/engine-config.js';
+import {baseValues,display} from './core/engine-config.js';
 import {renderColorDialog} from './ui/color-dialog.js';
 import {setAppearance} from './core/filament-appearance.js';
 import {esc, renderProcessDialog, renderSearchResults, settingState} from './ui/process-dialog.js';
@@ -73,6 +72,7 @@ import {createSupportEditing} from './actions/support-editing.js';
 import {createSelectionMenus} from './actions/selection-menus.js';
 import {createSettingValues} from './actions/setting-values.js';
 import {createEngineBase} from './actions/engine-base.js';
+import {createProcessValues} from './actions/process-values.js';
 
 const $=(s,root=document)=>root.querySelector(s);
 const id=(p='id')=>`${p}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(10)),x=>x.toString(16).padStart(2,'0')).join('')}`;
@@ -346,7 +346,13 @@ const actionEnv={
   get migrating(){return migrating},set migrating(v){migrating=v},
   get resolveLegacy(){return resolveLegacy},
   set toolAsked(v){toolAsked=v},
+  get autoConfigActions(){return autoConfigActions},
+  get favorites(){return favorites},
+  get offsets(){return offsets},
+  get toolListsActions(){return toolListsActions},
+  get writeSetting(){return writeSetting},
 };
+const {changeToolCount,draftPresets,editFans,editTemps,nozzleSizeOf,processContext,ruleDefault,settingsSummary}=createProcessValues(actionEnv);
 const {autoPickPrusa,baseName,catalogDefaults,enginePreset,ensureEngine,fillTool,loadBase,onlyTool,presetReady,reconcileNozzles,syncPrusaPrinter}=createEngineBase(actionEnv);
 const {applyAuto,autoList,catName,commitPending,newAutoOption,parseValue,resolve,resolveLegacy,storeActiveAutos,storeAuto,switchAutoOption,vtext,writeSetting}=createSettingValues(actionEnv);
 const {assignByClick,copyMany,deleteProcesses,duplicateModels,duplicateProcesses,markedModels,markedProcesses,modelMenu,processLegend,processMenu,removeModels,selectModel,selectProcess,selectionKey,typing}=createSelectionMenus(actionEnv);
@@ -650,91 +656,8 @@ globalThis.addEventListener?.('resize',()=>{if(printerView)syncPrinterView()});
 catalogData().then(([c])=>{catalogEntriesSync=Array.isArray(c)?c:[];if(state)scheduleRender()});
 let nozzleDefaults={};
 const nozzleReady=Promise.resolve().then(()=>fetch('./nozzle-defaults.json')).then(r=>r.json()).then(d=>{nozzleDefaults=d;if(state)scheduleRender()}).catch(e=>console.warn('Düsenwerte',e));
-/** Grundwert der Engine-Konfiguration für Regeln auf Parameter, die nicht im Prozess stehen (nur bekannte Engine-Schlüssel). */
-const ruleDefault=key=>catalogByKey.has(key)?baseFlat?.[key]:undefined;
-function offsetMap(proc){const m=new Map();for(const [key,list] of P.effectiveRules(proc,offsetsOf(proc),proc.values||{},nozzleSizeOf)){const d=list.filter(r=>r.mode==='delta').reduce((s,r)=>s+Number(r.amount),0);if(d)m.set(key,d)}return m}
-/** Düsengröße einer Option der Auto-Konfiguration „Düsendurchmesser“ (auch eigene Optionen). */
-function nozzleSizeOf(optionId){return Number((state.presets||[]).find(p=>p.kind==='nozzle'&&p.id===optionId)?.values?.nozzle_diameter)}
-// Weitere Temperatur-Sollwerte pro Schicht (eigener Simpliy-Wert): {t0:[[Schicht,Temp]],…,bed:[…],chamber:[…]}.
-const tempsOf=proc=>structuredClone(proc?.values?.['simpliy.temps']&&typeof proc.values['simpliy.temps']==='object'?proc.values['simpliy.temps']:{});
-function editTemps(change){
-  const proc=activeProcess();
-  if(!proc?.values)return notify('Weitere Sollwerte gibt es nur bei Prozessen der neuen Profilverwaltung.',true);
-  const t=tempsOf(proc);change(t);
-  writeSetting('simpliy.temps',t,proc,processProfile(proc));
-}
-// Zusaetzliche Luefter des Prozesses (eigener Simpliy-Wert, geht nicht an die Engine).
-const fansOf=proc=>structuredClone(Array.isArray(proc?.values?.['simpliy.fans'])?proc.values['simpliy.fans']:[]);
-function editFans(change){
-  const proc=activeProcess();
-  if(!proc?.values)return notify('Zusätzliche Lüfter gibt es nur bei Prozessen der neuen Profilverwaltung.',true);
-  const fans=fansOf(proc);change(fans);
-  writeSetting('simpliy.fans',fans,proc,processProfile(proc));
-}
-// Werkzeuganzahl kommt aus der Engine-Grundlage des Druckers: eine Grundlage mit einem Werkzeug mehr/weniger waehlen.
-// Die Druckerwerte bleiben die eigenen (wie beim Wechsel im Drucker-Dialog).
-async function changeToolCount(step){
-  const pr=printerOf(activeProcess());
-  if(!pr)return notify('Dem Prozess ist kein Drucker zugeordnet.',true);
-  const want=Math.min(8,toolCount()+step);
-  if(want<1||want===toolCount())return;
-  pr.engine=P.neutralSkeleton(want);baseKey='';
-  toolListsActions.view.activeExtruder=Math.min(toolListsActions.view.activeExtruder,want-1);
-  update();notify(`${want} Extruder. Druckerwerte bleiben unverändert.`);
-}
 
-// G-Code-Kopf: Prozess, Auto-Konfigurationen, Modelle, Drucker und jeder Wert, wie er in Simpliy eingestellt ist.
-function settingsSummary(layers,models,values){
-  const main=layers[0].process,printer=printerOf(main),out=[];
-  for(const l of layers)out.push(['processName',l.process.name]);
-  if(main.values)for(const c of P.autoCategories(state)){
-    const chosen=autoList(c.id,main).find(x=>x.id===main[autoField[c.id]]);
-    out.push([`autoConfigure${c.name.replace(/\s+/g,'')}`,chosen?.name||'–']);
-  }
-  out.push(['targetModels',models.filter(m=>m.enabled!==false).map(m=>m.name).join(', ')]);
-  out.push(['printerName',printer?.name||''],['printerManufacturer',printer?.manufacturer||''],['toolCount',String(toolCount())]);
-  for(const key of Object.keys(values).sort())out.push([key,key.startsWith('simpliy.')?JSON.stringify(values[key]):display(values[key],catalogByKey.get(key)||{})]);
-  return out;
-}
 
-function draftPresets(proc){
-  const own=state.presets||[],pend=Object.entries(proc?.pending||{}).filter(([c])=>!['material','quality','offsets'].includes(c)).flatMap(([,l])=>l);
-  return pend.length?[...own,...pend]:own;
-}
-/** Drucker mit den eingelesenen, noch nicht gespeicherten Schichthöhen/Materialien. */
-function draftPrinter(proc,printer){
-  if(!printer||!proc?.pending)return printer;
-  const q=pendingOf(proc,'quality'),m=pendingOf(proc,'material');
-  if(!q.length&&!m.length)return printer;
-  return {...printer,qualities:[...(printer.qualities||[]),...q],materials:printer.materials?.length?[...printer.materials,...m.map(x=>x.id)]:printer.materials};
-}
-function processContext(){
-  const proc=activeProcess(),bundle=processProfile(proc),{values,sources}=resolve(bundle,proc);
-  const printer=printerOf(proc),library=state.process_library||[];
-  const errors=baseConfig?compileConfig(baseConfig,values,catalogByKey).errors:[];
-  return {
-    proc,bundle,values,sources,errors,
-    tools:toolCount(),
-    profiles:state.profiles,
-    categories:orderedCats(bundle).map(category=>({category,selected:selectedOption(category,proc)})),
-    byKey:catalogByKey,
-    base:baseFlat,
-    baseName:baseName(),
-    tab:activeSettingTab,
-    page:settingsPage[activeSettingTab]||0,
-    extruder:toolListsActions.view.activeExtruder,fans:fansOf(proc),fan:toolListsActions.view.activeFan,temps:tempsOf(proc),
-    favs:state.favorites||[],favSearch:favorites.search(),zoneOn:!!(proc.zone&&(proc.zone.fromOn||proc.zone.toOn)),offsets:offsetsOf(proc),offsetView:(offsets.force(activeSettingTab==='Düse'?'nozzle':''),offsets.viewOf(proc)),printerList:state.printers.map(p=>({id:p.id,name:p.name})),materialList:autoList('material',proc).map(m=>({id:m.id,name:m.name})),printerNozzles:(prusaEntry(printerOf(proc),catalogEntriesSync)?.nozzles||catalogEntriesSync.find(e=>e.id===printerOf(proc)?.catalog_id)?.nozzles||[]),nozzlePanel:activeSettingTab==='Düse'?nozzleValues.context(proc):null,minAutoTemp:state?nozzleValues.minTemp():185,nozzleOf:nozzleValues.effects(proc),offsetDefault:(cat,option,key)=>P.defaultOffset(cat,autoList(cat,proc),option,key),lang:getLanguage(),offsetOf:offsetMap(proc),colorOf:P.colorOffsetMap(activeColorOf(proc)),colorHex:activeColorOf(proc)?.colour||'',colorName:activeColorOf(proc)?.name||'',colors:colorsOf(proc),shift:P.shift,shiftClamped:P.shiftClamped,colorStyle:P.colorTextStyle,offsetCats:P.autoCategories(state).map(c=>({...c,options:autoList(c.id,proc)})),
-    search:settingSearch,
-    highlight:highlightKey,
-    target:settingEditTarget,
-    autoMenu:autoConfigActions.view.autoMenu,labels:state.auto_labels||{},autoCats:P.autoCategories(state),
-    modern:!!proc.values,variant:proc.variant?{own:ownKeys(proc),base:baseOf(proc,state.processes)?.name||''}:null,printers:state.printers,printer:draftPrinter(proc,printer),materials:autoList('material',proc),presets:draftPresets(proc),library,
-    dirty:!!proc.values&&P.unsaved(proc,library),
-    resettable:proc.values?new Set(Object.keys(proc.values).filter(k=>Object.hasOwn(printer?.settings||{},k))):null,
-    network:{printer,secret:features.printerSecret(printer?.id),message:netMessage},
-    slots:proc.values?renderMaterials({tools:toolCount(),preset:enginePreset()||{},filaments:prusaProfiles.find(x=>x.name===enginePreset()?.print)?.filament_profiles||[],bundle,assigned:state.tool_materials,library:autoList('material',proc)}):'',
-  };
-}
 
 function renderModal(){
   switch(modal){
