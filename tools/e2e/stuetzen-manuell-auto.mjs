@@ -70,6 +70,10 @@ try {
     const z = await zaehl(); if (z && z[1] > 0) { gesetzt = [fx, fy, z]; break; } } if (gesetzt) break; }
   pruefe('Stütze von Hand gesetzt', !!gesetzt, JSON.stringify(gesetzt)); await bild('3-gesetzt');
   const nachSetzen = await zaehl();
+  // Form im Reiter „Manuell“ ändern: gilt für neue Stützen, die vorhandenen automatischen bleiben unberührt
+  await page.locator('[data-action=support-style]:not(.active)').first().click(); await warte(6000);
+  const meldung = (await page.locator('#toast:not([hidden])').allInnerTexts()).join(' ');
+  pruefe('Formwechsel in „Manuell“ erzeugt nichts neu', !/neu erzeugt/.test(meldung) && JSON.stringify(await zaehl()) === JSON.stringify(nachSetzen), JSON.stringify([nachSetzen, await zaehl(), meldung]));
   // zurück zu Automatisch und neu erzeugen: manuelle muss bleiben
   await page.locator('[data-action=support-tab][data-group=view][data-tab=auto]').click(); await warte(600);
   pruefe('Auto: Erzeugen-Knopf wieder da', (await page.locator('[data-action=support-generate]').count()) === 1);

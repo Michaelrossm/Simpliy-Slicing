@@ -1167,7 +1167,7 @@ async function onSupportWipe(points){
 }
 async function changeSupportSetting(key,value){
   const source=supportSource();if(!source)return;
-  await editSupports(source.model,{op:'setting',key,value,stamp:editStamp(),keep:supportTabs.make==='manual'},'Ungültige Stützeneinstellung');
+  await editSupports(source.model,{op:'setting',key,value,stamp:editStamp(),keep:supportTabs.view==='manual'},'Ungültige Stützeneinstellung');
 }
 /** @returns true, wenn die Aktion hierher gehoert */
 function supportAction(action){
