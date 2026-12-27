@@ -16,6 +16,8 @@ mod overrides;
 mod placement;
 pub mod plan;
 mod shapes;
+mod segmentation;
+pub use segmentation::segments;
 pub mod surface_kinds;
 #[cfg(test)]
 mod job_tests;

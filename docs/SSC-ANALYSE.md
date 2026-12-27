@@ -37,6 +37,12 @@ Durchmesser. Eine waagerechte, nach innen zeigende Zylinderfläche ist die **Dec
 2. **Fasen** (`chamfers` in `surface_kinds.rs`): schmale ebene Streifen knapp unter der Überhangschwelle (Vorgabe: bis 3 mm Breite, bis 5° steiler) werden nicht gestützt.
 3. **Druckbarer Überhang einstellbar:** „Zusätzlich druckbar“ (0–30°) und optional aus den Prusa-Überhangparametern des Prozesses abgeleitet.
 
+## Nachgezogen aus SSC125 (2026-12-27)
+- **Flächentrennung** (`supports/segmentation.rs`, aus `mesh/segmentation.py` und `native_step/crease_evidence.py`): Ebenenkerne zuerst, dann Rundungen nur über Kanten, die keine echten sind; grobe Rundungen (bis 40° je Stufe) bleiben zusammen. Gilt für das Bohrungen-Werkzeug und für die Erkennung von Bohrungen und Fasen bei den Stützen (`Surface::parts`). Die Verteilung der Stützen nach Überhangflächen ist unverändert.
+- **Durchmesser an den Eckpunkten** (`refine_radius`): vorher an den Dreiecksschwerpunkten, dadurch zu klein.
+- **Abweichungen vom Original:** ohne ebenen Nachbarn gilt weiter alles über 35° als Kante; der letzte Streifen eines offenen Bogens bleibt beim Bogen; Streifen einer Wölbung zählen nicht als Fase.
+- **Geprüft** an 23 STL-Dateien (`report_recognition`): Durchmesser treffen die Konstruktionsmaße, Zahl der Bohrungen gleich. Geändert: `Vorne.stl` meldet keine große Bohrung mehr (noch nicht am Bauteil nachgesehen); Lüfterrad 85 statt 80 Fasen.
+
 ## Weitere Kandidaten (noch nicht gebaut)
 3. **Nahtposition** an erkannten Kanten (Kantenklassen) – Prusa hat eigene Optionen; Mehrwert prüfen.
 4. **Dünnwand-/Feinstrukturanalyse** (`scan_analysis`) als Warnung vor dem Slicen.

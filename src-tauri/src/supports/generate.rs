@@ -585,14 +585,14 @@ pub fn automatic(world: &World, s: &Settings, only: Option<usize>) -> Generated 
 
     // Kleine Bohrungen (Rundbogen) druckt man ohne Stuetzen; Flaechenerkennung wie in SSC Cleaner.
     // Fasen (schmale Streifen knapp unter der Schwelle) druckt der Drucker selbsttragend.
-    let skipped: Vec<i64> = match (&analysed, only) {
+    // Bohrungen und Fasen gelten je Flaechenstueck, Bruecken je ganzer Ueberhangflaeche.
+    let (skipped, bridged): (Vec<i64>, Vec<i64>) = match (&analysed, only) {
         (Some(surface), None) => {
             let mut list = super::surface_kinds::small_bores(surface, s.bore_max);
             list.extend(super::surface_kinds::chamfers(surface, angle, s.chamfer_tol, s.chamfer_max));
-            list.extend(short_bridges(world, &lookup, surface, s.bridge_max));
-            list
+            (list, short_bridges(world, &lookup, surface, s.bridge_max))
         }
-        _ => Vec::new(),
+        _ => Default::default(),
     };
     let threshold = -(angle * PI / 180.0).cos();
     let lowest = s.bed_z + s.min_height + s.contact_gap;
@@ -612,7 +612,7 @@ pub fn automatic(world: &World, s: &Settings, only: Option<usize>) -> Generated 
                 let used = if only.is_some() {
                     region == wanted
                 } else {
-                    s.detect_surfaces && surface.region_area.get(&region).copied().unwrap_or(0.0) >= s.min_area && !skipped.contains(&region)
+                    s.detect_surfaces && surface.region_area.get(&region).copied().unwrap_or(0.0) >= s.min_area && !bridged.contains(&region) && (skipped.is_empty() || !skipped.contains(&surface.parts()[face.id]))
                 };
                 if !used {
                     continue;
@@ -690,7 +690,7 @@ pub fn automatic(world: &World, s: &Settings, only: Option<usize>) -> Generated 
                     .unwrap_or(0.0);
                 supports.push(styled(support, s, area));
                 areas.push(area);
-                in_bore.push(analysed.as_ref().map(|surface| surface.region[spot.face as usize]).filter(|r| big_bores.contains(r)));
+                in_bore.push(analysed.as_ref().filter(|_| !big_bores.is_empty()).map(|surface| surface.parts()[spot.face as usize]).filter(|r| big_bores.contains(r)));
             }
             if supports.len() >= limit {
                 truncated = true;

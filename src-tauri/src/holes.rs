@@ -2,13 +2,12 @@
 //!
 //! Gedruckte Loecher werden zu klein (Strangbreite, Schrumpf). Statt zu raten, zeigt Simpliy die erkannten Bohrungen mit
 //! Durchmesser und Lage und kann sie um ein Mass vergroessern (als Kopie, die Originaldatei bleibt). Erkennung wie bei den
-//! Ueberhangflaechen: glatte Flaechenstuecke (Kantenwinkel <= 35°), Zylinderanpassung, nach innen zeigende Normalen und fast
+//! Ueberhangflaechen: Flaechentrennung wie in SSC (`supports/segmentation.rs`), Zylinderanpassung an den Eckpunkten, nach innen zeigende Normalen und fast
 //! voller Umfang (Luecke <= 60°); Rundungen und Bogenstuecke zaehlen nicht.
 use super::*;
 use crate::{mesh::Mesh, supports::surface_kinds::{fit_cylinder, Facet}, util::FastMap};
 use serde::Serialize;
 
-const SMOOTH_DOT: f64 = 0.819_152; // cos 35°
 const MIN_FACETS: usize = 8;
 const MAX_GAP_DEG: f64 = 60.0;
 
@@ -23,14 +22,6 @@ pub struct Hole {
     pub centre: [f64; 3],
     #[serde(skip)]
     pub vertices: Vec<u32>,
-}
-
-fn root(parent: &mut [u32], mut f: usize) -> usize {
-    while parent[f] as usize != f {
-        parent[f] = parent[parent[f] as usize];
-        f = parent[f] as usize;
-    }
-    f
 }
 
 pub fn detect(mesh: &Mesh) -> Vec<Hole> {
@@ -51,31 +42,13 @@ pub fn detect(mesh: &Mesh) -> Vec<Hole> {
             })
         })
         .collect();
-    // Nachbarschaft ueber gemeinsame Kanten; glatte Uebergaenge verbinden
-    let mut parent: Vec<u32> = (0..tris.len() as u32).collect();
-    let mut edge_owner: FastMap<(u32, u32), usize> = FastMap::default();
-    for (f, t) in tris.iter().enumerate() {
-        for k in 0..3 {
-            let (a, b) = (t[k], t[(k + 1) % 3]);
-            let key = (a.min(b), a.max(b));
-            if let Some(&g) = edge_owner.get(&key) {
-                if let (Some(x), Some(y)) = (&facets[f], &facets[g]) {
-                    let d: f64 = (0..3).map(|i| x.normal[i] * y.normal[i]).sum();
-                    if d >= SMOOTH_DOT {
-                        let (ra, rb) = (root(&mut parent, f), root(&mut parent, g));
-                        parent[ra] = rb as u32;
-                    }
-                }
-            } else {
-                edge_owner.insert(key, f);
-            }
-        }
-    }
-    let mut patches: FastMap<usize, Vec<usize>> = FastMap::default();
+    // Flaechen trennen wie in SSC: Ebenen zuerst, Rundungen nur ueber Kanten, die keine echten sind.
+    let points: Vec<[f64; 3]> = (0..mesh.vertices.len() as u32).map(p).collect();
+    let segment = crate::supports::segments(&points, tris);
+    let mut patches: std::collections::BTreeMap<u32, Vec<usize>> = Default::default();
     for f in 0..tris.len() {
         if facets[f].is_some() {
-            let r = root(&mut parent, f);
-            patches.entry(r).or_default().push(f);
+            patches.entry(segment[f]).or_default().push(f);
         }
     }
     let mut holes = Vec::new();
@@ -84,13 +57,14 @@ pub fn detect(mesh: &Mesh) -> Vec<Hole> {
             continue;
         }
         let list: Vec<Facet> = members.iter().filter_map(|&f| facets[f].as_ref().map(|x| Facet {centre: x.centre, normal: x.normal, area: x.area})).collect();
-        let Some(fit) = fit_cylinder(&list) else { continue };
+        let Some(mut fit) = fit_cylinder(&list) else { continue };
         if !fit.concave || fit.gap > MAX_GAP_DEG || !(0.5..=50.0).contains(&fit.radius) {
             continue;
         }
         let mut vertices: Vec<u32> = members.iter().flat_map(|&f| tris[f]).collect();
         vertices.sort_unstable();
         vertices.dedup();
+        crate::supports::surface_kinds::refine_radius(&mut fit, &vertices.iter().map(|&v| p(v)).collect::<Vec<_>>());
         let along: Vec<f64> = vertices.iter().map(|&v| {
             let q = p(v);
             (0..3).map(|k| (q[k] - fit.centre[k]) * fit.axis[k]).sum::<f64>()

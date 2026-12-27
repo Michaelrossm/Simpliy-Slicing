@@ -197,6 +197,38 @@ pub fn fit_cylinder(facets: &[Facet]) -> Option<CylFit> {
     Some(CylFit { axis, centre, radius, concave: inward > 0.0, gap })
 }
 
+/// Zylinder an den echten Eckpunkten nachmessen (wie in SSC): Die Dreiecksschwerpunkte liegen innerhalb des Kreises, bei groben
+/// Netzen faellt der Durchmesser daraus sonst merklich zu klein aus (12 Segmente: 9,70 statt 10,0 mm).
+pub fn refine_radius(fit: &mut CylFit, points: &[[f64; 3]]) {
+    let helper = if fit.axis[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+    let e1 = unit(cross(fit.axis, helper));
+    let e2 = cross(fit.axis, e1);
+    let flat: Vec<(f64, f64)> = points.iter().map(|p| {
+        let d = [0, 1, 2].map(|k| p[k] - fit.centre[k]);
+        (dot(d, e1), dot(d, e2))
+    }).collect();
+    let mut n = [[0.0f64; 3]; 3];
+    let mut r = [0.0f64; 3];
+    for &(u, v) in &flat {
+        let row = [u, v, 1.0];
+        for i in 0..3 {
+            for j in 0..3 {
+                n[i][j] += row[i] * row[j];
+            }
+            r[i] -= row[i] * (u * u + v * v);
+        }
+    }
+    let Some(sol) = solve3(n, r) else { return };
+    let (cu, cv) = (-sol[0] / 2.0, -sol[1] / 2.0);
+    let radius = (cu * cu + cv * cv - sol[2]).max(0.0).sqrt();
+    let off = flat.iter().map(|&(u, v)| ((u - cu).hypot(v - cv) - radius).abs()).fold(0.0f64, f64::max);
+    // Nur uebernehmen, wenn die Punkte wirklich auf diesem Kreis liegen.
+    if flat.len() >= 6 && radius > 0.0 && off <= 0.08 * radius {
+        fit.centre = [0, 1, 2].map(|k| fit.centre[k] + e1[k] * cu + e2[k] * cv);
+        fit.radius = radius;
+    }
+}
+
 /// Neigung (Grad aus der Waagerechten) und Breite (mm) einer ebenen Flaeche; `None`, wenn sie nicht eben ist.
 /// Die Breite ist Flaeche geteilt durch Laenge entlang der Hauptrichtung (schmaler Streifen = Fase).
 pub fn plane_slope_and_width(facets: &[Facet]) -> Option<(f64, f64)> {
@@ -258,9 +290,19 @@ fn solve3(mut a: [[f64; 3]; 3], mut b: [f64; 3]) -> Option<[f64; 3]> {
     Some(x)
 }
 
-/// Art jeder Ueberhangflaeche (Schluessel = Flaechen-Kennung aus `Surface::region`).
+/// Art jedes Flaechenstuecks (Schluessel = Kennung aus `Surface::parts`).
 pub fn kinds(surface: &Surface) -> FastMap<i64, Kind> {
-    surface.facets_by_region().into_iter().map(|(region, facets)| (region, classify(&facets))).collect()
+    let points = surface.points_by_part();
+    surface.facets_by_part().into_iter().map(|(part, facets)| {
+        let mut kind = classify(&facets);
+        if let (Kind::Bore(d) | Kind::Cylinder(d), Some(mut fit)) = (&mut kind, fit_cylinder(&facets)) {
+            if let Some(list) = points.get(&part) {
+                refine_radius(&mut fit, list);
+                *d = 2.0 * fit.radius;
+            }
+        }
+        (part, kind)
+    }).collect()
 }
 
 /// Fasen: schmale ebene Streifen knapp unter der Ueberhangschwelle (z. B. 45°-Fasen bei Schwelle 45°). Sie druckt der
@@ -270,16 +312,18 @@ pub fn chamfers(surface: &Surface, angle: f64, tol: f64, max_width: f64) -> Vec<
     if max_width <= 0.0 {
         return Vec::new();
     }
+    let curved = surface.parts_in_a_curve();
     surface
-        .facets_by_region()
+        .facets_by_part()
         .into_iter()
+        .filter(|(part, _)| !curved.contains(part))
         .filter_map(|(region, facets)| {
             let (slope, _, normal) = plane_details(&facets)?;
             if !(slope <= angle + 1e-6 && slope >= angle - tol) {
                 return None;
             }
             // Breite aus den echten Eckpunkten (wenige grosse Dreiecke verfaelschen die Schwerpunkt-Schaetzung)
-            let (_, width) = surface.region_extents(region, normal);
+            let (_, width) = surface.part_extents(region, normal);
             (width <= max_width).then_some(region)
         })
         .collect()
@@ -422,8 +466,38 @@ mod tests {
         let surface = Surface::analyse(&vertices, &indices, 45.0);
         let found = kinds(&surface);
         for (region, kind) in &found {
-            println!("Flaeche {region}: {kind:?}, Flaeche {:.1} mm2", surface.region_area[region]);
+            println!("Flaeche {region}: {kind:?}, Flaeche {:.1} mm2", surface.region_area[&surface.region[*region as usize]]);
         }
         assert!(!found.is_empty());
+    }
+}
+
+/// Bericht zur Erkennung an echten Dateien: `SIMPLIY_STL_DIR=<Ordner> cargo test ... report_recognition -- --ignored --nocapture`.
+#[cfg(test)]
+mod report {
+    use crate::mesh::Mesh;
+    use crate::supports::{placement::Surface, surface_kinds};
+
+    #[test]
+    #[ignore]
+    fn report_recognition() {
+        let Some(folder) = std::env::var_os("SIMPLIY_STL_DIR") else { return };
+        let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().flatten().map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("stl"))).collect();
+        files.sort();
+        for file in files {
+            let Ok(mesh) = Mesh::from_stl(&std::fs::read(&file).unwrap()) else { continue };
+            let started = std::time::Instant::now();
+            let holes = crate::holes::detect(&mesh);
+            let vertices: Vec<f64> = mesh.vertices.iter().flatten().map(|&v| f64::from(v)).collect();
+            let indices: Vec<u32> = mesh.triangles.iter().flatten().copied().collect();
+            let surface = Surface::analyse(&vertices, &indices, 45.0);
+            let bores = surface_kinds::small_bores(&surface, 12.0).len();
+            let big = surface_kinds::large_bores(&surface, 14.0, 60.0).len();
+            let chamfers = surface_kinds::chamfers(&surface, 45.0, 5.0, 3.0).len();
+            let sizes: Vec<String> = holes.iter().take(12).map(|h| format!("{:.2}", h.diameter)).collect();
+            println!("{} | {} Dreiecke | Bohrungen {} [{}] | Stützregeln: klein {bores}, groß {big}, Fasen {chamfers} | {} ms",
+                file.file_name().unwrap().to_string_lossy(), mesh.triangles.len(), holes.len(), sizes.join(" "), started.elapsed().as_millis());
+        }
     }
 }

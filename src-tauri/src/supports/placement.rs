@@ -12,6 +12,7 @@ pub struct Surface {
     pub region: Vec<i64>,
     pub region_area: FastMap<i64, f64>,
     overhang_angle: f64,
+    parts: std::sync::OnceLock<Vec<i64>>,
 }
 
 fn root(parent: &mut [u32], mut f: usize) -> usize {
@@ -83,13 +84,82 @@ impl Surface {
                 *region_area.entry(region[f]).or_insert(0.0) += area[f];
             }
         }
-        Surface { points, corner, edges, region, region_area, overhang_angle }
+        Surface { points, corner, edges, region, region_area, overhang_angle, parts: Default::default() }
     }
 
-    /// Dreiecke jeder Ueberhangflaeche (Schwerpunkt, Normale, Flaeche) fuer die Flaechenerkennung.
-    pub fn facets_by_region(&self) -> FastMap<i64, Vec<super::surface_kinds::Facet>> {
+    /// Je Dreieck das Flaechenstueck innerhalb seiner Ueberhangflaeche (-1 = kein Ueberhang). Eine Bohrung oder Fase, die in
+    /// eine flache Unterseite uebergeht, bleibt so fuer die Erkennung getrennt; die Stuetzen werden weiter je Flaeche verteilt.
+    pub fn parts(&self) -> &[i64] {
+        self.parts.get_or_init(|| {
+            let points: Vec<[f64; 3]> = (0..self.points.len() / 3).map(|i| self.point(i * 3)).collect();
+            let triangles: Vec<[u32; 3]> = self.corner.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+            let segment = super::segments(&points, &triangles);
+            let mut first: FastMap<(i64, u32), i64> = FastMap::default();
+            (0..self.region.len())
+                .map(|f| if self.region[f] < 0 { -1 } else { *first.entry((self.region[f], segment[f])).or_insert(f as i64) })
+                .collect()
+        })
+    }
+
+    /// Flaechenstuecke, die ohne Kante (bis 18 Grad) in ein anderes Ueberhangstueck uebergehen: Streifen einer Woelbung.
+    pub fn parts_in_a_curve(&self) -> crate::util::FastSet<i64> {
+        let parts = self.parts();
+        let normal = |f: usize| {
+            let [a, b, c] = [0, 1, 2].map(|k| self.point(self.corner[f * 3 + k] as usize * 3));
+            let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+            let length = hypot3(n[0], n[1], n[2]).max(1e-300);
+            n.map(|x| x / length)
+        };
+        let smooth = (18.0 * PI / 180.0).cos();
+        let mut found = crate::util::FastSet::default();
+        for sides in self.edges.iter().filter(|s| s.len() == 2) {
+            let (a, b) = ((sides[0] / 3) as usize, (sides[1] / 3) as usize);
+            if parts[a] < 0 || parts[b] < 0 || parts[a] == parts[b] {
+                continue;
+            }
+            let (x, y) = (normal(a), normal(b));
+            if x[0] * y[0] + x[1] * y[1] + x[2] * y[2] >= smooth {
+                found.insert(parts[a]);
+                found.insert(parts[b]);
+            }
+        }
+        found
+    }
+
+    /// Verschiedene Eckpunkte eines Flaechenstuecks.
+    fn part_corners(&self, part: i64) -> Vec<u32> {
+        let mut ids: Vec<u32> = Vec::new();
+        for (f, &p) in self.parts().iter().enumerate() {
+            if p == part {
+                ids.extend_from_slice(&self.corner[f * 3..f * 3 + 3]);
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+
+    /// Eckpunkte jedes Flaechenstuecks, fuer die Durchmessermessung.
+    pub fn points_by_part(&self) -> FastMap<i64, Vec<[f64; 3]>> {
+        let mut ids: FastMap<i64, Vec<u32>> = FastMap::default();
+        for (f, &p) in self.parts().iter().enumerate() {
+            if p >= 0 {
+                ids.entry(p).or_default().extend_from_slice(&self.corner[f * 3..f * 3 + 3]);
+            }
+        }
+        ids.into_iter().map(|(p, mut list)| {
+            list.sort_unstable();
+            list.dedup();
+            (p, list.into_iter().map(|i| self.point(i as usize * 3)).collect())
+        }).collect()
+    }
+
+    /// Dreiecke jedes Flaechenstuecks (Schwerpunkt, Normale, Flaeche) fuer die Flaechenerkennung.
+    pub fn facets_by_part(&self) -> FastMap<i64, Vec<super::surface_kinds::Facet>> {
         let mut out: FastMap<i64, Vec<super::surface_kinds::Facet>> = FastMap::default();
-        for (f, &region) in self.region.iter().enumerate() {
+        for (f, &region) in self.parts().iter().enumerate() {
             if region < 0 {
                 continue;
             }
@@ -112,15 +182,8 @@ impl Surface {
 
     /// Ausdehnungen einer Flaeche in ihrer Ebene aus den echten Eckpunkten: (Laenge, Breite) in mm.
     /// `normal` ist die Flaechennormale; die Hoehenlinie liegt waagerecht in der Ebene.
-    pub fn region_extents(&self, region: i64, normal: [f64; 3]) -> (f64, f64) {
-        let mut ids: Vec<u32> = Vec::new();
-        for (f, &r) in self.region.iter().enumerate() {
-            if r == region {
-                ids.extend_from_slice(&self.corner[f * 3..f * 3 + 3]);
-            }
-        }
-        ids.sort_unstable();
-        ids.dedup();
+    pub fn part_extents(&self, part: i64, normal: [f64; 3]) -> (f64, f64) {
+        let ids = self.part_corners(part);
         let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
         let unit = |a: [f64; 3]| {
             let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-300);
