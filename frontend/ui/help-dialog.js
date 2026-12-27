@@ -2,6 +2,7 @@
 import {esc} from './process-dialog.js';
 import {shell} from './dialog-shell.js';
 
+import {showsPreviews} from '../actions/app-update.js';
 export const fmtMB = b => `${(Number(b || 0) / 1048576).toFixed(0)} MB`;
 
 /** Slicing-Engine: aktive Version, Suche und Installation. Gemeinsam für Hilfe und Einrichtung. */
@@ -50,11 +51,11 @@ export function renderHelp({state, legal, updateInfo, engineList, helpTab, busy,
       <h3>Upload</h3><p>Sendet nur die Datei. Der Druck wird immer am Drucker gestartet.</p></div>`;
   }else if(helpTab==='updates'){
     const u=updateInfo;
-    const channel=state.ui.update_channel||'alpha';
-    const channelSelect=`<div class="form-field"><label>Update-Kanal (gilt für Simpliy und die Prusa-Engine)</label>
-      <select data-field="update-channel"><option value="alpha" ${channel==='alpha'?'selected':''}>Alpha – alle Versionen, auch Vorabtests</option><option value="beta" ${channel==='beta'?'selected':''}>Beta – Beta, Release-Kandidaten und Releases</option><option value="release" ${channel==='release'?'selected':''}>Release – nur stabile Versionen</option></select></div>`;
-    body=`${channelSelect}<div class="form-field"><label>GitHub-Repository für Simpliy-Updates (besitzer/name)</label>
-      <input data-field="update-repo" value="${esc(state.ui.update_repo||'')}" placeholder="noch nicht eingerichtet"></div>
+    const previews=showsPreviews(state.ui,legal?.version||u?.current);
+    const previewBox=`<div class="row"><label class="check"><input type="checkbox" data-field="update-beta" ${previews?'checked':''}> Auch Beta- und Alpha-Versionen anzeigen</label></div>
+      <p class="meta">Simpliy sucht bei jedem Start nach einer neuen Version. Geladen wird nur nach Rückfrage.</p>`;
+    body=`${previewBox}<div class="form-field"><label>GitHub-Repository für Simpliy-Updates (besitzer/name)</label>
+      <input data-field="update-repo" value="${esc(state.ui.update_repo||'')}" placeholder="Michaelrossm/Simpliy-Slicing"></div>
       <div class="row"><button data-action="check-update" ${busy?'disabled':''}>Nach Updates suchen</button></div>
       ${u?.error?`<p class="bad">${esc(u.error)}</p>`:''}
       ${u&&!u.error&&u.available?`<p class="meta">Angeboten: Alpha <b>${esc(u.available.alpha||'–')}</b> · Beta <b>${esc(u.available.beta||'–')}</b> · Release <b>${esc(u.available.release||'–')}</b></p>`:''}

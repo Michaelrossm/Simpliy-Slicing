@@ -64,6 +64,8 @@ const MODEL_TYPES: [&str; 6] = ["stl", "3mf", "obj", "step", "stp", "amf"];
 const MAX_MODEL_BYTES: u64 = 1024 * 1024 * 1024;
 
 static CANCEL: AtomicBool = AtomicBool::new(false);
+/// Engine-Programm, Datenordner, Stand des Programms und die gesendeten Einstellungen.
+type EchoKey = (PathBuf, PathBuf, Option<(u64, Option<std::time::SystemTime>)>, Vec<u8>);
 
 pub fn cancel() {
     CANCEL.store(true, Ordering::Release);
@@ -269,7 +271,29 @@ impl Engine {
         Ok(target)
     }
 
-    fn write_project(&self, job: &project::Job, target: &Path) -> Result<(), String> {
+    /// Was die Engine aus diesen Einstellungen macht. Der Aufruf kostet Sekunden und liefert bei gleicher Engine und gleichen
+    /// Einstellungen immer dasselbe (Reparaturlauf, erneutes Slicen), deshalb wird die Antwort gemerkt. Geprüft wird sie jedes Mal.
+    fn echoed_config(&self, scratch: &Scratch, config: &Value) -> Result<Value, String> {
+        static KNOWN: std::sync::Mutex<Vec<(EchoKey, Value)>> = std::sync::Mutex::new(Vec::new());
+        let bytes = serde_json::to_vec(config).map_err(|e| e.to_string())?;
+        let stamp = fs::metadata(&self.exe).ok().map(|m| (m.len(), m.modified().ok()));
+        let key: EchoKey = (self.exe.clone(), self.data.clone(), stamp, bytes);
+        if let Some((_, effective)) = KNOWN.lock().ok().and_then(|list| list.iter().find(|(k, _)| *k == key).cloned()) {
+            return Ok(effective);
+        }
+        let sent = scratch.file("sent.json");
+        let echoed = scratch.file("echo.json");
+        fs::write(&sent, &key.3).map_err(|e| e.to_string())?;
+        let check = self.command().arg("--load").arg(&sent).arg("--save").arg(&echoed).output().map_err(|e| e.to_string())?;
+        let effective = read_json(&echoed).map_err(|_| explain(&String::from_utf8_lossy(&check.stderr)))?;
+        if let Ok(mut list) = KNOWN.lock() {
+            if list.len() >= 8 { list.remove(0); }
+            list.push((key, effective.clone()));
+        }
+        Ok(effective)
+    }
+
+    fn write_project(&self, job: &project::Job, target: &Path, temporary: bool) -> Result<(), String> {
         let meshes = job
             .models
             .iter()
@@ -279,14 +303,15 @@ impl Engine {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let file = fs::File::create(target).map_err(|e| e.to_string())?;
-        project::write(file, job, &meshes)
+        // Die Projektdatei zum Slicen wird gleich wieder gelöscht: schnell packen statt klein.
+        project::write_with(file, job, &meshes, temporary.then_some(1))
     }
 
     pub fn export_project(&self, job: &project::Job, output: &Path) -> Result<(), String> {
         require_new(output, &["3mf"])?;
         let scratch = Scratch::new()?;
         let temporary = scratch.file("project.3mf");
-        self.write_project(job, &temporary)?;
+        self.write_project(job, &temporary, false)?;
         copy_new(&temporary, output)
     }
 
@@ -349,11 +374,7 @@ Zonen-Protokoll:
         reset_progress();
         advance_progress(2);
         set_job_status("Einstellungen werden geprüft");
-        let sent = scratch.file("sent.json");
-        let echoed = scratch.file("echo.json");
-        fs::write(&sent, serde_json::to_vec(&job.config).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        let check = self.command().arg("--load").arg(&sent).arg("--save").arg(&echoed).output().map_err(|e| e.to_string())?;
-        let effective = read_json(&echoed).map_err(|_| explain(&String::from_utf8_lossy(&check.stderr)))?;
+        let effective = self.echoed_config(&scratch, &job.config)?;
         if crate::engine_compat::needed(&job.config, &effective) {
             let mut adapted = job.clone();
             crate::engine_compat::adapt(&mut adapted.config);
@@ -376,7 +397,7 @@ Zonen-Protokoll:
         advance_progress(9);
         set_job_status("Projekt wird vorbereitet");
         let project = scratch.file("project.3mf");
-        self.write_project(job, &project)?;
+        self.write_project(job, &project, true)?;
 
         let temporary = scratch.file(&format!("result.{extension}"));
         let mut command = self.command();

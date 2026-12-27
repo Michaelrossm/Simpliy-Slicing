@@ -265,6 +265,11 @@ pub fn validate(model: &Model, mesh: &Mesh) -> Result<(), String> {
 }
 
 pub fn write<W: Write + Seek>(target: W, job: &Job, meshes: &[Mesh]) -> Result<(), String> {
+    write_with(target, job, meshes, None)
+}
+
+/// Wie `write`, mit wählbarer Packstufe (None = Vorgabe).
+pub fn write_with<W: Write + Seek>(target: W, job: &Job, meshes: &[Mesh], level: Option<i64>) -> Result<(), String> {
     if job.models.is_empty() || job.models.len() != meshes.len() {
         return Err("Keine Modelle zum Slicen".into());
     }
@@ -351,7 +356,7 @@ pub fn write<W: Write + Seek>(target: W, job: &Job, meshes: &[Mesh]) -> Result<(
     }
 
     let mut zip = ZipWriter::new(target);
-    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated).compression_level(level);
     for (name, data) in files {
         zip.start_file(name, options).map_err(|e| e.to_string())?;
         zip.write_all(&data).map_err(|e| e.to_string())?;

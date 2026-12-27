@@ -1,5 +1,6 @@
 // Dialoge: Rueckfragen, Prozessfenster, Hilfe und die Dialoginhalte.
 // Aus app.js verschoben; Abhaengigkeiten kommen ausdruecklich ueber `env` (siehe actionEnv in app.js).
+import {updateChannel} from '../actions/app-update.js';
 import {esc} from './process-dialog.js';
 import {renderMaterials} from './feature-panels.js';
 import * as P from '../core/profiles.js';
@@ -132,7 +133,7 @@ async function helpAction(action,el){
   switch(action){
     case'help-tab':env.helpTab=el.dataset.tab;env.render();if(env.helpTab==='licenses'&&!env.legal)env.legal=await env.invoke('legal_texts');env.render();return true;
     case'legal-tab':env.state.ui.legal_tab=el.dataset.tab;env.render();return true;
-    case'check-update':env.busy='check';env.render();try{env.updateInfo=await env.invoke('check_app_update',{repo:env.state.ui.update_repo||'',channel:env.state.ui.update_channel||'alpha'})}catch(e){env.updateInfo={error:String(e)}}env.busy='';env.render();return true;
+    case'check-update':env.busy='check';env.render();try{env.updateInfo=await env.invoke('check_app_update',{repo:env.state.ui.update_repo||'',channel:updateChannel(env.state.ui)})}catch(e){env.updateInfo={error:String(e)}}env.busy='';env.render();return true;
     case'download-update':{const a=env.updateInfo?.asset;if(!a)return true;env.busy='app';env.render();pollDownload();
       try{const path=await env.invoke('download_app_update',{url:a.url,name:a.name});env.notify(`Update gespeichert: ${path}`)}catch(e){env.notify(String(e),true)}env.busy='';env.render();return true}
     case'list-engines':env.busy='list';env.render();try{env.engineList=await env.invoke('engine_releases')}catch(e){env.engineList={error:String(e)}}env.busy='';env.render();return true;

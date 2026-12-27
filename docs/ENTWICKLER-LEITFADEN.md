@@ -167,7 +167,7 @@ Die früheren globalen Ansichts-Variablen gehören jetzt den Modulen und sind ü
 
 ## Versionen und Update-Kanäle
 
-Simpliy-Version: `0.0.2-alpha.1` (`Cargo.toml`, `tauri.conf.json`, `package.json`). Update-Kanal (`state.ui.update_channel`: alpha | beta | release) gilt für Simpliy-Updates (`updates::check_app`) und die Prusa-Engine (`auto_update_engine`). `updates::stability` ordnet Versionen per Vorabkennung ein (alpha/dev = Alpha, beta/rc = Beta, ohne = Release), `updates::allows` filtert je Kanal; Reihenfolge alpha < beta < rc < release.
+Simpliy-Version: `0.3.1-beta.1` (`Cargo.toml`, `tauri.conf.json`, `package.json`). Simpliy sucht bei jedem Start still auf GitHub (`updates::APP_REPO`, `actions/app-update.js`); geladen wird nur nach Rückfrage, ausgeführt nie. Der Haken „Auch Beta- und Alpha-Versionen anzeigen“ (`state.ui.update_beta`) ist ohne eigene Wahl an, wenn die installierte Version selbst eine Vorabversion ist (`Channel::requested`, Wert `auto`). `updates::stability` ordnet Versionen per Vorabkennung ein (alpha/dev = Alpha, beta/rc = Beta, ohne = Release), `updates::allows` filtert je Kanal; Reihenfolge alpha < beta < rc < release.
 
 ## Eigene Stützen nach Prusa-Werten
 

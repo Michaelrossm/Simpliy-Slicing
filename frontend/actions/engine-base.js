@@ -178,5 +178,14 @@ async function ensureEngine(){
   return false;
 }
 
-  return {autoPickPrusa, baseName, catalogDefaults, enginePreset, ensureEngine, fillTool, loadBase, onlyTool, presetReady, reconcileNozzles, syncPrusaPrinter};
+  // Auf die Grunddaten warten, ohne ein laufendes Laden abzubrechen. Wird es von einem neueren abgelöst
+// (Profilwechsel), zählt das neuere. Neu geladen wird nur, wenn danach nichts vorliegt.
+async function waitForBase(){
+  const settle=async()=>{let running;do{running=env.baseLoading;await running}while(running!==env.baseLoading)};
+  await settle();
+  if(!env.baseFlat){env.baseKey='';loadBase();await settle()}
+  return env.baseError;
+}
+
+  return {waitForBase, autoPickPrusa, baseName, catalogDefaults, enginePreset, ensureEngine, fillTool, loadBase, onlyTool, presetReady, reconcileNozzles, syncPrusaPrinter};
 }

@@ -365,7 +365,7 @@ fn native_zones_real_engine_smoke() {
     assert!(fine>=10 && normal>=3, "Engine hat die angeforderten Schichthöhen nicht nachweisbar erzeugt: fein={fine}, normal={normal}");
     // Independently check that the native 3MF writer preserved the exact typed override values.
     let file = scratch.file("native-zones.3mf");
-    engine.write_project(&job,&file).unwrap();
+    engine.write_project(&job,&file,false).unwrap();
     let mut archive = zip::ZipArchive::new(fs::File::open(file).unwrap()).unwrap();
     let mut metadata = String::new();
     archive.by_name("Metadata/PrusaSlicer3_project.json").unwrap().read_to_string(&mut metadata).unwrap();

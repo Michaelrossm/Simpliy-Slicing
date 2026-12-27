@@ -70,14 +70,6 @@ export function createEngineUpdateActions(env) {
   };
 
   const fields = {
-    // Update-Kanal für Simpliy und die Prusa-Engine: alpha, beta oder release.
-    'update-channel': async ({el}) => {
-      env.state.ui.update_channel = ['alpha', 'beta', 'release'].includes(el.value) ? el.value : 'alpha';
-      env.state.ui.engine_checked_at = 0;
-      env.resetUpdateInfo();
-      env.update();
-      return true;
-    },
     'engine-auto-update': async ({el}) => {
       env.state.ui.engine_auto_update = el.checked;
       env.update();

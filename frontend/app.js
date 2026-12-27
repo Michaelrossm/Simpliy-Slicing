@@ -47,6 +47,7 @@ import * as ML from './core/material-list.js';
 import {shell} from './ui/dialog-shell.js';
 import {createFieldChangeActions} from './actions/field-changes.js';
 import {createEngineUpdateActions} from './actions/engine-update.js';
+import {createAppUpdateActions} from './actions/app-update.js';
 import * as Z from './core/zone-plan.js';
 const {zoneOf,zoneActive}=Z;
 import {renderAssign} from './ui/profile-ui.js';
@@ -132,7 +133,7 @@ const actionEnv={
   markedProcesses:()=>markedProcesses(),
   shell:(...a)=>shell(...a),activeProcess:()=>activeProcess(),visibleProcesses:list=>visibleProcesses(list),
   invalidateBase:()=>{baseKey=''},byId:id=>document.getElementById(id),
-  resetEngine:()=>{baseKey='';prusaPrinters=[];prusaProfiles=[]},resetUpdateInfo:()=>{updateInfo=null},
+  resetEngine:()=>{baseKey='';prusaPrinters=[];prusaProfiles=[]},resetUpdateInfo:()=>{updateInfo=null},setUpdateInfo:v=>{updateInfo=v},modalOpen:()=>!!modal,
   // --- fuer die Aktions-Module (vormals im grossen Schalter)
   $:(...a)=>$(...a),
   absorbOverrides:(...a)=>absorbOverrides(...a),
@@ -148,7 +149,7 @@ const actionEnv={
   get autoMenu(){return autoConfigActions.view.autoMenu},set autoMenu(v){autoConfigActions.view.autoMenu=v},
   autoPickPrusa:(...a)=>autoPickPrusa(...a),
   get baseFlat(){return baseFlat},
-  retryBase:async()=>{baseKey='';await loadBase();return baseError},
+  retryBase:()=>waitForBase(),
   get baseKey(){return baseKey},set baseKey(v){baseKey=v},
   category:(...a)=>category(...a),
   catName:(...a)=>catName(...a),
@@ -432,7 +433,7 @@ const {bindViewport,workbenchAction,workbenchChange}=createWorkbenchInput(action
 const {absorbOverrides,addCategory,category,download,droppedModels,duplicateProfile,exportCurrent,fileBase64,importFile,importModels,isDraft,makeProfile,needsReview,option,pickFile,selectDefaultOption}=createModelImport(actionEnv);
 const {applyBranding,askName,cancelAppDialog,closeModal,closeProcess,confirmRemove,focusAppDialog,helpAction,okAppDialog,openAppDialog,openModal,openProcess,renderAppDialog,renderEngineDialog,renderFilamentDialog,renderHelpDialog,renderPrinterDialog,renderProfileDialog,renderPrusaPresets}=createAppDialogs(actionEnv);
 const {changeToolCount,draftPresets,editFans,editTemps,nozzleSizeOf,processContext,ruleDefault,settingsSummary}=createProcessValues(actionEnv);
-const {autoPickPrusa,baseName,catalogDefaults,enginePreset,ensureEngine,fillTool,loadBase,onlyTool,presetReady,reconcileNozzles,syncPrusaPrinter}=createEngineBase(actionEnv);
+const {autoPickPrusa,baseName,catalogDefaults,enginePreset,ensureEngine,fillTool,loadBase,onlyTool,presetReady,reconcileNozzles,syncPrusaPrinter,waitForBase}=createEngineBase(actionEnv);
 const {applyAuto,autoList,catName,commitPending,newAutoOption,parseValue,resolve,resolveLegacy,storeActiveAutos,storeAuto,switchAutoOption,vtext,writeSetting}=createSettingValues(actionEnv);
 const {assignByClick,copyMany,deleteProcesses,duplicateModels,duplicateProcesses,markedModels,markedProcesses,modelMenu,processLegend,processMenu,removeModels,selectModel,selectProcess,selectionKey,typing}=createSelectionMenus(actionEnv);
 const {changeSupportSetting,dockContext,onSupportPick,onSupportWipe,setSupportMode,supportAction,supportPreview,supports}=createSupportEditing(actionEnv);
@@ -474,11 +475,12 @@ const expertRules=createExpertRulesActions(actionEnv);
 const printerScripts=createPrinterScriptsActions(actionEnv);
 const fieldChanges=createFieldChangeActions(actionEnv);
 const engineUpdate=createEngineUpdateActions(actionEnv);
+const appUpdate=createAppUpdateActions(actionEnv);
 /** Aktionsname -> Funktion({proc, el}). Was hier steht, steht nicht mehr im grossen Schalter von handleAction. */
 const nozzleValues=createNozzleValues({processes:()=>state.processes,ui:()=>state.ui,printerOf:proc=>printerOf(proc),proc:()=>activeProcess(),values:proc=>proc.values?resolve(processProfile(proc),proc).values:{},catalog:()=>catalogEntriesSync,defaults:()=>nozzleDefaults,presets:()=>(state.presets||[]).filter(p=>p.kind==='nozzle'),materialTemp:proc=>{const t=autoList('material',proc).find(m=>m.id===proc?.material_id)?.settings?.temperature;return Number(Array.isArray(t)?t[0]:t)||0},render:()=>render(),update:()=>update(),notify:(...a)=>notify(...a)});
 const actionTable={...offsets.actions,...colors.actions,...zones.actions,...sliceSelect.actions,...gcodeEditor.actions,...assignment.actions,...processCompare.actions,...favorites.actions,...processReset.actions,...engineUpdate.actions,...navigationActions.actions,...jobActions.actions,...toolListsActions.actions,...processOpsActions.actions,...configFilesActions.actions,...autoConfigActions.actions,...profileEditorActions.actions,...libraryActions.actions,...wizard.actions,...cr3d.actions,...expertRules.actions,...printerScripts.actions,...nozzleValues.actions};
 /** Feldname (data-field) -> Funktion({el, proc, bundle}); true = Ereignis erledigt, sonst folgt update(). */
-const fieldTable={...fieldChanges.actions,...engineUpdate.fields};
+const fieldTable={...fieldChanges.actions,...engineUpdate.fields,...appUpdate.fields};
 /** Aenderungs-Ereignisse der Module (liefern true, wenn sie das Ereignis behandelt haben). */
 const earlyChange=[assignment.change,processCompare.change];
 const lateChange=[colors.change,zones.change,sliceSelect.change,offsets.change];
@@ -759,8 +761,8 @@ async function boot(){
     if(window.__TAURI__)watchOriginals().catch(e=>console.error('Dateiprüfung:',e));
     if(window.__TAURI__)setInterval(()=>fileWatch.check(watchedPaths(state.models)).catch(e=>console.error('Dateiprüfung:',e)),1500);
     reportUnsaved();
-    // Neueste Prusa-Engine holen (im Hintergrund, nicht beim Start blockierend).
-    setTimeout(()=>engineUpdate.check(),4000);
+    // Erst nach einer neuen Simpliy-Version, dann nach einer neuen Prusa-Engine sehen (im Hintergrund, nacheinander: nur eine Rückfrage).
+    setTimeout(()=>appUpdate.check().finally(()=>engineUpdate.check()),4000);
     macNote();
   }catch(e){
     app.innerHTML=`<div class="boot"><h2>Simpliy Slicing konnte nicht starten</h2><p>${esc(e.message)}</p></div>`;

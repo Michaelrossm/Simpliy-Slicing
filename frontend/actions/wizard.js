@@ -83,7 +83,15 @@ export function createWizardActions(env) {
     env.render();
   }
 
+  let finishing = false;
+  // Anlegen kann auf die Engine warten: ein zweiter Klick darf keinen zweiten Drucker erzeugen.
   async function finish() {
+    if (finishing) return;
+    finishing = true;
+    try { await createPrinter(); } finally { finishing = false; }
+  }
+
+  async function createPrinter() {
     for (let step = 0; step < STEPS.length - 1; step++) {
       const error = validateStep(step, model.answers);
       if (error) {
@@ -106,6 +114,7 @@ export function createWizardActions(env) {
     }
     if (!env.baseFlat) {
       // Ein fehlgeschlagenes Laden wiederholt sich nicht von selbst: hier neu versuchen und die Ursache nennen.
+      env.notify('Die Engine-Daten werden noch geladen. Der Drucker wird danach angelegt.');
       const cause = await env.retryBase?.();
       if (!env.baseFlat) {
         model.error = cause ? `Die Engine meldet einen Fehler: ${String(cause).split(String.fromCharCode(10)).filter(Boolean).slice(0, 2).join(' ').slice(0, 400)}` : 'Die Engine ist noch nicht bereit. Bitte kurz warten und noch einmal versuchen.';

@@ -555,7 +555,8 @@ fn download_step(done: u64, total: u64) {
 fn download_progress() -> (u64, u64) { DOWNLOAD.lock().map(|d| *d).unwrap_or((0, 0)) }
 #[tauri::command]
 async fn check_app_update(repo: String, channel: Option<String>) -> Result<Value, String> {
-    let channel = updates::Channel::parse(channel.as_deref());
+    let current = semver::Version::parse(env!("CARGO_PKG_VERSION")).map_err(|e| e.to_string())?;
+    let channel = updates::Channel::requested(channel.as_deref(), &current);
     tauri::async_runtime::spawn_blocking(move || updates::check_app(&repo, channel)).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]

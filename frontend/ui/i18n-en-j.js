@@ -453,4 +453,13 @@ export const PAIRS_J = [
 ["Die Prusa-Engine brauchte mehr als {} GB Arbeitsspeicher und wurde gestoppt, damit der PC bedienbar bleibt. Meist hilft: weniger Werkzeugwechsel, Höhenbereiche zusammenfassen, den Reinigungsturm ausschalten oder das Netz vereinfachen.", "The Prusa engine needed more than {} GB of memory and was stopped so the PC stays usable. Usually helps: fewer tool changes, merging height ranges, turning off the wipe tower or simplifying the mesh."],
 ["1 Höhenbereich berechnet. Er lässt sich von Hand ändern oder mit Strg+Z zurücknehmen.", "1 height range calculated. Edit it by hand or undo with Ctrl+Z."],
 ["Hinweis: {} haben Überhänge und keine Stützen. Falls nötig: Werkzeug „Stützen“ › „Automatische Stützen erzeugen“ oder das Teil anders ausrichten.", "Note: {} have overhangs and no supports. If necessary: tool “Supports” › “Generate automatic supports” or orient the part differently."],
+["Die Engine-Daten werden noch geladen. Der Drucker wird danach angelegt.", "Engine data is still loading. The printer is created afterwards."],
+["Auch Beta- und Alpha-Versionen anzeigen", "Also show beta and alpha versions"],
+["Simpliy sucht bei jedem Start nach einer neuen Version. Geladen wird nur nach Rückfrage.", "Simpliy looks for a new version at every start. It downloads only after asking."],
+["Neue Version {} verfügbar: Hilfe › Updates.", "New version {} available: Help › Updates."],
+["Neue Version {} verfügbar (installiert: {}).", "New version {} available (installed: {})."],
+["Jetzt herunterladen? Sie wird in den Download-Ordner geladen und nicht automatisch ausgeführt.", "Download it now? It is saved to the download folder and not run automatically."],
+["Update verfügbar", "Update available"],
+["Herunterladen", "Download"],
+["Später", "Later"]
 ];

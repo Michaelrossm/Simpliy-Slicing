@@ -5,8 +5,8 @@
 use serde_json::{json, Value};
 use std::{fs, io::Read, path::{Path, PathBuf}};
 
-/// GitHub-Repository von Simpliy ("besitzer/name"). Leer, solange noch nichts veroeffentlicht ist.
-pub const APP_REPO: &str = "";
+/// GitHub-Repository von Simpliy ("besitzer/name").
+pub const APP_REPO: &str = "Michaelrossm/Simpliy-Slicing";
 const ENGINE_REPO: &str = "prusa3d/PrusaSlicer";
 const AGENT: &str = concat!("simpliy-slicing/", env!("CARGO_PKG_VERSION"));
 
@@ -34,6 +34,14 @@ impl Channel {
             Some("release") | Some("stable") => Channel::Release,
             Some("beta") => Channel::Beta,
             _ => Channel::Alpha,
+        }
+    }
+
+    /// Wahl aus der Oberfläche. „auto“: Wer eine Vorabversion nutzt, bekommt alles angeboten, sonst nur Releases.
+    pub fn requested(text: Option<&str>, current: &semver::Version) -> Channel {
+        match text {
+            Some("auto") if stability(current) == Channel::Release => Channel::Release,
+            _ => Channel::parse(text),
         }
     }
 
@@ -511,9 +519,10 @@ mod tests {
     }
 
     #[test]
-    fn app_without_repository_is_not_configured() {
-        let answer = check_app("", Channel::Alpha).unwrap();
-        assert_eq!(answer["configured"], false);
+    fn app_repository_must_be_owner_and_name() {
+        assert_eq!(APP_REPO.split('/').count(), 2);
+        assert!(check_app("a/b/c", Channel::Alpha).is_err());
+        assert!(check_app("../x", Channel::Alpha).is_err());
     }
 
     #[test]
@@ -532,5 +541,11 @@ mod tests {
         assert_eq!(Channel::parse(Some("Beta")), Channel::Beta);
         assert_eq!(Channel::parse(Some("release")), Channel::Release);
         assert_eq!(Channel::parse(None), Channel::Alpha);
+        // „auto“ richtet sich nach der installierten Version; eine eigene Wahl geht vor.
+        assert_eq!(Channel::requested(Some("auto"), &r), Channel::Release);
+        assert_eq!(Channel::requested(Some("auto"), &a), Channel::Alpha);
+        assert_eq!(Channel::requested(Some("auto"), &b), Channel::Alpha);
+        assert_eq!(Channel::requested(Some("alpha"), &r), Channel::Alpha);
+        assert_eq!(Channel::requested(Some("release"), &a), Channel::Release);
     }
 }
