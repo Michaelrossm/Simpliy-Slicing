@@ -2,9 +2,9 @@
 
 [**Deutsch 🇩🇪**](README.md) · [**English 🇬🇧**](README_EN.md)
 
-**Modelle vorbereiten, Stützen gestalten und Druckbahnen kontrollieren – in einer Windows-Anwendung.** Simpliy Slicing kombiniert eine eigene Oberfläche mit der separat installierten Slicing-Engine von PrusaSlicer. Das Projekt befindet sich in einer frühen Alpha-Phase.
+**Modelle vorbereiten, Stützen gestalten und Druckbahnen kontrollieren – in einer Windows-Anwendung.** Simpliy Slicing kombiniert eine eigene Oberfläche mit der separat installierten Slicing-Engine von PrusaSlicer. Das Projekt befindet sich in einer frühen Beta-Phase.
 
-[**Windows-Alpha herunterladen**](../../releases/tag/v0.0.2-alpha.1) · [Release Notes](docs/RELEASE-0.0.2-alpha.1.md) · [Alle Releases](../../releases) · [Bedienungsanleitung](ANLEITUNG.md) · [Ersteinrichtung mit Bildern](ersteinrichtung/) · [Fehler melden](../../issues)
+[**Windows-Beta herunterladen**](../../releases/tag/v0.3.1-beta.1) · [Release Notes](docs/RELEASE-0.3.1-beta.1.md) ([English](docs/RELEASE-0.3.1-beta.1_EN.md)) · [Alle Releases](../../releases) · [Bedienungsanleitung](ANLEITUNG.md) · [Ersteinrichtung mit Bildern](ersteinrichtung/) · [Fehler melden](../../issues)
 
 **Quellcode:** Dieses Repository enthält den vollständigen Quellcode (AGPL-3.0-or-later, siehe [LICENSE](LICENSE) und [legal/](legal/)). Bauanleitung: [docs/BAUEN.md](docs/BAUEN.md). Zu jedem Release gehört ein Quellcodearchiv mit Prüfsumme.
 
@@ -68,7 +68,7 @@ G-Code wird nach der Vorbereitung ausdrücklich gespeichert oder an einen entspr
 
 ## Download und Start
 
-1. Unter [Releases](../../releases) das ZIP für Windows herunterladen und vollständig entpacken.
+1. Unter [Releases](../../releases) den Windows-Installer oder das ZIP herunterladen (ZIP vollständig entpacken).
 2. **Microsoft Edge WebView2 Runtime** und eine kompatible PrusaSlicer-Version installieren. Für den Entwicklungsstand geprüft ist die Engine **3.0.0-beta1** (alpha15 läuft weiterhin; veröffentlichte Alpha 1: alpha14); PrusaSlicer ist nicht im Paket enthalten und kann vom [offiziellen Projekt](https://github.com/prusa3d/PrusaSlicer/releases) bezogen werden.
 3. `simpliy-slicing.exe` starten. Falls erforderlich, den Pfad zur installierten Engine im Programm auswählen.
 4. Drucker- und Materialprofil prüfen, Modell importieren, Stützen einstellen und slicen.
@@ -76,9 +76,9 @@ G-Code wird nach der Vorbereitung ausdrücklich gespeichert oder an einen entspr
 
 ## Status und Grenzen
 
-Dies ist eine **frühe Alpha-Version**, keine fertige Produktionssoftware. Funktionen und Oberfläche können sich ändern. Ein erfolgreicher Slice garantiert keinen erfolgreichen oder sicheren Druck; prüfe insbesondere G-Code, Temperaturen, Druckvolumen und Stützstellen und verwende für neue Einstellungen einen überwachten Testdruck. Benutzerdefinierte Zonen sind in dieser Version noch in Entwicklung.
+Dies ist eine **frühe Beta-Version**, keine fertige Produktionssoftware. Funktionen und Oberfläche können sich ändern. Ein erfolgreicher Slice garantiert keinen erfolgreichen oder sicheren Druck; prüfe insbesondere G-Code, Temperaturen, Druckvolumen und Stützstellen und verwende für neue Einstellungen einen überwachten Testdruck. Benutzerdefinierte Zonen sind in dieser Version noch in Entwicklung.
 
-Simpliy Slicing ist ein eigenständiges Projekt und kein offizielles Produkt von Prusa Research. Es verwendet eine separat installierte PrusaSlicer-Engine als Hintergrundprozess. Die Screenshots zeigen die Alpha-Oberfläche und können von späteren Versionen abweichen.
+Simpliy Slicing ist ein eigenständiges Projekt und kein offizielles Produkt von Prusa Research. Es verwendet eine separat installierte PrusaSlicer-Engine als Hintergrundprozess. Die Screenshots zeigen eine frühe Oberfläche und können von späteren Versionen abweichen.
 
 ## Feedback und Quellcode
 

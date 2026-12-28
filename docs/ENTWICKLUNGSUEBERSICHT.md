@@ -1,6 +1,6 @@
 # Entwicklungsübersicht (öffentlich)
 
-Stand: Version 0.0.2-alpha.1, 6. Dezember 2026. Frühe Alpha; kein Probedruck belegt die Drucksicherheit.
+Stand: Version 0.3.1-beta.1, 28. Dezember 2026. Beta; kein Probedruck belegt die Drucksicherheit.
 
 ## Stand
 - Oberfläche (ES-Module) und Rust/Tauri-Kern; Slicing durch eine separat installierte, unveränderte PrusaSlicer-3.0-Engine.
