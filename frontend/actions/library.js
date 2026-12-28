@@ -84,38 +84,6 @@ export function createLibraryActions(env) {
     env.update();
   }
 
-  async function setDefaultFilamentAction() {
-    const selected = env.state.filaments.find((x) => x.id === filamentEdit);
-    if (!selected) return;
-    if (selected.prusa_profile) {
-      const preset = env.state.ui.prusa_preset;
-      if (!preset?.printer || preset.printer !== selected.prusa_printer || !preset.print) {
-        env.notify('Zuerst den passenden Prusa-Drucker und das Druckprofil auswaehlen.', true);
-      }
-      try {
-        let current = env.prusaProfiles.find((x) => x.name === preset.print);
-        if (!current) {
-          const data = await window.__TAURI__.core.invoke('query_prusa_profiles', {enginePath: env.state.engine_path, printer: preset.printer});
-          env.prusaProfiles = data.print_profiles || [];
-          current = env.prusaProfiles.find((x) => x.name === preset.print);
-        }
-        if (!current?.filament_profiles?.includes(selected.prusa_profile)) {
-          env.notify('Dieses Filament ist mit dem ausgewaehlten Prusa-Druckprofil nicht kompatibel.', true);
-        }
-        preset.filament = selected.prusa_profile;
-      } catch (err) {
-        env.notify('Kompatibilitaet konnte nicht geprueft werden: ' + String(err), true);
-      }
-    } else if (env.state.ui.prusa_preset?.printer) {
-      env.state.ui.prusa_preset.filament = '';
-    }
-    env.state.active_filament_id = filamentEdit;
-    env.update();
-    env.notify(
-      selected.prusa_profile ? 'Kompatibles Prusa-Filament ausgewaehlt.' : 'Lokales Filament gespeichert; Slicing-Uebergabe noch nicht vorhanden.',
-    );
-  }
-
   async function choosePrinterAction({el}) {
     printerEdit = el.dataset.id;
     env.render();
@@ -285,7 +253,6 @@ export function createLibraryActions(env) {
     'new-filament': newFilamentAction,
     'clone-filament': cloneFilamentAction,
     'remove-filament': removeFilamentAction,
-    'set-default-filament': setDefaultFilamentAction,
     'choose-printer': choosePrinterAction,
     'open-printer-web': openPrinterWebAction,
     'new-printer-empty': newPrinterAction,

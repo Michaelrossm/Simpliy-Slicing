@@ -27,7 +27,6 @@ export const PAIRS_F = [
 ["Bahn anzeigen", "Show path"],
 ["Prüfen", "Check"],
 ["Neu analysieren und anzeigen", "Analyze again and show"],
-["Kompatibles Prusa-Filament ausgewaehlt.", "Compatible Prusa filament selected."],
 ["Prusa Standardprofil", "Prusa default profile"],
 ["Prusa-Profil", "Prusa profile"],
 ["Filamentreferenz hinzugefuegt.", "Filament reference added."],
