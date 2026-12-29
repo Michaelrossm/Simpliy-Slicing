@@ -47,7 +47,7 @@ Beta for Windows x64 and Linux x64. New tools for processes and models, better s
 - No direct USB printing; firmware flashing not tested with real hardware.
 - Rare crashes of the WebView2 display (cause unknown) and of the engine with 8 tools.
 - Installer and program are unsigned; Windows may warn on start.
-- Linux: tested only on Ubuntu 24.04 in WSL2, not on a real desktop and not on Wayland. The Flatpak engine is 3.0.0-alpha15.
+- Linux: tested only on Ubuntu 24.04 in WSL2, not on a real desktop and not on Wayland. Slicing checked with the Flatpak engine 3.0.0-beta1 from Flathub beta.
 - No macOS packages. Windows 10 not verified.
 
 ## Downloads

@@ -7,7 +7,7 @@ Nicht oder nur eingeschränkt geprüft: **Wayland** nur mit einem Weston ohne Bi
 nicht gesehen); echte Drucker (Netzwerk und USB-Seriell); echter Desktop mit Fenstermanager; andere Distributionen; Flatpak-System-Installation (getestet wurde die Benutzer-Installation).
 
 ## Prusa-Engine: offizielles Flatpak (Flathub-Beta)
-PrusaSlicer 3.0 gibt es für Linux nur als Flatpak im Flathub-Beta-Zweig (`com.prusa3d.PrusaSlicer//beta`, meldet „3.0.0-alpha15“ = geprüfte Version).
+PrusaSlicer 3.0 gibt es für Linux nur als Flatpak im Flathub-Beta-Zweig (`com.prusa3d.PrusaSlicer//beta`, Stand 2026-12-29: 3.0.0-beta1; damit ist nur das Slicen geprüft, die Oberflächenprüfung oben lief mit alpha15).
 Simpliy startet es als eigenen, unveränderten Prozess:
 - **Erkennung:** Ist das Flatpak installiert, legt Simpliy beim Start `~/.local/share/SimpliySlicing/engines/<Version>/prusa-slicer` an (ein Startskript:
   `flatpak run --branch=beta --filesystem=<Simpliy-Datenordner> com.prusa3d.PrusaSlicer "$@"`) und trägt es als Engine ein.

@@ -47,7 +47,7 @@ Beta für Windows x64 und Linux x64. Neue Werkzeuge für Prozesse und Modelle, b
 - Kein USB-Direktdruck; Firmware-Flash nicht mit echter Hardware geprüft.
 - Seltene Abstürze der WebView2-Anzeige (Ursache ungeklärt) und der Engine bei 8 Werkzeugen.
 - Installer und Programm sind nicht signiert; Windows kann beim Start warnen.
-- Linux: nur unter Ubuntu 24.04 in WSL2 geprüft, nicht auf einem echten Desktop und nicht unter Wayland. Die Flatpak-Engine ist 3.0.0-alpha15.
+- Linux: nur unter Ubuntu 24.04 in WSL2 geprüft, nicht auf einem echten Desktop und nicht unter Wayland. Slicen geprüft mit der Flatpak-Engine 3.0.0-beta1 aus Flathub-Beta.
 - Keine Pakete für macOS. Windows 10 nicht geprüft.
 
 ## Downloads
