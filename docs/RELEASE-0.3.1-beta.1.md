@@ -1,6 +1,6 @@
 # Simpliy Slicing 0.3.1-beta.1
 
-Beta für Windows x64. Neue Werkzeuge für Prozesse und Modelle, bessere Stützen und eine genauere Flächenerkennung. Die PrusaSlicer-Engine bleibt unverändert. Lizenz: AGPL-3.0-or-later.
+Beta für Windows x64 und Linux x64. Neue Werkzeuge für Prozesse und Modelle, bessere Stützen und eine genauere Flächenerkennung. Die PrusaSlicer-Engine bleibt unverändert. Lizenz: AGPL-3.0-or-later.
 
 **Hinweis:** Auch diese Beta ist nicht durch Probedrucke belegt. Vor jedem Druck Drucker-, Material- und Prozesseinstellungen und den erzeugten G-Code prüfen.
 
@@ -37,6 +37,7 @@ Beta für Windows x64. Neue Werkzeuge für Prozesse und Modelle, bessere Stütze
 
 ## Prüfung dieses Stands (Windows, Engine 3.0.0-beta1)
 - JavaScript: 471 Tests bestanden. Rust: 337 bestanden, 45 ignoriert.
+- Linux (Ubuntu 24.04, WSL2): Rust 336 bestanden, Slicen mit der Flatpak-Engine und Programmstart geprüft.
 - Volle Regression: 82 Suiten bestanden, 0 fehlgeschlagen.
 - Automatisierte Tests ersetzen keine Probedrucke.
 
@@ -46,10 +47,12 @@ Beta für Windows x64. Neue Werkzeuge für Prozesse und Modelle, bessere Stütze
 - Kein USB-Direktdruck; Firmware-Flash nicht mit echter Hardware geprüft.
 - Seltene Abstürze der WebView2-Anzeige (Ursache ungeklärt) und der Engine bei 8 Werkzeugen.
 - Installer und Programm sind nicht signiert; Windows kann beim Start warnen.
-- Keine Pakete für Linux und macOS. Windows 10 nicht geprüft.
+- Linux: nur unter Ubuntu 24.04 in WSL2 geprüft, nicht auf einem echten Desktop und nicht unter Wayland. Die Flatpak-Engine ist 3.0.0-alpha15.
+- Keine Pakete für macOS. Windows 10 nicht geprüft.
 
 ## Downloads
 - **Windows x64 Installer** oder **portables ZIP**.
+- **Linux x64 AppImage** oder **DEB** (Engine: PrusaSlicer-Flatpak aus Flathub-Beta, in Simpliy installierbar).
 - **Quellcode** als ZIP und **SHA256SUMS.txt**.
 
-Benötigt Windows x64, WebView2 und eine PrusaSlicer-3.0-Engine (geprüft 3.0.0-beta1), separat installiert oder über Simpliy Slicing geladen. Kein offizielles Produkt von Prusa Research.
+Unter Windows benötigt: WebView2 und eine PrusaSlicer-3.0-Engine (geprüft 3.0.0-beta1), separat installiert oder über Simpliy Slicing geladen. Kein offizielles Produkt von Prusa Research.

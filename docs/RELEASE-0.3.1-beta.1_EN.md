@@ -1,6 +1,6 @@
 # Simpliy Slicing 0.3.1-beta.1
 
-Beta for Windows x64. New tools for processes and models, better supports and more precise surface detection. The PrusaSlicer engine stays unmodified. License: AGPL-3.0-or-later.
+Beta for Windows x64 and Linux x64. New tools for processes and models, better supports and more precise surface detection. The PrusaSlicer engine stays unmodified. License: AGPL-3.0-or-later.
 
 **Note:** This beta has not been validated by test prints either. Check printer, material and process settings and the generated G-code before every print.
 
@@ -37,6 +37,7 @@ Beta for Windows x64. New tools for processes and models, better supports and mo
 
 ## Testing of this build (Windows, engine 3.0.0-beta1)
 - JavaScript: 471 tests passed. Rust: 337 passed, 45 ignored.
+- Linux (Ubuntu 24.04, WSL2): Rust 336 passed, slicing with the Flatpak engine and program start checked.
 - Full regression: 82 suites passed, 0 failed.
 - Automated tests do not replace test prints.
 
@@ -46,10 +47,12 @@ Beta for Windows x64. New tools for processes and models, better supports and mo
 - No direct USB printing; firmware flashing not tested with real hardware.
 - Rare crashes of the WebView2 display (cause unknown) and of the engine with 8 tools.
 - Installer and program are unsigned; Windows may warn on start.
-- No Linux or macOS packages. Windows 10 not verified.
+- Linux: tested only on Ubuntu 24.04 in WSL2, not on a real desktop and not on Wayland. The Flatpak engine is 3.0.0-alpha15.
+- No macOS packages. Windows 10 not verified.
 
 ## Downloads
 - **Windows x64 installer** or **portable ZIP**.
+- **Linux x64 AppImage** or **DEB** (engine: PrusaSlicer Flatpak from Flathub beta, installable from within Simpliy).
 - **Source code** as ZIP and **SHA256SUMS.txt**.
 
-Requires Windows x64, WebView2 and a PrusaSlicer 3.0 engine (tested 3.0.0-beta1), installed separately or downloaded through Simpliy Slicing. Not an official Prusa Research product.
+On Windows requires: WebView2 and a PrusaSlicer 3.0 engine (tested 3.0.0-beta1), installed separately or downloaded through Simpliy Slicing. Not an official Prusa Research product.
