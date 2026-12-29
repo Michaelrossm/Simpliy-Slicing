@@ -2,9 +2,9 @@
 
 [**Deutsch 🇩🇪**](README.md) · **English 🇬🇧**
 
-**Prepare models, design supports, and inspect toolpaths — in one Windows application.** Simpliy Slicing combines its own user interface with the separately installed PrusaSlicer slicing engine. This project is at an early alpha stage.
+**Prepare models, design supports, and inspect toolpaths — in one application for Windows and Linux.** Simpliy Slicing combines its own user interface with the separately installed PrusaSlicer slicing engine. This project is at an early beta stage.
 
-[**Download Windows alpha**](../../releases/tag/v0.0.2-alpha.1) · [Release notes](docs/RELEASE-0.0.2-alpha.1_EN.md) · [All releases](../../releases) · [User guide](ANLEITUNG_EN.md) · [Illustrated first-time setup](ersteinrichtung/README_EN.md) · [Report an issue](../../issues)
+[**Download the beta for Windows and Linux**](../../releases/tag/v0.3.1-beta.1) · [Release notes](docs/RELEASE-0.3.1-beta.1_EN.md) · [All releases](../../releases) · [User guide](ANLEITUNG_EN.md) · [Illustrated first-time setup](ersteinrichtung/README_EN.md) · [Report an issue](../../issues)
 
 **Source code:** This repository contains the complete source code (AGPL-3.0-or-later, see [LICENSE](LICENSE) and [legal/](legal/)). Build guide: [docs/BAUEN.md](docs/BAUEN.md). Every release comes with a source archive and checksum.
 
@@ -62,19 +62,30 @@ After preparing the project, you explicitly save the G-code or upload it to a co
 
 ## Download and getting started
 
-1. Download the [Windows ZIP from Releases](../../releases) and extract it completely.
-2. Ensure **Microsoft Edge WebView2 Runtime** and a compatible PrusaSlicer version are installed. The tested engine version is **3.0.0-alpha15** (published Alpha 1: alpha14). PrusaSlicer is **not bundled** and is available from the [official project](https://github.com/prusa3d/PrusaSlicer/releases).
+### Windows
+
+1. Download the Windows installer or ZIP from [Releases](../../releases) (extract the ZIP completely).
+2. Ensure **Microsoft Edge WebView2 Runtime** and a compatible PrusaSlicer version are installed. The tested engine version is **3.0.0-beta1** (alpha15 still works). PrusaSlicer is **not bundled** and is available from the [official project](https://github.com/prusa3d/PrusaSlicer/releases).
 3. Launch `simpliy-slicing.exe`. Select the installed engine's path if necessary.
 4. Verify printer and material profiles, import a model, configure supports, and slice.
 5. Inspect layers, contact regions, and print settings, then save or upload the G-code.
 
-**Note about the interface:** The application currently shows German UI labels. The [English guide](ANLEITUNG_EN.md) also mentions the original German button labels so you can follow along.
+### Linux (x64)
+
+1. Download the AppImage or DEB from [Releases](../../releases).
+2. Install Flatpak if it is not present yet (the DEB recommends it).
+3. Make the AppImage executable (`chmod +x`) and start it, or install the DEB.
+4. Set up PrusaSlicer as a Flatpak: engine page → load versions from GitHub → "Flatpak" row → install. An already installed Flatpak is detected at startup.
+
+The Linux packages have only been tested on Ubuntu 24.04 in WSL2, not on a real desktop. Details (German): [LINUX.md](LINUX.md).
+
+**Note about the interface:** The interface is available in German and English. The [English guide](ANLEITUNG_EN.md) also mentions the German button labels.
 
 ## Status and limitations
 
-This is an **early alpha**, not production-ready software. Features and layout may change. A successful slice does not guarantee a safe or successful print. Carefully inspect G-code, temperatures, build volume, and support contact regions; supervise initial test prints. Custom height regions are still under development in this version.
+This is an **early beta**, not production-ready software. Features and layout may change. A successful slice does not guarantee a safe or successful print. Carefully inspect G-code, temperatures, build volume, and support contact regions; supervise initial test prints. Custom height regions are still under development in this version.
 
-Simpliy Slicing is an independent project and **is not an official Prusa Research product**. It calls a separately installed PrusaSlicer engine as a background process. Screenshots show the alpha interface and may differ from future versions.
+Simpliy Slicing is an independent project and **is not an official Prusa Research product**. It calls a separately installed PrusaSlicer engine as a background process. Screenshots show an early interface and may differ from future versions.
 
 ## Feedback and source code
 
